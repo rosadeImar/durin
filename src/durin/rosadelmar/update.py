@@ -101,6 +101,16 @@ def offered(
     return dict(entry), f"rosadelmar {version}"
 
 
+def retried(root: Path) -> bool:
+    """Whether a host may itself take again a release set aside under ``root``, which the relay's
+    floor demands of one that is outdated: none was set aside there in the last ``SECONDS``. So a
+    release that fails its trial is fetched and tried once in that time, not at each start of its
+    service, which starts again seconds after it ends."""
+    folder = root / release.ASIDE
+    marks = [mark.stat().st_mtime for mark in folder.iterdir()] if folder.is_dir() else []
+    return not marks or time.time() - max(marks) > SECONDS
+
+
 def waiting(root: Path) -> str | None:
     """The newest version laid under ``root`` that is newer than this durin and was not set
     aside, which waits to be tried; else None. Only what checked a release's signature and SHA-256

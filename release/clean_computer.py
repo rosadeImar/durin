@@ -94,7 +94,9 @@ def _built() -> tuple[dict[str, Any], Path]:
 
 
 @contextmanager
-def website(line: str = "", key: str = "") -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
+def website(
+    line: str = "", key: str = "", relay: str = site.RELAY
+) -> Iterator[tuple[str, list[tuple[Any, ...]]]]:
     """A stand-in website on this runner's loopback, its address and what it was asked: its
     document, naming the relay; the ``line`` of the release a setup code names (``VERSION URL
     SHA256``), the same line of the release a computer's key takes (``/api/v1/computers/releases``,
@@ -116,7 +118,7 @@ def website(line: str = "", key: str = "") -> Iterator[tuple[str, list[tuple[Any
                 asked.append(("GET", self.path))
             if self.path == site.WELL_KNOWN:
                 page = f"http://127.0.0.1:{self.server.server_port}"
-                self._send(json.dumps({"site": page, "relay": site.RELAY}).encode())
+                self._send(json.dumps({"site": page, "relay": relay}).encode())
             else:
                 self._send(line.encode())
 
@@ -178,7 +180,9 @@ def laid() -> None:
     key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     key.write_text(f"{token}\n")
     try:
-        with website() as (address, asked):
+        # Its document names a relay on this runner's loopback where nothing listens, so that the
+        # command's own question of a newer release reaches no live relay here.
+        with website(relay="ws://127.0.0.1:9") as (address, asked):
             listed = subprocess.run(
                 [command, "tools"],
                 capture_output=True,
