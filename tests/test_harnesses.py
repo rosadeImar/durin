@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import tarfile
 from pathlib import Path
@@ -101,7 +102,8 @@ def test_what_the_registry_lists_is_fetched_whole_and_started_and_a_failed_renew
     assert harnesses.added() == (one,) and one.name == "scripted" and one.version == "1"
     with pytest.raises(harnesses.Refused, match="is another file"):
         harnesses.add("new-agent", yes=True, agents=_listed(data, "2", "0" * 64))
-    broken = _archive(Path("/bin/true"))
+    # A program that starts and speaks no ACP: `true`, wherever this system keeps it.
+    broken = _archive(Path(shutil.which("true")))
     monkeypatch.setattr(harnesses, "_fetched", lambda url: broken)
     with pytest.raises(harnesses.Refused, match="cannot run an agent here"):
         harnesses.add("new-agent", yes=True, agents=_listed(broken, "2"))
