@@ -1,0 +1,42 @@
+name: Something is wrong or unclear
+description: Durin or the rosadelmar command did something you did not expect, or these pages leave something unclear.
+body:
+  - type: markdown
+    attributes:
+      value: A vulnerability goes privately by the Security tab, not here (SECURITY.md). Leave out any key or token.
+  - type: textarea
+    id: ran
+    attributes:
+      label: What you ran
+      description: The command, or what you did on the site.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What it said, as it said it, and what `rosadelmar computer doctor` says.
+    validations:
+      required: true
+  - type: input
+    id: harness
+    attributes:
+      label: Harness
+      description: The harness the agent ran on, and its version, where an agent was part of it.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `rosadelmar --version` says.
+  - type: dropdown
+    id: computer
+    attributes:
+      label: Computer
+      options:
+        - Mac on Apple silicon
+        - Linux on x86-64
+        - Linux on ARM64

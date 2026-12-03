@@ -1,0 +1,58 @@
+[project]
+name = "durin"
+dynamic = ["version"]
+description = "Durin stands between Rosadelmar and any harness: the part of Rosadelmar on your computer."
+readme = "README.md"
+requires-python = ">=3.14"
+license = "Apache-2.0"
+license-files = ["LICENCE", "NOTICE"]
+# The libraries Durin imports beyond Python's standard library; `uv.lock` holds the versions and
+# hashes a release lays.
+dependencies = ["msgspec", "websockets"]
+
+[project.scripts]
+# The command a person types, linked from ~/.local/bin.
+rosadelmar = "durin.cli:command"
+# The service's own command, which only the service runs.
+durin = "durin.computer.cli:main"
+
+[project.urls]
+Homepage = "https://rosadelmar.com"
+Source = "https://github.com/rosadeImar/durin"
+Issues = "https://github.com/rosadeImar/durin/issues"
+
+[dependency-groups]
+# What the tests, the lint and the signer need beyond Durin's own libraries.
+dev = ["cryptography>=50.0.1", "pytest>=9.0.2", "ruff>=0.15.7"]
+
+[build-system]
+requires = ["hatchling==1.29.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/durin/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+# The one package, with every file under it: its harnesses' facts among them.
+packages = ["src/durin"]
+
+[tool.pytest.ini_options]
+# Durin, its release tools, and the tests' helpers (`tests/support`, imported as `support`).
+pythonpath = ["src", "release", "tests"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+# Written so that any Python from 3.11 reads it: `rosadelmar play` runs play.py and
+# scenario_process.py on a task's own Python, 3.11 or newer.
+target-version = "py311"
+# The example task `rosadelmar play` is tested on is a task's own code, as its team writes it.
+extend-exclude = ["tests/support/task-repo"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.uv]
+# The uv a release is built with, which release/build.py checks and the workflows install, each
+# platform's archive checked by its SHA-256 in release/uv.sha256.
+required-version = "==0.11.30"

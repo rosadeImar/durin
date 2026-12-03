@@ -1,0 +1,120 @@
+# Architecture
+
+Durin is one package, `durin`, in four parts and a command. Each part imports of the others only
+what `tests/test_durin_walls.py` allows:
+
+- `durin.rosadelmar` is all Durin knows of Rosadelmar: where the site and the relay are, this
+  computer's pairing, the relay's connection, the fetcher of a file by the links a run signs
+  (`links`), releases and updates. It imports nothing else of Durin.
+- `durin.harness` is all Durin knows of a harness: the record every harness is
+  (`adapter.Adapter`), the harnesses added on this computer (`harnesses`), the facts of a few, as
+  data (`facts/`), and our client of the Agent Client Protocol (`acp_client`). Nothing outside
+  this part names a harness.
+- `durin.session` is where the two meet: one agent's session, its turns, and the shell that holds
+  the run's commands. It knows a harness only as a record and the harnesses added here.
+- `durin.computer` is this computer as a place agents run: the host that serves a run's sessions,
+  the setups it offers, its service and its doctor. It is the one part that uses all three.
+- `durin.cli` is the command, `rosadelmar`, and `durin.play` its `play`, which runs a task's
+  grading through `durin.scenario_process`, as Rosadelmar's machines do.
+
+The package itself, `durin`, holds its version and its JSON, `durin._json` (msgspec's decoder,
+the standard library's output), which every part imports. The code calls one agent a *lab*: its
+folder, its session and its turns.
+
+## One session, from end to end
+
+1. **The computer pairs.** `rosadelmar computer setup` (`durin.computer.cli`) asks the site to pair
+   this computer by RFC 8628's device flow, which its person approves in a browser, or by a setup
+   code the site made for them (`durin.rosadelmar.pair`). The key it is given is kept at
+   `~/.config/durin/computer-key`, readable by its user alone. Setup then turns the service on
+   (`durin.computer.service`: a systemd user unit, `durin.service`, on Linux, a LaunchAgent,
+   `com.rosadelmar.durin`, on a Mac) and waits for the doctor (`durin.computer.doctor`).
+2. **The service dials the relay.** The service runs the host (`durin.computer.host`). It reads the
+   site's document (`durin.rosadelmar.site`, at `/.well-known/durin.json`), which names the relay,
+   the oldest version the relay serves and each platform's release, and dials the relay with the
+   key (`durin.rosadelmar.relay`). It says which setups it offers: each harness added here, with
+   the models it lists (`durin.computer.setups`). The relay lists the runs that want this computer.
+3. **A run opens a session.** Rosadelmar's end of the run sends an `open` frame through the relay:
+   the agent's model and effort, the harness it runs on, its folders and the files they hold, its
+   network and its texts. Frames carry a session's files both ways (`durin.session.frames`).
+4. **The host lays its folders.** It asks for the files this computer lacks, which come in frames
+   or by a link the run signs (`durin.rosadelmar.links`), keeps each once by its SHA-256 in its
+   cache (`host.Cache`), and lays the agent's folders from there under `~/durin/runs/RUN`. A task's
+   image is extracted once by the standard library alone (`durin.computer.erofs`), and the agent's
+   `python` is made from Durin's own, with the task's libraries.
+5. **The harness starts it.** The session runs its turns (`durin.session.session_program.turns`).
+   Each turn is one process of our ACP client (`durin.harness.acp_client`) around the harness's own
+   command (`durin.harness.harnesses`), in the agent's folder, as the computer's own user, the
+   harness's own sandbox off, tied so that it ends with the host (`durin.session.isolation`). The
+   client grants every permission the harness asks and keeps each message as a line of the
+   session's record.
+6. **The agent works in its shell.** Each of the run's verbs is a command on the shell's PATH
+   (`durin.session.lab_cli`): `grade` grades a commit the agent pushed, `work` runs a command as a
+   job over a commit, on Rosadelmar's machines or, as the run says, on this computer
+   (`durin.session.jobs`), and `post` and `board` share what it tried with the run's other agents.
+   Each asks the session's socket, which the host carries to Rosadelmar. The agent's Git reaches
+   the run's repository through the same socket, by a remote helper
+   (`durin.session.session_mcp`).
+7. **What it writes goes up, masked.** As a turn runs, what changed in the session's files goes up
+   (`frames.up_files`): its transcript, its Git's reflogs and its jobs' outputs. Before a file
+   leaves, every login token and key whose shape Durin knows is masked to its length
+   (`durin.session.mask`).
+8. **It rests.** A turn that ends with nothing pending rests, and calls no model while it rests. A
+   post, a note to the run, or a person's word wakes it on the same thread; a turn that failed
+   rests until a person brings it back. When the run ends, so does the session.
+
+## Harnesses are data
+
+A harness is any program that speaks ACP. Its person adds it once, `rosadelmar computer harness
+add WORD` (`durin.harness.harnesses`): Durin fetches what ACP's registry lists for that word, at
+the version it lists, or takes a command already on the computer (`add WORD -- COMMAND...`),
+checks that it opens a session, and keeps it as one file under `~/.local/share/durin/harnesses`,
+beside what it fetched. What Durin knows of a few harnesses is a file of data each,
+`src/durin/harness/facts/WORD.toml`: the names a harness says of itself and, above all, what keeps
+its person's own settings and connected accounts out of an agent, which is granted everything it
+asks. A harness with no facts is added only with `--yes`; facts for another are one file and a pull
+request.
+
+## A host can be given a wall
+
+Durin ships no wall. On a person's computer an agent runs as its person's own process, in its
+folder, with nothing of Durin's around it, and whatever holds it is what its person sets up. A run
+may instead send a session *walled* (`session_program.Lab.walled`): its agent must run inside a
+container its host is given, as Rosadelmar's own machines give theirs. The host is given one as a
+command, `durin host --wall COMMAND` (one string, split as a shell splits it); a host given none
+rests a walled agent and says why. What a wall is given and must do is the docstring of
+`durin.session.session_program.walled`:
+
+- **How it is started.** For each turn the host runs `COMMAND SESSION -- PROGRAM...` where it
+  would have run the harness's own command `PROGRAM...`: in the agent's folder, with the harness's
+  environment alone and its stdin, stdout and stderr, tied to the host and stopped as any turn is.
+  `SESSION` is the session's folder.
+- **What the host writes first.** Two files in `SESSION`, the turn's alone. `.session.json`
+  (`DOCUMENT`) is the session's document as this host runs it: the agent's grants, its network,
+  its memory and its CPU. `.wall.json` (`WALL`) is what the host's own side of the turn needs
+  inside the wall, every path absolute and none of the agent's grants: `readable`, what the turn
+  reads (Durin's installation and its Python, the harness's installation, the session's input
+  files and the configuration of its shell's commands); `writable`, what it writes (the agent's
+  folder, the harness's home in the session, a home shared with the computer's other sessions where
+  there is one, and the temporary folder); `work`, the agent's folder, where the program runs, and
+  `tmp`, its temporary folder, which is the program's `/tmp`; `model`, the address the harness
+  calls its model at; `hosts`, each `host:port` its login refreshes at; `report`, where the wall
+  writes what its room used as it ends; `scope`, where it names the room's holder, its process and
+  its unit, while the turn runs; and `unstarted`, a file the host removes before each turn.
+- **What the wall must do.** End with the program's exit code where it started it. Where it did
+  not start it, write why in the `unstarted` file (`UNSTARTED`): a turn whose wall wrote it never
+  started, whatever its code. Told to stop (SIGTERM), give the program the grace the host gives any
+  program it stops (`isolation.GRACE_SECONDS`), then stop its room and end within `ROOM_SECONDS`
+  more, after which the host kills it. Where the document grants the agent a network, serve it as
+  an HTTP proxy inside the wall at `PROXY`, which the agent's environment names
+  (`proxy_environment`).
+
+## Releases and updates
+
+A release is a tar of each platform (`release/build.py`), holding its own Python with this tree's
+wheel and the libraries `uv.lock` holds, named by its SHA-256, built on GitHub's runners from a tag
+and attested to it (`.github/workflows/release.yml`), and signed with Ed25519 (`release/sign.py`)
+under a key `durin.rosadelmar.release.KEYS` holds. `install.sh` lays the release the site names,
+checked by its SHA-256. The service lays a newer release only where a key it carries signed it
+(`durin.rosadelmar.update`), tries it once no session is mid-turn, and keeps it once it has
+connected and its doctor gets as far as before; else it sets it aside.

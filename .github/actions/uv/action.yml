@@ -1,0 +1,24 @@
+# The uv pyproject.toml pins ([tool.uv] required-version), for this runner's platform, its archive
+# checked by its SHA-256 in release/uv.sha256 before it runs. A version that file does not name
+# installs nothing.
+name: uv
+description: The pinned uv, checked by its SHA-256.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        version=$(sed -n 's/^required-version = "==\(.*\)"$/\1/p' pyproject.toml)
+        case "$(uname -s) $(uname -m)" in
+          "Linux x86_64") target=x86_64-unknown-linux-gnu ;;
+          "Linux aarch64") target=aarch64-unknown-linux-gnu ;;
+          "Darwin arm64") target=aarch64-apple-darwin ;;
+          *) echo "no uv is pinned for $(uname -s) $(uname -m)"; exit 1 ;;
+        esac
+        archive="$version/uv-$target.tar.gz"
+        line=$(grep -F "  $archive" release/uv.sha256) || { echo "release/uv.sha256 names no $archive"; exit 1; }
+        mkdir -p "$RUNNER_TEMP/uv/$version"
+        curl -fsSL -o "$RUNNER_TEMP/uv/$archive" "https://github.com/astral-sh/uv/releases/download/$archive"
+        (cd "$RUNNER_TEMP/uv" && printf '%s\n' "$line" | shasum -a 256 -c -)
+        tar -xzf "$RUNNER_TEMP/uv/$archive" -C "$RUNNER_TEMP/uv"
+        echo "$RUNNER_TEMP/uv/uv-$target" >> "$GITHUB_PATH"

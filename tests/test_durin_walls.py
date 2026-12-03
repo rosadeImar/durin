@@ -1,0 +1,122 @@
+"""Durin's walls, as the package's first lines say them: what each of its parts may import of the
+others, and of the rest of this repository. Every module's imports are read as Python runs them,
+those inside a function and under ``TYPE_CHECKING`` too, so the test needs nothing installed."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import durin
+
+# The folder that holds Durin and what it carries.
+SRC = Path(durin.__file__).resolve().parents[1]
+# Each part of Durin and the parts of it that it may import besides itself. The package itself,
+# ``durin``, holds only its sentence and its version, and its JSON (``durin._json``), and every part
+# may import them.
+SHARED = ("durin", "durin._json")
+WALLS = {
+    "durin.rosadelmar": (),
+    "durin.harness": ("durin.session",),
+    "durin.session": ("durin.harness.adapter", "durin.harness.harnesses"),
+    "durin.computer": ("durin.rosadelmar", "durin.harness", "durin.session"),
+    "durin.cli": ("durin.rosadelmar", "durin.computer", "durin.play"),
+    "durin.play": ("durin.cli",),
+    # How a task's grading calls a program, which ``play`` runs by its path, as research's rooms
+    # run their copy of it.
+    "durin.scenario_process": (),
+}
+# The harnesses' rows, which no part but the harness's names.
+ROWS = ("durin.harness.acp", "durin.harness.codex", "durin.harness.claude_code")
+# What Durin carries of this repository and does not own: nothing.
+CARRIED = ()
+
+
+def _modules() -> dict[str, Path]:
+    """Every module under ``SRC``, by its name."""
+    found = {}
+    for path in SRC.rglob("*.py"):
+        name = ".".join(path.relative_to(SRC).with_suffix("").parts).removesuffix(".__init__")
+        found[name] = path
+    return found
+
+
+MODULES = _modules()
+
+
+def _imports(path: Path) -> list[str]:
+    """Each module ``path`` imports: of ``from A import B``, ``A.B`` where that is a module."""
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
+            for alias in node.names:
+                whole = f"{node.module}.{alias.name}"
+                found.append(whole if whole in MODULES else node.module)
+    return found
+
+
+def _within(name: str, *places: str) -> bool:
+    return any(name == place or name.startswith(f"{place}.") for place in places)
+
+
+def _part(name: str) -> str | None:
+    return next((part for part in WALLS if _within(name, part)), None)
+
+
+DURIN = {name: path for name, path in MODULES.items() if _within(name, "durin")}
+
+
+def test_every_module_of_durin_is_in_one_part():
+    assert [name for name in DURIN if name not in SHARED and _part(name) is None] == []
+
+
+def test_each_part_imports_of_durin_only_itself_and_what_its_row_names():
+    crossed = [
+        f"{name} imports {target}"
+        for name, path in DURIN.items()
+        if name not in SHARED
+        for target in _imports(path)
+        if _within(target, "durin") and target not in SHARED
+        if not _within(target, _part(name), *WALLS[_part(name)])
+    ]
+    assert crossed == []
+
+
+def test_no_module_outside_the_harness_names_a_harness():
+    named = [
+        f"{name} imports {target}"
+        for name, path in DURIN.items()
+        if not _within(name, "durin.harness")
+        for target in _imports(path)
+        if _within(target, *ROWS)
+    ]
+    assert named == []
+
+
+def test_durin_imports_of_this_repository_only_what_it_carries():
+    """Durin imports of the rest of ``SRC`` only what it carries, and so nothing of what only our
+    machines run (``durin_ours``) or of research."""
+    ours = {name.split(".")[0] for name in MODULES} - {"durin"}
+    reached = [
+        f"{name} imports {target}"
+        for name, path in DURIN.items()
+        for target in _imports(path)
+        if target.split(".")[0] in ours
+        and not _within(target, *CARRIED)
+        and target not in {carried.split(".")[0] for carried in CARRIED}
+    ]
+    assert reached == []
+
+
+def test_only_a_launcher_imports_the_command():
+    """Nothing of ``SRC`` imports the command but the command's own two modules."""
+    importers = [
+        f"{name} imports {target}"
+        for name, path in MODULES.items()
+        if not _within(name, "durin.cli", "durin.play")
+        for target in _imports(path)
+        if _within(target, "durin.cli", "durin.play")
+    ]
+    assert importers == []

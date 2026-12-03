@@ -1,0 +1,151 @@
+"""A computer's setups (``durin.computer.setups``), which its host says to the relay and runs its
+agents on, and its doctor and ``durin status`` read: on a person's computer one row for each
+harness its person added, naming no model, with what it says of each harness; a row offered where a
+model it names is its harness's, and why another is not; of those, which it can run an agent on now,
+and why not each other, said beside them with whether it holds its agents in a room of ours; a file
+of the machine's rows that is no list of setups refused, saying why; and a session on the row it
+names, else on its program's."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from durin.computer import setups
+from durin.harness import adapter, harnesses
+
+CODEX = setups.Setup("luna", "codex", Path("/logins/codex"), "gpt-6-luna", "high")
+
+
+def test_a_row_is_offered_where_its_harness_runs_the_model_it_names_and_said_without_its_folder(
+    tmp_path, monkeypatch
+):
+    """A row is offered where a model it names is its harness's; a row naming none is offered too.
+    It goes to the relay as its name, harness, model and effort, never its folder."""
+    file = tmp_path / setups.FILE
+    file.write_text(
+        '[[setup]]\nname = "luna"\nharness = "codex"\nfolder = "/logins/codex"\n'
+        'model = "gpt-6-luna"\neffort = "high"\n\n'
+        '[[setup]]\nname = "crossed"\nharness = "codex"\nfolder = "~/logins/codex"\n'
+        'model = "claude-haiku-5-5"\neffort = "high"\n\n'
+        '[[setup]]\nname = "other"\nharness = "gemini"\nmodel = "gpt-6-luna"\neffort = "high"\n\n'
+        '[[setup]]\nname = "own"\nharness = "claude"\nfolder = "/logins/claude"\n'
+    )
+    luna, crossed, other, own = setups.read(file)
+    assert luna == CODEX and crossed.folder == Path("~/logins/codex").expanduser()
+    assert other.folder is None
+    assert setups.offered((luna, crossed, other, own)) == (luna, own)
+    assert setups.said((luna, crossed, other, own)) == [
+        {"name": "luna", "harness": "codex", "model": "gpt-6-luna", "effort": "high"},
+        {"name": "own", "harness": "claude", "model": None, "effort": None},
+    ]
+    assert crossed.unoffered() == "claude-haiku-5-5 runs on claude, not codex"
+    assert other.unoffered() == "gpt-6-luna runs on codex, not gemini"
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("[[setup]\n", "Expected"),
+        ('setups = "codex"\n', "[[setup]] tables alone"),
+        ('[[setup]]\nname = "a"\n', "names its name and its harness"),
+        ('[[setup]]\nname = "a"\nharness = "codex"\nmodle = "m"\n', "says name, harness"),
+        ('[[setup]]\nname = "a"\nharness = "codex"\neffort = 3\n', "are words"),
+        ('[[setup]]\nname = "a"\nharness = "codex"\nfolder = "logins"\n', "absolute"),
+        (
+            '[[setup]]\nname = "a"\nharness = "codex"\n[[setup]]\nname = "a"\nharness = "claude"\n',
+            "two",
+        ),
+    ],
+)
+def test_a_file_that_is_no_list_of_setups_is_refused_saying_why(tmp_path, text, why):
+    file = tmp_path / setups.FILE
+    file.write_text(text)
+    with pytest.raises(ValueError, match=f"{re.escape(str(file))}.*{re.escape(why)}"):
+        setups.read(file)
+
+
+def test_a_session_runs_on_the_setup_it_names_else_on_the_one_named_for_its_program(tmp_path):
+    """A session our end opens on a setup runs on that row; one that names none, as an end before
+    setups opens it, on the row named for the program that runs its model, else on none."""
+    codex, claude = adapter.harness("codex"), adapter.harness("claude")
+    rows = (setups.Setup("codex", "codex", Path("/logins/codex")), CODEX)
+    assert setups.chosen(rows, "luna", codex) == CODEX
+    assert setups.chosen(rows, None, codex) == rows[0]
+    assert setups.chosen(rows, "absent", codex) is None
+    assert setups.chosen((CODEX,), None, claude) is None
+
+
+def test_a_row_the_relay_would_refuse_is_not_offered_and_a_computer_says_the_most_it_takes(
+    tmp_path, monkeypatch
+):
+    """A computer offers no row with an empty word or one longer than the relay takes, and says its
+    first ``MOST`` rows at most: the relay refuses more, and would close its connection each time
+    its host dials."""
+    long = setups.Setup("x" * (setups.WORD + 1), "codex", tmp_path, "gpt-6-luna", "high")
+    assert "longer than" in long.unoffered()
+    many = [setups.Setup(f"luna-{n}", "codex", tmp_path, "gpt-6-luna", "high") for n in range(70)]
+    assert len(setups.said(many)) == setups.MOST
+
+
+def test_a_row_runs_the_model_it_names_else_the_one_its_run_gives_it():
+    """A lab runs on a row at the model and effort the row names, and where it names none, at
+    those its run gives it, else at its harness's own default; so a row that names a model offers
+    that model alone, and one that names none every model its harness runs. A model at an effort
+    runs on the row of its harness that names the most of the two, the first of those in its
+    computer's order."""
+    codex = {"name": "codex", "harness": "codex", "model": None, "effort": None}
+    claude = {"name": "claude", "harness": "claude", "model": None, "effort": None}
+    sol = {"name": "sol", "harness": "codex", "model": "gpt-6.2-sol", "effort": "high"}
+    opus = {"name": "opus", "harness": "claude", "model": "claude-opus-5-5", "effort": None}
+    assert setups.runs(codex, "gpt-6.2-sol", "high") == ("gpt-6.2-sol", "high")
+    assert setups.runs(codex, None, "high") == (None, "high")
+    assert setups.runs(sol, "gpt-6-luna", "xhigh") == ("gpt-6.2-sol", "high")
+    assert setups.runs(opus, None, "max") == ("claude-opus-5-5", "max")
+    rows = [codex, claude, sol, opus]
+    assert setups.serving(rows, "gpt-6.2-sol", "high") is sol
+    assert setups.serving(rows, "gpt-6.2-sol", "xhigh") is codex
+    assert setups.serving(rows, "gpt-6-luna", "high") is codex
+    assert setups.serving(rows, "claude-opus-5-5", "high") is opus
+    assert setups.serving(rows, "claude-fable-5-2", "high") is claude
+    assert setups.serving([sol, opus], "claude-fable-5-2", "high") is None
+    assert setups.serving([sol, opus], "gpt-6-luna", "high") is None
+
+
+def test_a_persons_computer_says_a_row_of_each_harness_and_what_each_says_of_itself():
+    """A run reads from a computer's word which harnesses it has, which cannot run a lab now and
+    why, and each one's models, all it takes where its list is whole: so that a model it does not
+    have is refused before any agent is seated. One not started yet is a row and no more."""
+    hermes = harnesses.Harness("hermes", "hermes", None, None, ("/bin/hermes", "acp"), "")
+    claude = harnesses.Harness(
+        "claude", "@agentclientprotocol/claude-agent-acp", None, "claude-acp", ("/c",), ""
+    )
+    goose = harnesses.Harness("goose", "goose", None, "goose", ("/g",), "")
+    works = harnesses.Checked(None, "hermes-agent", "0.23.6", models=("gemma4:12b",))
+    blocked = harnesses.Checked("it is not signed in", "Claude Agent", "1", models=())
+    rows, said = setups.persons([(hermes, works), (claude, blocked), (goose, None)])
+    word = setups.word(rows, False, said)
+    assert word["setups"] == [
+        {"name": name, "harness": name, "model": None, "effort": None}
+        for name in ("hermes", "claude", "goose")
+    ]
+    assert word["unready"] == {"claude": "it is not signed in"}
+    assert word["harnesses"] == [
+        {
+            "harness": "hermes",
+            "name": "hermes-agent",
+            "version": "0.23.6",
+            "models": ["gemma4:12b"],
+            "whole": True,
+        },
+        {"harness": "claude", "name": "Claude Agent", "version": "1", "models": [], "whole": False},
+    ]
+    # Claude Code takes names it does not list.
+    _, [listed] = setups.persons([(claude, harnesses.Checked(None, models=("haiku",)))])
+    assert listed["whole"] is False
+    # Each runs what a run names by its word, and the default by the word alone.
+    for model in ("hermes:gemma4:12b", "hermes:"):
+        assert setups.serving(word["setups"], model, "high")["name"] == "hermes"
+    assert setups.serving(word["setups"], "claude-haiku-5-5", "high")["name"] == "claude"

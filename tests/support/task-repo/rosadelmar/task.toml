@@ -1,0 +1,28 @@
+name = "toy-knapsack"
+title = "Toy knapsack: pack the most value"
+
+[target]
+files = ["knapsack"]
+rules = "README.md"
+try = ["examples/greedy.py", "examples/overfull.py"]
+
+[scenarios]
+feedback = 200
+holdout = 200
+gap = 0
+per_room = 50
+
+[score]
+title = "Share of the best value"
+compare = "share"
+unit = ""
+higher_is_better = true
+
+[program]
+call = "solve"
+
+[resources]
+inference_deadline = 600
+
+[agents]
+network = "off"

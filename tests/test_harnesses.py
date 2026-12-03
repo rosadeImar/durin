@@ -1,0 +1,245 @@
+"""The harnesses of a person's computer (``durin.harness.harnesses``), whose promises its person
+relies on: a word means one harness or is refused with the choices; what is fetched is what the
+registry lists, whole; one is added only once it answered, and one we hold no facts of only once its
+person said so; a renewal that fails leaves what worked; and a lab on one runs its command with its
+facts, which keep its person's own accounts out, in a home that shows its person's login, and goes
+on with its thread. The scripted agent stands for every harness."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import hashlib
+import io
+import json
+import os
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+from support import scripted_harness
+from support import scripted_messages_server as messages
+
+from durin.harness import adapter, harnesses
+from durin.session import session_program
+
+AGENTS = [
+    {"id": "claude-acp", "name": "Claude Agent", "version": "1", "distribution": {}},
+    {"id": "kimi-code", "name": "Kimi Code", "version": "1", "distribution": {}},
+    {"id": "qwen-code", "name": "Qwen Code", "version": "1", "distribution": {}},
+    {"id": "goose", "name": "goose", "version": "2", "distribution": {}},
+]
+
+
+@pytest.fixture
+def scripted(tmp_path, monkeypatch) -> Path:
+    """The scripted agent, on this shell's PATH, with a folder of its own."""
+    program = scripted_harness.install(tmp_path / "scripted")
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(scripted_harness.VARIABLE, str(tmp_path / "agent"))
+    return program
+
+
+@pytest.mark.parametrize(
+    ("word", "found"),
+    [
+        ("claude", "claude-acp"),
+        ("goose", "goose"),
+        ("kimi", "kimi-code"),
+        ("Qwen Code", "qwen-code"),
+    ],
+)
+def test_a_word_means_one_harness_of_the_registry(word, found):
+    assert harnesses.find(word, AGENTS)["id"] == found
+
+
+def test_a_word_that_means_several_or_none_is_refused_with_what_to_do():
+    with pytest.raises(harnesses.Refused, match="kimi-code .Kimi Code., qwen-code"):
+        harnesses.find("code", AGENTS)
+    # A harness the registry does not list is added by its own command (Hermes, 3 December).
+    with pytest.raises(harnesses.Refused, match="add hermes -- COMMAND"):
+        harnesses.find("hermes", AGENTS)
+
+
+def _archive(program: Path) -> bytes:
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        archive.add(program, "agent")
+    return data.getvalue()
+
+
+def _listed(data: bytes, version: str = "1", sha256: str | None = None) -> list[dict]:
+    """The registry's entry of an agent that is the archive ``data``."""
+    digest = sha256 or hashlib.sha256(data).hexdigest()
+    binary = {"archive": "https://x/a.tar.gz", "cmd": "./agent", "args": ["acp"], "sha256": digest}
+    system = harnesses._platform()[0]
+    return [
+        {
+            "id": "new-agent",
+            "name": "New Agent",
+            "version": version,
+            "distribution": {"binary": {system: binary}},
+        }
+    ]
+
+
+def test_what_the_registry_lists_is_fetched_whole_and_started_and_a_failed_renewal_changes_nothing(
+    scripted, monkeypatch
+):
+    """Added at the version the registry lists, checked by its SHA-256, and started once before it
+    is written. A renewal whose file is another, or that does not start, leaves the one that works
+    as it was; one that works is used, and what it replaces stays for the labs open on it."""
+    data = _archive(scripted)
+    monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
+    with pytest.raises(harnesses.Refused, match="--yes"):
+        harnesses.add("new-agent", agents=_listed(data))
+    assert harnesses.added() == () and not (harnesses.ROOT / "new-agent" / "1").exists()
+    one, said = harnesses.add("new-agent", yes=True, agents=_listed(data))
+    assert said.why is None and said.models == ("one",)
+    assert one.start == (str(harnesses.ROOT / "new-agent" / "1" / "agent"), "acp")
+    assert harnesses.added() == (one,) and one.name == "scripted" and one.version == "1"
+    with pytest.raises(harnesses.Refused, match="is another file"):
+        harnesses.add("new-agent", yes=True, agents=_listed(data, "2", "0" * 64))
+    broken = _archive(Path("/bin/true"))
+    monkeypatch.setattr(harnesses, "_fetched", lambda url: broken)
+    with pytest.raises(harnesses.Refused, match="cannot run an agent here"):
+        harnesses.add("new-agent", yes=True, agents=_listed(broken, "2"))
+    assert harnesses.added() == (one,) and Path(one.start[0]).is_file()
+    assert not (harnesses.ROOT / "new-agent" / "2").exists()
+    monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
+    three, _ = harnesses.add("new-agent", yes=True, agents=_listed(data, "3"))
+    assert harnesses.added() == (three,) and Path(one.start[0]).is_file()
+    harnesses.add("new-agent", yes=True, agents=_listed(data, "4"))
+    assert not Path(one.start[0]).exists() and Path(three.start[0]).is_file()
+    harnesses.remove("new-agent")
+    assert harnesses.added() == () and not (harnesses.ROOT / "new-agent").exists()
+
+
+def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(scripted):
+    """The customer's case: `add hermes -- hermes acp`. Its command is kept by its whole path, with
+    the PATH of the shell that added it, so that the service finds what that shell found."""
+    with pytest.raises(harnesses.Refused, match="is not on this shell's PATH"):
+        harnesses.add("mine", ("no-such-program", "acp"), yes=True)
+    mine, said = harnesses.add("mine", (scripted_harness.COMMAND, "acp"), yes=True)
+    assert mine.start == (str(scripted), "acp") and mine.path == os.environ["PATH"]
+    assert mine.program.command == "mine" and said.models == ("one",)
+
+
+def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
+    out = harnesses.Checked("it is not signed in", "x", "1", (("web", "Browser"),), signed_out=True)
+    monkeypatch.setattr(harnesses, "check", lambda harness: out)
+    _, said = harnesses.add("mine", (sys.executable,), yes=True)
+    assert said.sign_in == (("web", "Browser"),) and len(harnesses.added()) == 1
+
+
+def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_path, monkeypatch):
+    """An agent is granted everything it asks, so Claude Code is opened with none of its person's
+    settings and no server but those its client gives it, and Codex with each MCP server of its
+    person's off by its name, at the model and effort it runs at; found by the name a harness says
+    of itself. Hermes, whose sessions of one folder share one program, has a folder of its own that
+    links its person's."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text('[mcp_servers.mail]\ncommand = "mail"\n')
+    (tmp_path / ".hermes").mkdir()
+    (tmp_path / ".hermes/config.yaml").write_text("model: gemma4\n")
+    claude = harnesses.Harness(
+        "claude", "@agentclientprotocol/claude-agent-acp", "1", "claude-acp", ("/c",), "/bin"
+    )
+    command, environment, _ = harnesses.start(claude, "claude-haiku-5-5", None, tmp_path / "a")
+    meta = json.loads(command[command.index("--meta") + 1])
+    assert meta["claudeCode"]["options"] == {"settingSources": [], "strictMcpConfig": True}
+    assert command[command.index("--model") + 1] == "claude-haiku-5-5"
+    assert environment["CLAUDE_CONFIG_DIR"] == str(tmp_path / ".claude")
+    codex = harnesses.Harness(
+        "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
+    )
+    command, environment, _ = harnesses.start(codex, "gpt-6-luna", "low", tmp_path / "b")
+    given = json.loads(environment["CODEX_CONFIG"])
+    assert given["mcp_servers"] == {"mail": {"enabled": False}}
+    assert (given["model"], given["model_reasoning_effort"]) == ("gpt-6-luna", "low")
+    assert command[command.index("--fails") + 1] == harnesses.facts("codex").fails
+    # At its own default it is given no model and no effort.
+    _, environment, _ = harnesses.start(codex, "codex:", None, tmp_path / "b")
+    assert "model" not in json.loads(environment["CODEX_CONFIG"])
+    hermes = harnesses.Harness("hermes", "hermes-agent", "1", None, ("/h", "acp"), "/bin")
+    command, environment, _ = harnesses.start(hermes, "hermes:gemma4:12b", None, tmp_path / "c")
+    assert command[command.index("--model") + 1] == "hermes:gemma4:12b"
+    assert command[command.index("--word") + 1] == "hermes:"
+    own = Path(environment["HERMES_HOME"])
+    assert own.is_relative_to(tmp_path / "c")
+    assert (own / "config.yaml").resolve() == tmp_path / ".hermes/config.yaml"
+
+
+def test_a_labs_home_shows_its_persons_but_their_shells_files(tmp_path, monkeypatch):
+    """A harness finds its login where its person signed in; a login shell still has the lab's PATH,
+    and Git none of their settings."""
+    theirs, ours = tmp_path / "theirs", tmp_path / "ours"
+    for name in (".claude", ".profile", ".bashrc", ".gitconfig", ".zshrc"):
+        (theirs / name).mkdir(parents=True)
+    ours.mkdir()
+    (ours / ".profile").write_text("export PATH=/lab\n")
+    monkeypatch.setenv("HOME", str(theirs))
+    harnesses.home(ours)
+    harnesses.home(ours)
+    assert (ours / ".claude").resolve() == theirs / ".claude"
+    assert sorted(path.name for path in ours.iterdir()) == [".claude", ".profile"]
+    assert (ours / ".profile").read_text() == "export PATH=/lab\n"
+
+
+def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
+    assert harnesses.chat({"CLAUDECODE": "1"}) == "claude"
+    assert harnesses.chat({"CODEX_SANDBOX": "seatbelt"}) == "codex"
+    assert harnesses.chat({"PATH": "/bin"}) is None
+
+
+@pytest.mark.parametrize("model", ["mine:one", "mine:"], ids=["a model", "its own default"])
+def test_a_lab_on_an_added_harness_runs_and_goes_on_with_its_thread(
+    scripted, tmp_path, monkeypatch, model
+):
+    """A lab on a person's computer runs the harness they added by its word, one no release of ours
+    knows: at the model its run names, or its own default, its wake goes on with its thread, and
+    every reader reads its record by the word its command says."""
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    (tmp_path / "person").mkdir()
+    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True)
+    directory = tmp_path / "session"
+    for name in ("lab", "client"):
+        (directory / name).mkdir(parents=True)
+    with messages.ScriptedMessagesServer(
+        lambda request, turn: [messages.text("Rested.")]
+    ) as server:
+        # What its registry entry would give it: here, where its model is.
+        held = {"SCRIPTED_URL": server.base_url, "SCRIPTED_API_KEY": "placeholder"}
+        held[scripted_harness.VARIABLE] = str(tmp_path / "agent")
+        added = dataclasses.replace(mine, env=held)
+        monkeypatch.setattr(harnesses, "added", lambda: (added,))
+        lab = session_program.Lab(
+            session_program.Network.of("off"), (), {}, 100, 2**30, walled=False
+        )
+        session = session_program.Session(
+            directory=directory,
+            model=model,
+            effort=None,
+            prompt="Improve the program.",
+            lab=lab,
+            harness=mine.program.command,
+            one_launch=True,
+        )
+        wakes = iter([session_program.Message("wake", (("words", "Go on."),)), None])
+
+        async def wake(failed):
+            assert failed is None
+            return next(wakes)
+
+        session_program.write_texts(session)
+        record = session_program.record(
+            session, asyncio.run(session_program.turns(session, wake=wake))
+        )
+    assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
+    assert record.text.count("Rested.") == 2
+    assert len(server.requests) == 2
+    program = adapter.at(directory)
+    assert program is adapter.harness("mine") and program.thread_of(directory)
+    assert len(program.rollouts(directory)) == 1

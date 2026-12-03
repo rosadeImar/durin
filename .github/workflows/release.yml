@@ -1,0 +1,198 @@
+# A release of Durin, made from its tag here, vVERSION, and nothing else. Each platform's tar, and
+# beside it the tree's wheel, is built on GitHub's own runners (release/build.py) and attested to
+# this repository's tag; each is laid by the one line on a clean runner of its platform, where the
+# clean-computer check runs (release/clean_computer.py) and then the tests; then the entries are
+# signed with the release key, which only this workflow's `release` environment holds, and the
+# tag's GitHub release is made of the tars, their signed entries (entries.jsonl), the wheel and
+# install.sh, its notes the tag's entry of CHANGELOG.md. A tar's name holds its SHA-256, so no
+# checksum file is added. The website names a release by a change of its own.
+#
+# Run by hand (Actions, release, Run workflow), it builds and lays on a branch, and releases
+# nothing.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      # Each platform's build is its own answer: one failing stops none of the others.
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/uv
+      # Dated by the tag's commit, so a clone of the tag rebuilds the same bytes. The wheel's
+      # SHA-256 beside it, as the build reports it, which the release checks the wheel by.
+      - run: |
+          mkdir -p built && uv run --no-project python release/build.py --out built/dist > built/entry.json
+          (cd built/dist && shasum -a 256 durin-*.whl) > built/wheel.sha256
+      - name: the tag is v and the version the tar's Durin says
+        if: github.event_name == 'push'
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("built/entry.json"))["version"])')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag $GITHUB_REF_NAME is not v$version, the version its Durin says"; exit 1; }
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.event_name == 'push'
+        with:
+          subject-path: built/dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: durin-${{ matrix.runner }}
+          path: built
+          retention-days: 7
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: durin-${{ matrix.runner }}
+          path: built
+      # With the steps that reach the live site and relay, which a pull request's check leaves out.
+      - uses: ./.github/actions/lay
+        with:
+          live: true
+      - uses: ./.github/actions/uv
+      # The tests' libraries at the lock's hashes, and Durin the wheel its build made: the project
+      # is built by release/build.py alone, its backend at the hashes it pins.
+      - run: |
+          uv sync --frozen --no-install-project --no-build
+          uv pip install --no-deps built/dist/durin-*.whl
+          uv run --frozen --no-sync pytest
+
+  release:
+    needs: [build, install]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The release key is a secret of this environment, given to the one step that signs.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      # No token is left in the checkout: the one step that publishes is given it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The builds' artifacts alone, each in a folder of its name.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: durin-*
+          path: built
+      - uses: ./.github/actions/uv
+      # The signer's libraries at the lock's hashes, with nothing built, the project least of all:
+      # once the key is in a step's environment, nothing is built or fetched.
+      - run: uv sync --frozen --no-install-project --no-build
+      # What is signed is what is published, and only that: one build of each platform, its tar of
+      # the SHA-256 its entry and its name say, of the tag's version, and the one wheel all three
+      # built, of the SHA-256 each build reported. Anything else stops the release before the key
+      # is read.
+      - name: the builds' files
+        run: |
+          python3 -I - "${GITHUB_REF_NAME#v}" <<'EOF'
+          import hashlib, json, sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          PLATFORMS = {"linux-amd64", "linux-arm64", "mac"}
+          FIELDS = {"platform", "file", "version", "bytes", "sha256"}
+
+          def digest(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+          def refused(why):
+              sys.exit(f"release: {why}: nothing is signed")
+
+          folders = sorted(Path("built").iterdir())
+          if len(folders) != 3:
+              refused(f"the artifacts are {[one.name for one in folders]}, not one of each build")
+          lines, wheels = [], set()
+          for folder in folders:
+              held = {str(one.relative_to(folder)) for one in folder.rglob("*") if not one.is_dir()}
+              tars, made = list(folder.glob("dist/*.tar.gz")), list(folder.glob("dist/*.whl"))
+              named = {"entry.json", "wheel.sha256", *(f"dist/{one.name}" for one in tars + made)}
+              if len(tars) != 1 or len(made) != 1 or held != named:
+                  refused(f"{folder} holds {sorted(held)}, not an entry, a tar, a wheel and its SHA-256")
+              [tar], [wheel] = tars, made
+              said = (folder / "entry.json").read_text().splitlines()
+              if len(said) != 1:
+                  refused(f"{folder}/entry.json is not one entry")
+              entry, sha = json.loads(said[0]), digest(tar)
+              told = [entry.get("file"), entry.get("sha256"), entry.get("bytes")]
+              if set(entry) != FIELDS or told != [tar.name, sha, tar.stat().st_size]:
+                  refused(f"{tar} is {sha}, not as its entry says: {entry}")
+              if not tar.name.endswith(f"-{sha}.tar.gz"):
+                  refused(f"{tar}'s name does not hold its SHA-256, {sha}")
+              if entry["version"] != version:
+                  refused(f"{tar} is of {entry['version']}, not of the tag's version, {version}")
+              reported = (folder / "wheel.sha256").read_text().split()
+              if reported != [digest(wheel), wheel.name]:
+                  refused(f"{wheel} is {digest(wheel)}, not as its build reported: {reported}")
+              if wheel.name != f"durin-{version}-py3-none-any.whl":
+                  refused(f"{wheel} is not the wheel of the tag's version, {version}")
+              lines.append(said[0])
+              wheels.add(reported[0])
+          if sorted(json.loads(line)["platform"] for line in lines) != sorted(PLATFORMS):
+              refused(f"the builds are not one of each platform: {lines}")
+          if len(wheels) != 1:
+              refused(f"the platforms built different wheels: {sorted(wheels)}")
+          Path("entries.jsonl").write_text("".join(f"{line}\n" for line in lines))
+          print(f"release: the three builds of {version} are as they say")
+          EOF
+      # The tag's entry of CHANGELOG.md, from its heading to the next.
+      - name: the tag's notes
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          awk -v head="## $version" '$0 == head {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no entry for $version"; exit 1; }
+      # Signed by the release key, only once its public half is one Durin carries
+      # (durin.rosadelmar.release.KEYS): a release no computer would lay is not made. Python runs on
+      # the synced environment as it stands (--no-sync), Durin read from the tree (src).
+      - name: sign
+        id: sign
+        env:
+          KEY: ${{ secrets.DURIN_RELEASE_KEY }}
+        run: |
+          test -n "$KEY" || { echo "no DURIN_RELEASE_KEY in this environment"; exit 1; }
+          signer=$(printf '%s\n' "$KEY" | PYTHONPATH=src uv run --frozen --no-sync python release/sign.py --key - --public)
+          if ! PYTHONPATH=src uv run --frozen --no-sync python -c 'import sys; from durin.rosadelmar.release import KEYS; sys.exit(sys.argv[1] not in KEYS)' "$signer"; then
+            echo "the release key's public half is $signer, which durin.rosadelmar.release.KEYS does not hold: no computer would lay this release"
+            exit 1
+          fi
+          { printf '%s\n' "$KEY"; cat entries.jsonl; } | PYTHONPATH=src uv run --frozen --no-sync python release/sign.py --key - > signed.jsonl
+          mv signed.jsonl entries.jsonl
+          echo "signer=$signer" >> "$GITHUB_OUTPUT"
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Durin ${GITHUB_REF_NAME#v}" --notes-file notes.md \
+            built/*/dist/*.tar.gz entries.jsonl built/durin-ubuntu-24.04/dist/*.whl install.sh
+      # Once the release is made, and not before: the signed entries.
+      - name: what was signed
+        env:
+          SIGNER: ${{ steps.sign.outputs.signer }}
+        run: |
+          { echo "Signed by $SIGNER."; echo '```'; cat entries.jsonl; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

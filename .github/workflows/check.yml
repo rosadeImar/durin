@@ -1,0 +1,38 @@
+# Every pull request, and every push to main: the lint, a build of this platform's tar, that tar
+# laid by the one line on this clean runner with the clean-computer check, and the tests. A pull
+# request is merged only once this passes. Each new push of a pull request cancels the run it
+# replaces. Nothing here reaches the live site or relay: the clean-computer check's steps that do
+# run only in a release.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/uv
+      # The lint's and the tests' libraries at the lock's hashes, with nothing built: the project
+      # is built by release/build.py alone, its backend at the hashes it pins, and the tests run on
+      # the wheel it made.
+      - run: uv sync --frozen --no-install-project --no-build
+      - run: uv run --frozen --no-sync ruff check
+      - run: uv run --frozen --no-sync ruff format --check
+      # Built and laid before the tests run, so that the runner it is laid on is still clean.
+      - run: mkdir -p built && uv run --no-project python release/build.py --out built/dist > built/entry.json
+      - uses: ./.github/actions/lay
+      - run: |
+          uv pip install --no-deps built/dist/durin-*.whl
+          uv run --frozen --no-sync pytest

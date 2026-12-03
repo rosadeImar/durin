@@ -1,0 +1,228 @@
+"""A release of durin on a computer (`durin.rosadelmar.release`): a computer takes a signature
+under the keys it carries and no other; releases lie side by side, the one the person's launchers
+run linked as `current`; and the service's launcher serves a version on trial once."""
+
+from __future__ import annotations
+
+import base64
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from durin.rosadelmar import release
+
+SHA = "a" * 64
+
+
+# RFC 8032, section 7.1, tests 1 to 3: a public key, a message and its signature, in hex.
+VECTORS = [
+    (
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "",
+        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e3970"
+        "1cf9b46bd25bf5f0595bbe24655141438e7a100b",
+    ),
+    (
+        "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "72",
+        "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613"
+        "d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+    ),
+    (
+        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+        "af82",
+        "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760"
+        "984dc6594a7c15e9716ed28dc027beceea1ec40a",
+    ),
+]
+
+
+@pytest.mark.parametrize(("key", "message", "signature"), VECTORS)
+def test_the_standards_signatures_verify_and_none_changed_does(key, message, signature):
+    key, message, signature = bytes.fromhex(key), bytes.fromhex(message), bytes.fromhex(signature)
+    # The library agrees the vector is the standard's, so a vector mistyped here cannot pass.
+    Ed25519PublicKey.from_public_bytes(key).verify(signature, message)
+    assert release._verified(key, message, signature)
+    for changed in range(0, 64, 13):
+        flipped = bytearray(signature)
+        flipped[changed] ^= 1
+        assert not release._verified(key, message, bytes(flipped))
+    assert not release._verified(key, message + b"x", signature)
+
+
+def _public(key: Ed25519PrivateKey) -> str:
+    """``key``'s public half, raw and in base64, as ``release.KEYS`` holds one."""
+    raw = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return base64.b64encode(raw).decode()
+
+
+def test_a_release_its_holder_signed_verifies_under_its_key_alone():
+    """A computer takes a release under the key that signed it and no other, and none a change of
+    version, platform or SHA-256 made, nor one unsigned; and durin carries the release key's public
+    half alone, which no key a test makes is."""
+    holder, stranger = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    entry = {"platform": "mac", "file": "a.tar.gz", "version": "0.3.0", "bytes": 9, "sha256": SHA}
+    said = holder.sign(release.statement(entry["version"], entry["platform"], entry["sha256"]))
+    signed = {**entry, "signature": base64.b64encode(said).decode()}
+    keys = [_public(holder)]
+    assert release.signed(signed, "mac", keys)
+    assert not release.signed(signed, "mac", [_public(stranger)])
+    assert not release.signed(signed, "linux-amd64", keys)
+    assert not release.signed({**signed, "version": "0.3.1"}, "mac", keys)
+    assert not release.signed({**signed, "sha256": "b" * 64}, "mac", keys)
+    assert not release.signed(entry, "mac", keys)
+    # durin carries the release key's public half alone: a key no release job holds signs
+    # nothing it takes.
+    assert len(release.KEYS) == 1 and not release.signed(signed, "mac")
+
+
+def test_a_statement_names_one_release_alone():
+    """A field that is not a version, a platform or a SHA-256 is refused, so that no field can
+    carry another's words into the line signed."""
+    assert release.statement("0.3.0", "mac", SHA) == f"durin release 0.3.0 mac {SHA}\n".encode()
+    for version, platform, sha in [
+        ("0.3.0 mac", "linux-amd64", SHA),
+        ("0.3.0", "mac " + SHA, SHA),
+        ("0.3.0", "mac", SHA.upper()),
+        ("0.3.0\n", "mac", SHA),
+    ]:
+        with pytest.raises(ValueError):
+            release.statement(version, platform, sha)
+
+
+# The launchers of a release before the one command, and of one after it.
+BEFORE = ("durin-host", "durin-pair", "durin-sign-in")
+AFTER = ("durin", "durin-sign-in", "rosadelmar")
+
+
+def _tree(folder: Path, version: str, names: tuple[str, ...] = AFTER) -> Path:
+    tree = folder / f".incoming-{version}" / "durin"
+    (tree / "bin").mkdir(parents=True)
+    for name in names:
+        (tree / "bin" / name).write_text(f"#!/bin/sh\necho {version}\n")
+    return tree
+
+
+def test_releases_lie_side_by_side_and_current_names_the_one_used(tmp_path):
+    """Each release lies in its version's folder; using one links `current` to it and each of its
+    launchers through `current`, over a link of ours and around what is the person's own, but the
+    one its service alone runs (`durin`), and removes a link of ours to a launcher it lacks; a
+    release laid, run on itself again, stays where it lies."""
+    root, bin = tmp_path / "share/durin", tmp_path / "bin"
+    bin.mkdir()
+    (bin / "durin-pair").write_text("mine")
+    (bin / "durin-sign-in").symlink_to(tmp_path / "elsewhere")
+    first = release.lay(_tree(root, "0.3.0", BEFORE), "0.3.0", root)
+    assert release.use("0.3.0", root, bin) == ["durin-pair", "durin-sign-in"]
+    assert (root / "current").resolve() == first
+    assert (bin / "durin-host").resolve() == first / "bin/durin-host"
+    assert (bin / "durin-pair").read_text() == "mine"
+    assert os.readlink(bin / "durin-sign-in") == str(tmp_path / "elsewhere")
+    second = release.lay(_tree(root, "0.3.1"), "0.3.1", root)
+    release.use("0.3.1", root, bin)
+    assert (bin / "rosadelmar").resolve() == second / "bin/rosadelmar" and first.is_dir()
+    assert not os.path.lexists(bin / "durin")
+    # The launcher the newer release dropped goes from the person's PATH; theirs stays.
+    assert not os.path.lexists(bin / "durin-host") and (bin / "durin-pair").read_text() == "mine"
+    # A version laid again is the tree given again, whole: one a file of which went is mended.
+    (first / "bin/durin-pair").unlink()
+    again = _tree(root, "0.3.0", BEFORE)
+    assert release.lay(again, "0.3.0", root) == first and not again.exists()
+    assert sorted(path.name for path in (first / "bin").iterdir()) == sorted(BEFORE)
+    assert not list(root.glob(".removing-*"))
+    # Run on itself, through `current`, a laid release stays.
+    assert release.lay(root / "current", "0.3.1", root) == second and second.is_dir()
+
+
+def test_the_service_launcher_serves_a_version_on_trial_once_and_one_kept_from_then_on(tmp_path):
+    """The service runs the releases' launcher, which `--lay` alone writes: it serves the version in
+    use, naming its releases' folder to it; a version on trial it serves once, and one that ended
+    before it kept itself it sets aside, serving the one in use again; a version kept is the one in
+    use."""
+    root, bin, log = tmp_path / "share/durin", tmp_path / "bin", tmp_path / "served"
+    for version in ("0.3.0", "0.3.1"):
+        tree = _tree(root, version)
+        (tree / "bin/durin").write_text(
+            f'#!/bin/sh\necho "{version} $* $DURIN_RELEASES" >> {log}\n'
+        )
+        (tree / "bin/durin").chmod(0o755)
+        release.lay(tree, version, root)
+    release.use("0.3.0", root, bin)
+    release.launcher(root)
+    written = (root / release.LAUNCHER).read_text()
+
+    def served() -> str:
+        subprocess.run(
+            [str(root / release.LAUNCHER), "ROOT"], check=True, env={"PATH": "/usr/bin:/bin"}
+        )
+        return log.read_text().splitlines()[-1]
+
+    assert served() == f"0.3.0 service serve ROOT {root}"
+    release.begin("0.3.1", 4, root)
+    assert release.trial(root) == ("0.3.1", 4)
+    assert served().startswith("0.3.1 service serve ROOT")
+    # It ended without keeping itself: set aside, and the version in use serves again.
+    assert served().startswith("0.3.0 ") and release.aside(root) == {"0.3.1"}
+    assert release.trial(root) is None and served().startswith("0.3.0 ")
+    release.begin("0.3.1", 4, root)
+    assert served().startswith("0.3.1 ")
+    release.keep("0.3.1", root, bin)
+    assert release.trial(root) is None and (root / "current").resolve() == root / "0.3.1"
+    assert served().startswith("0.3.1 ") and served().startswith("0.3.1 ")
+    # No version writes the launcher as it keeps itself; a version set aside goes on trial again.
+    assert (root / release.LAUNCHER).read_text() == written
+    release.begin("0.3.1", 4, root)
+    assert release.aside(root) == set()
+
+
+def test_a_version_kept_leaves_its_own_and_the_one_before_and_one_waiting_alone(tmp_path):
+    """Laying removes nothing; a version that keeps itself removes every version's folder but its
+    own, the one in use before it and a newer one waiting to be tried, each moved out of the
+    versions' names first, the marks of versions set aside that are not newer than it; a newer
+    version set aside loses its folder and keeps its mark, so is not offered again."""
+    root, bin = tmp_path / "share/durin", tmp_path / "bin"
+    for version in ("0.2.9", "0.3.0", "0.3.1", "0.3.2", "0.3.3"):
+        release.lay(_tree(root, version), version, root)
+    bin.mkdir()
+    (root / release.ASIDE).mkdir()
+    for version in ("0.2.9", "0.3.3"):
+        (root / release.ASIDE / version).touch()
+    release.use("0.3.0", root, bin)
+    release.begin("0.3.1", 4, root)
+    # What a keep killed as it removed a version left goes at the next.
+    (root / ".removing-0.2.8/bin").mkdir(parents=True)
+    release.keep("0.3.1", root, bin)
+    assert sorted(release.versions(root)) == ["0.3.0", "0.3.1", "0.3.2"]
+    assert not list(root.glob(".removing-*"))
+    assert release.aside(root) == {"0.3.3"} and release.trial(root) is None
+    assert (bin / "rosadelmar").resolve().parent.parent == (root / "0.3.1")
+
+
+def test_the_service_says_whether_it_serves_through_the_releases_launcher(tmp_path, monkeypatch):
+    """`durin service status` says `launched` beside `on` and `active`: a unit a durin
+    before 0.2.9 wrote under the same name runs its own `durin.computer.host`, which a release laid
+    beside it does not replace until the service is turned on again (the website's `computer setup`
+    reads it)."""
+    from durin.computer import service
+
+    monkeypatch.setattr(service, "MAC", False)
+    monkeypatch.setattr(service, "UNITS", tmp_path / "units")
+    monkeypatch.setattr(release, "ROOT", tmp_path / "releases")
+    answers = {"is-enabled": "enabled\n", "is-active": "active\n"}
+    monkeypatch.setattr(
+        service,
+        "_systemctl",
+        lambda verb, *_, check=True: subprocess.CompletedProcess([], 0, stdout=answers[verb]),
+    )
+    (tmp_path / "units").mkdir()
+    unit = tmp_path / "units" / service.UNIT
+    unit.write_text(
+        service.unit(["/opt/durin-0.2.8/python/bin/python3", "-m", "durin.computer.host"])
+    )
+    assert service.status() == {"on": True, "active": True, "launched": False}
+    unit.write_text(service.unit([str(release.ROOT / release.LAUNCHER)]))
+    assert service.status() == {"on": True, "active": True, "launched": True}
