@@ -1925,11 +1925,12 @@ def _trial(arguments: argparse.Namespace, before: int) -> None:
 def _now(arguments: argparse.Namespace, root: Path | None) -> None:
     """The newer release this computer takes, where it updates itself, laid and on trial now, the
     host ending ``UPDATING`` for its service to serve it; else nothing. The relay's floor demands
-    it, so one tried here and set aside is taken again."""
+    it, so one tried here and set aside is taken again, once in a while
+    (``durin.rosadelmar.update.retried``)."""
     if root is None:
         return
     token = arguments.token_file.read_text(encoding="utf-8").strip()
-    if (version := _ready(arguments, token, root, again=True)) is None:
+    if (version := _ready(arguments, token, root, again=update.retried(root))) is None:
         return
     if (reach := _measured(arguments)) is not None:
         release.begin(version, reach, root)

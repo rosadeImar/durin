@@ -15,8 +15,10 @@ import base64
 import functools
 import hashlib
 import http.server
+import os
 import tarfile
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -333,8 +335,8 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
     """As it starts, a host on trial checks itself before it serves, and serves its trial; one the
     launcher started as another version's trial, its folder holding another durin, ends
     ``TRIED``; and one the website's document names outdated lays the newer release it takes, one
-    it set aside too, which the relay's floor demands, and puts it on trial before it ends,
-    exiting ``UPDATING``, measured by the doctor."""
+    it set aside too, which the relay's floor demands, though not one it set aside just now, and
+    puts it on trial before it ends, exiting ``UPDATING``, measured by the doctor."""
     root = tmp_path / "share/durin"
     root.mkdir(parents=True)
     monkeypatch.setenv(release.RELEASES, str(root))
@@ -371,14 +373,23 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
         update, "offered", functools.partial(update.offered, keys=[_public(holder)])
     )
     (root / release.ASIDE).mkdir(exist_ok=True)
-    (root / release.ASIDE / NEWER).touch()
-    monkeypatch.setattr(update, "lay", lambda entry, root: root / NEWER)
+    mark = root / release.ASIDE / NEWER
+    mark.touch()
+    laid = []
+    monkeypatch.setattr(update, "lay", lambda entry, root: laid.append(entry) or root / NEWER)
     read = []
     monkeypatch.setattr(doctor, "check", lambda key, service: read.append(key) or _report(None))
+    # Set aside just now, it is not fetched and tried at each start of the service: outdated.
+    with pytest.raises(SystemExit) as end:
+        host.main(argv)
+    assert end.value.code == host.OUTDATED and laid == [] and release.trial(root) is None
+    # Set aside longer ago than a host waits between its own updates, it is tried again.
+    long_ago = time.time() - update.SECONDS - 1
+    os.utime(mark, (long_ago, long_ago))
     with pytest.raises(SystemExit) as end:
         host.main(argv)
     assert end.value.code == host.UPDATING and release.trial(root) == (NEWER, len(doctor.CHECKS))
-    assert set(read) == {arguments.token_file}
+    assert len(laid) == 1 and set(read) == {arguments.token_file}
 
 
 def _computer(monkeypatch, tmp_path, *, serving: bool, offered) -> list:
