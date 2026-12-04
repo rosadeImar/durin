@@ -21,7 +21,9 @@ end sends a computer of it, and what comes up:
 ``environment`` the variables a job of its cores has on our machines, but where its sandbox puts
 its folders, which the computer gives its own; ``logs`` the names of its stdout and its stderr, as
 compute names a job's; ``large`` each large file of its commit by path, whose bytes the computer
-lays from the lab's own folder, by its SHA-256; ``trees`` the tree objects of the commit's tree that
+lays by its SHA-256 from the lab's own folder, else from its cache, which holds a view's files by
+it: a pointer the run committed, as a task's starter network, stands in the lab's folder as the
+pointer, its bytes the run's data; ``trees`` the tree objects of the commit's tree that
 its clone lacks
 (``work --at`` over a commit holding what a hand-over leaves out); ``output`` the folder of the
 job's output, which lands at ``place``, from the session's folder, where the lab's client lays it
@@ -354,8 +356,13 @@ class Runs:
         root: Path,
         send: Callable[[Mapping[str, Any]], Awaitable[None]],
         mask: masks.Mask,
+        held: Path | None = None,
     ) -> None:
         self.directory, self.send, self.mask = session.directory, send, mask
+        # The folder of this computer's cache that holds each file by its SHA-256, checked as it
+        # landed (`durin.computer.host.Cache`), where a large file's bytes are when its lab's
+        # folder holds only their pointer.
+        self.held = held
         self.clone = (session.directory / "lab").resolve()
         # The folders of the interpreter its lab's shell runs (`host._lab_python`), whose ``python``
         # runs each job's body.
@@ -560,7 +567,8 @@ class Runs:
     def _prepared(self, frame: Mapping[str, Any], folder: Path) -> str | None:
         """Its source, as a job's on our machines holds it: the files of its ``source`` folder at
         its top, the objects of the lab's clone with the trees it lacks, and each large file's
-        bytes by SHA-256 from the lab's own folder; None, or why it cannot run."""
+        bytes by SHA-256 from the lab's own folder, else from this computer's cache; None, or why
+        it cannot run."""
         source = folder / "source"
         shutil.rmtree(source, ignore_errors=True)
         source.mkdir()
@@ -590,11 +598,15 @@ class Runs:
                 f"your folder's {name} is not the bytes (sha256:{sha}) its commit names: run the "
                 "command again"
             )
-            if path.is_symlink() or not path.is_file():
+            kept = None if self.held is None else self.held / below(sha)
+            if kept is not None and kept.is_file():
+                path = kept
+            elif path.is_symlink() or not path.is_file():
                 return said
-            with path.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
-                    return said
+            else:
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
+                        return said
             if not (large / sha).exists():
                 try:
                     os.link(path, large / sha)
