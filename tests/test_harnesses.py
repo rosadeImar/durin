@@ -245,3 +245,68 @@ def test_a_lab_on_an_added_harness_runs_and_goes_on_with_its_thread(
     program = adapter.at(directory)
     assert program is adapter.harness("mine") and program.thread_of(directory)
     assert len(program.rollouts(directory)) == 1
+
+
+def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_path, monkeypatch):
+    """A message that wakes a lab may switch its model and effort: its next turn runs at them on
+    the same thread, its record says each turn's, and its sent line says the switch. A switch to a
+    model another harness runs is never made: its wake is told why, and the lab rests."""
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    (tmp_path / "person").mkdir()
+    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True)
+    directory = tmp_path / "session"
+    for name in ("lab", "client"):
+        (directory / name).mkdir(parents=True)
+    with messages.ScriptedMessagesServer(
+        lambda request, turn: [messages.text("Rested.")]
+    ) as server:
+        held = {"SCRIPTED_URL": server.base_url, "SCRIPTED_API_KEY": "placeholder"}
+        held[scripted_harness.VARIABLE] = str(tmp_path / "agent")
+        monkeypatch.setattr(harnesses, "added", lambda: (dataclasses.replace(mine, env=held),))
+        lab = session_program.Lab(
+            session_program.Network.of("off"), (), {}, 100, 2**30, walled=False
+        )
+        session = session_program.Session(
+            directory=directory,
+            model="mine:one",
+            effort="low",
+            prompt="Improve the program.",
+            lab=lab,
+            harness=mine.program.command,
+            one_launch=True,
+        )
+        switch = session_program.Message("wake", (("words", "Go on."),), ("mine:one", "high"))
+        other = session_program.Message("wake", (("words", "Go on."),), ("gpt-6-luna", None))
+        wakes = iter([switch, other, None])
+        told = []
+
+        async def wake(failed):
+            told.append(failed)
+            return next(wakes)
+
+        session_program.write_texts(session)
+        record = session_program.record(
+            session, asyncio.run(session_program.turns(session, wake=wake))
+        )
+    assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
+    assert len(server.requests) == 2
+    program = adapter.at(directory)
+    assert len(program.rollouts(directory)) == 1
+    assert record.evidence["observed_primary_model_settings"] == [
+        {"model": "mine:one", "reasoning_effort": "high"},
+        {"model": "mine:one", "reasoning_effort": "low"},
+    ]
+    sent = [
+        json.loads(line) for line in (directory / session_program.SENT).read_text().splitlines()
+    ]
+    assert [line.get("switch") for line in sent] == [{"model": "mine:one", "effort": "high"}]
+    assert told[:2] == [None, None] and "gpt-6-luna" in told[2]
+
+
+def test_a_message_without_a_switch_reads_as_before():
+    """A message's document says a switch only where it has one, and reads back whole."""
+    plain = session_program.Message("wake", (("words", "Go on."),))
+    assert plain.document == {"kind": "wake", "parts": [["words", "Go on."]]}
+    switched = dataclasses.replace(plain, switch=("cursor:Auto", None))
+    assert session_program.Message.of(switched.document) == switched
+    assert session_program.Message.of(plain.document) == plain

@@ -4,9 +4,12 @@ a team's repository starts from (``config/task-repo``), as its own Git repositor
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
+import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -42,7 +45,7 @@ def test_the_example_tasks_starter_and_greedy_score_and_overfull_is_refused(repo
     assert 0 < score(lines["starter.py"]) <= 1 and 0 < score(lines["examples/greedy.py"]) <= 1
     refused = lines["examples/overfull.py"]
     assert "refused on seed" in refused and "weigh more than the capacity" in refused
-    assert "our security limits" in out.splitlines()[-1]
+    assert out.splitlines()[-1].startswith("Not tested here: ")
 
 
 @pytest.mark.parametrize(
@@ -50,7 +53,6 @@ def test_the_example_tasks_starter_and_greedy_score_and_overfull_is_refused(repo
     [
         ('[model]\nprovider = "google"\nname = "gemini"\n', "[model]"),
         ('[reads]\nruns = "mine"\n', "[reads]"),
-        ('[environment]\ntoolchains = ["rust@1.89"]\n', "[environment]"),
     ],
 )
 def test_what_only_our_machines_can_play_is_refused_by_name(repository, capsys, table, named):
@@ -59,6 +61,118 @@ def test_what_only_our_machines_can_play_is_refused_by_name(repository, capsys, 
     status, out, err = played(capsys, str(repository / "rosadelmar"))
     assert (status, out) == (2, "")
     assert named in err and "task.check" in err
+
+
+def test_a_task_with_an_environment_plays_on_this_computers_own_tools(repository, capsys):
+    toml = repository / "rosadelmar/task.toml"
+    toml.write_text(toml.read_text() + '\n[environment]\ntoolchains = ["rust@1.89"]\n')
+    status, out, _ = played(capsys, str(repository / "rosadelmar"))
+    assert status == 0, out
+    assert "its [environment] (rust@1.89) is not built here" in out
+    assert "the task's [environment]" in out.splitlines()[-1]
+
+
+# A program that writes a file beside itself, and one that writes beneath $TMPDIR and starts a
+# process with its output thrown away, as a tool is started.
+WRITES = """import os
+
+def solve(request):
+    open(os.path.join(os.path.dirname(__file__), "kept.txt"), "w").close()
+    return []
+"""
+SCRATCH = """import subprocess, tempfile
+
+def solve(request):
+    with tempfile.NamedTemporaryFile():
+        subprocess.run(["true"], check=True, stdout=subprocess.DEVNULL)
+    return []
+"""
+
+
+@pytest.mark.skipif(
+    play._unconfined(sys.executable) is not None, reason="this computer takes no room's rights"
+)
+@pytest.mark.parametrize("tools", [False, True])
+def test_a_program_has_a_rooms_rights_and_no_more(repository, capsys, tools):
+    """It may write no file but beneath its scratch folder, and that and start processes only
+    when the task's rooms run tools, as in a room."""
+    (repository / "examples/writes.py").write_text(WRITES)
+    (repository / "examples/scratch.py").write_text(SCRATCH)
+    toml = repository / "rosadelmar/task.toml"
+    text = toml.read_text().replace(
+        'try = ["examples/greedy.py", "examples/overfull.py"]',
+        'try = ["examples/writes.py", "examples/scratch.py"]',
+    )
+    toml.write_text(
+        text.replace('call = "solve"', 'call = "solve"\ntools = true') if tools else text
+    )
+    status, out, _ = played(capsys, str(repository / "rosadelmar"))
+    lines = {line.split(":")[0].strip(): line for line in out.splitlines()}
+    assert status == 0, out
+    assert "broke on seed" in lines["examples/writes.py"]
+    assert "PermissionError" in lines["examples/writes.py"]
+    if tools:
+        assert score(lines["examples/scratch.py"]) == 0, out
+    else:
+        assert "broke on seed" in lines["examples/scratch.py"], out
+
+
+# A program that starts a process in a session of its own, which its play's process group does not
+# hold, at each request, then answers, or never does.
+LEAVES = """import subprocess, sys
+
+def solve(request):
+    subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(600)", "MARKER"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    while FOREVER:
+        pass
+    return []
+"""
+
+
+def running(marker: str) -> list[int]:
+    """The processes whose arguments hold ``marker``."""
+    found = []
+    for name in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if marker.encode() in Path(f"/proc/{name}/cmdline").read_bytes().split(b"\0"):
+                found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a play's sweep is Linux's")
+def test_every_process_a_play_started_ends_with_it(repository, capsys):
+    """However its play ends, scored or past the deadline, nothing it started runs on, a process
+    that left its session included, as a room's sweep ends what a scenario started."""
+    marker = uuid.uuid4().hex
+    for name, forever in (("answers", False), ("forever", True)):
+        program = LEAVES.replace("MARKER", marker).replace("FOREVER", str(forever))
+        (repository / f"examples/{name}.py").write_text(program)
+    toml = repository / "rosadelmar/task.toml"
+    text = toml.read_text().replace(
+        'try = ["examples/greedy.py", "examples/overfull.py"]',
+        'try = ["examples/answers.py", "examples/forever.py"]',
+    )
+    # Twenty seeds' share of a deadline of 20 s for 200 scenarios: 2 s.
+    text = text.replace("inference_deadline = 600", "inference_deadline = 20")
+    toml.write_text(text.replace('call = "solve"', 'call = "solve"\ntools = true'))
+    try:
+        status, out, _ = played(capsys, str(repository / "rosadelmar"))
+        lines = {line.split(":")[0].strip(): line for line in out.splitlines()}
+        assert status == 0, out
+        assert score(lines["examples/answers.py"]) == 0, out
+        assert "ran past the task's deadline" in lines["examples/forever.py"], out
+        assert running(marker) == []
+    finally:
+        for pid in running(marker):
+            os.kill(pid, 9)
 
 
 def test_a_program_that_breaks_or_runs_past_the_deadline_ends_its_own_play_alone(
