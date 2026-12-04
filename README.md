@@ -38,6 +38,9 @@ it.
   own user, in a folder under `~/durin/runs`, with no container around it.
 - That agent's shell holds the run's commands (`grade`, `work`, `post`, `board` and a few more),
   which reach Rosadelmar through Durin, and a Git remote for the run's repository.
+- Where the run's task names toolchains, a compiler and its tools, that shell holds them too: on
+  Linux on x86-64 the task's own, elsewhere each downloaded from its vendor, checked by its
+  SHA-256 and kept once under `~/durin/cache/toolchains`. Durin runs no script to install one.
 - What the agent writes in its folder goes up to the run, every login token and key whose shape
   Durin knows masked first.
 

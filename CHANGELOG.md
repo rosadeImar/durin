@@ -3,6 +3,21 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.1.0
+
+- **Agents on your computer get their task's toolchains.** Where a run's task names toolchains, a
+  compiler and its tools (Rust, say), an agent's shell on your computer now holds them, as an
+  agent's on Rosadelmar's machines does, and so do its `work` commands that run there. On Linux on
+  x86-64 they are the task's own files. Elsewhere each is downloaded from the toolchain's vendor,
+  checked by its SHA-256 and kept once under the cache, `~/durin/cache/toolchains`, for every run
+  that names it. A computer that cannot install one still serves the run: its agents start without
+  that toolchain, the service's log says why, and its vendor is asked again for agents that start
+  ten minutes later.
+- **An outdated computer tries a release that failed once in a while.** A computer older than the
+  oldest version Rosadelmar serves takes a newer release even where it set that release aside
+  after a failed trial. It tried it again each time its service started, which is seconds after it
+  ends. It now tries it again once every six hours.
+
 ## 2.0.0
 
 Durin is the name of what runs on your computer, and of this repository, `rosadeImar/durin`, where

@@ -355,8 +355,8 @@ class Session:
         would leave ``root`` (``below``). A lab's other paths may be absolute: a walled lab's, on
         our own machines, are that machine's own (``/task``, its socket, the run's data where the
         run holds it), and an unwalled lab, on a person's computer, is given this computer's own in
-        place of its task, its socket and its interpreter, and reads no other
-        (``durin.computer.host``)."""
+        place of its task, its task's folders on its PATH, its socket and its interpreter, and
+        reads no other (``durin.computer.host``)."""
         lab = document["lab"]
         return cls(
             directory=root / below(document["directory"]),
