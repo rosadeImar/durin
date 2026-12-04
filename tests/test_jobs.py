@@ -2,8 +2,8 @@
 where its computer holds it (`durin.session.jobs.Runs`): its cache (`durin.computer.host.Cache`),
 else its lab's folder, where the file there is those bytes, with no network; and only where it
 holds them nowhere does it ask its run, for what its job says its run holds, which then comes once
-by its link into its cache. Its run's end is the test's: what the job sends up, answered as our end
-answers it, a link a file on this computer."""
+by its link into its cache. Its run's end is the test's: what the job sends up it answers itself,
+a link a file on this computer."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from durin.computer.host import Cache
-from durin.session import mask
+from durin.session import jobs, mask
 from durin.session.jobs import Runs
 
 DATA = os.urandom(2**20 + 1)
@@ -67,8 +67,9 @@ def _job(held: list[str]) -> dict:
     }
 
 
-def _ran(computer, job: dict, links: Callable[[list[str]], dict]) -> list[dict]:
-    """Every frame the computer sent up of ``job``, each ``lacks`` answered with ``links``."""
+def _ran(computer, job: dict, links: Callable[[list[str]], dict | None]) -> list[dict]:
+    """Every frame the computer sent up of ``job``, each ``lacks`` answered with ``links``, or
+    left unanswered where it gives None."""
     up: list[dict] = []
 
     async def run() -> None:
@@ -76,8 +77,8 @@ def _ran(computer, job: dict, links: Callable[[list[str]], dict]) -> list[dict]:
 
         async def send(frame) -> None:
             up.append(dict(frame))
-            if "lacks" in frame:
-                await runs.handle({"job": frame["job"], "links": links(frame["lacks"])})
+            if "lacks" in frame and (answer := links(frame["lacks"])) is not None:
+                await runs.handle({"job": frame["job"], "links": answer})
             if "ended" in frame:
                 ended.set()
 
@@ -139,3 +140,28 @@ def test_a_large_file_held_nowhere_is_refused_unasked(computer):
     assert ended["status"]["state"] == "failed"
     assert "nowhere else on this computer or in its run" in ended["error"], ended
     assert asked == [] and not computer.cache.path(SHA).exists()
+
+
+def test_a_job_whose_run_never_answers_goes_without_and_gives_its_turn_back(computer, monkeypatch):
+    """A job waits for its run's links while it holds its turn of the computer's queue: an end that
+    has gone, or whose store does not answer, would hold it, and every job behind it, until the
+    session ended. It waits ``ASK_SECONDS`` and goes without, in words that say so."""
+    monkeypatch.setattr(jobs, "ASK_SECONDS", 0.2)
+    (computer.directory / "lab" / "model.bin").write_text(POINTER)
+    up = _ran(computer, _job([SHA]), lambda lacks: None)
+    (ended,) = [frame["ended"] for frame in up if "ended" in frame]
+    assert ended["status"]["state"] == "failed"
+    assert "its run did not answer" in ended["error"] and "run the command again" in ended["error"]
+    assert jobs._HELD == 0
+
+
+@pytest.mark.parametrize("link", ["x", {}, [1], None])
+def test_what_is_no_link_fails_its_job_in_words_and_keeps_nothing(computer, link):
+    """What comes down as a file's link and is none fails the job that asked, in the words of a
+    file that did not come, and nothing of it is kept."""
+    (computer.directory / "lab" / "model.bin").write_text(POINTER)
+    up = _ran(computer, _job([SHA]), lambda lacks: {sha: link for sha in lacks})
+    (ended,) = [frame["ended"] for frame in up if "ended" in frame]
+    assert ended["status"]["state"] == "failed"
+    assert "did not come here" in ended["error"] and "run the command again" in ended["error"]
+    assert not computer.cache.path(SHA).exists()

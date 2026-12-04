@@ -30,8 +30,9 @@ as a task's starter network, stands in the lab's folder as the pointer, its byte
 ``held`` the SHA-256s of those the run holds, which the computer asks for only where it holds them
 nowhere, as the job is about to run (``lacks``), and our end answers with their links (``links``,
 each ``durin.rosadelmar.links``'s ``FILE``, and ``error`` where it could not send them), which it
-fetches into its cache, so that each comes once; a file held nowhere is refused, unasked. An end
-that sends no ``held`` is never asked. ``trees`` the tree objects of the commit's tree that its
+fetches into its cache, where every later job finds it; one whose answer does not come within
+``ASK_SECONDS`` goes without, and a file held nowhere is refused, unasked. An end that sends no
+``held`` is never asked. ``trees`` the tree objects of the commit's tree that its
 clone lacks (``work --at`` over a commit holding what a hand-over leaves out); ``output`` the folder
 of the job's output, which lands at ``place``, from the session's folder, where the lab's client
 lays it from. ``bound`` is what its logs and outputs may hold together: past it, the job ends
@@ -87,6 +88,11 @@ JOB, END = "job.json", "end.json"
 # How often what a running job's logs gained goes up, and how long a stopped job is given to end.
 LIVE_SECONDS = 10.0
 STOP_SECONDS = 10.0
+# How long a job waits for its run's links to the large files it lacks, before it goes without
+# them. Our end signs them as it is asked, after holding in the run's store what the store lacks,
+# so a silence this long is an end that has gone, and the job holds its turn of this computer's
+# queue while it waits.
+ASK_SECONDS = 600.0
 
 
 def _iso(at: float) -> str:
@@ -667,8 +673,8 @@ class Runs:
         """Each large file's bytes in its source, by SHA-256 (``large/SHA``), from where this
         computer holds them (``_found``); and, of those it holds nowhere, each its job says its run
         holds (``held``), from its cache once our end has sent it by its link, asked for only now,
-        as the job is about to run, since a link lasts a short while (``lacks``). None, or why it
-        cannot run."""
+        as the job is about to run, since a link lasts a short while (``lacks``), and waited for
+        no longer than ``ASK_SECONDS``. None, or why it cannot run."""
         name, large = frame["job"], dict(frame.get("large") or {})
         found = await asyncio.to_thread(self._found, large)
         held = set(frame.get("held") or ())
@@ -682,16 +688,22 @@ class Runs:
             self.asking[name] = asyncio.get_running_loop().create_future()
             try:
                 await self.send({"kind": KIND, "job": name, "lacks": asked})
-                answer = await self.asking[name]
+                answer = await asyncio.wait_for(self.asking[name], ASK_SECONDS)
+            except TimeoutError:
+                # An end that has gone, or whose store does not answer: the job holds its turn of
+                # this computer's queue while it waits, so it waits no longer.
+                answer = {"error": "its run did not answer"}
             finally:
                 del self.asking[name]
-            linked = answer.get("links") or {}
+            linked = answer.get("links")
+            linked = linked if isinstance(linked, Mapping) else {}
             failed = answer.get("error")
             try:
                 await asyncio.to_thread(
                     self.cache.fetch, {sha: {"file": linked[sha]} for sha in asked if sha in linked}
                 )
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                # What did not arrive whole, and what was no link at all.
                 failed = f"{type(error).__name__}: {error}"
             for sha in asked:
                 if self.cache.path(sha).is_file():
@@ -706,7 +718,10 @@ class Runs:
                     f"did not come here ({failed or 'its run sent none'}): run the command again"
                 )
             if kept is None:
-                nowhere = "on this computer" + (" or in its run" if "held" in frame else "")
+                # Its run holds none of it where its frame names what the run holds and not this.
+                nowhere = "on this computer" + (
+                    " or in its run" if "held" in frame and sha not in held else ""
+                )
                 return (
                     f"your folder's {path} is not the bytes (sha256:{sha}) its commit names, and "
                     f"they are nowhere else {nowhere}: if you changed {path} after the commit was "
