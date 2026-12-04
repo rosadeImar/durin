@@ -35,11 +35,12 @@ path, which stays as it is, but one our end keeps current that is not as listed 
 goes over; nor one its cache holds by the SHA-256 our end names it by. What our end lays here by its
 link, which the run's store signs, or names by its SHA-256 as it sends its bytes (a view's), it
 keeps in its ``Cache``, each file once by its SHA-256, checked as it lands, and lays from there: a
-large file and a view's of ``open``; the task's image, extracted once into a tree; and what our end
+large file and a view's of ``open``; the task's image, extracted once into a tree; what our end
 wrote as the session went that its lab is told to read, a board's whole reply or what a job made,
 beside the line of a call's answer or the wake that may name it, before its client or its lab
-reads either. No session's program is laid here: each runs the one this computer has
-(``adapter.found``).
+reads either; and a large file of a job's commit that the computer holds nowhere, which the job
+finds there once it has come (``durin.session.jobs``). No session's program is laid here: each runs
+the one this computer has (``adapter.found``).
 
 Run as a program, ``python -m durin.computer.host [RELAY] ROOT``, it is this computer's end of every
 session of every run its person has that wants a computer, which the relay at ``RELAY`` (the one the
@@ -1509,9 +1510,12 @@ async def _serve(
     sender = _Sender(session, root, opened.get("held"), opened.get("up", BEFORE_UP))
     sending = asyncio.Lock()
     over = asyncio.Event()
-    # A lab's work that runs here (`durin.session.jobs`): its jobs, and what it kept of them when
-    # this computer last stopped, which goes up again.
-    runs = None if session.lab is None else jobs.Runs(session, root, frames.send, sender.mask)
+    # A lab's work that runs here (`durin.session.jobs`): its jobs, whose large files' bytes are
+    # found in its cache too, and what it kept of them when this computer last stopped, which goes
+    # up again.
+    runs = (
+        None if session.lab is None else jobs.Runs(session, root, frames.send, sender.mask, store)
+    )
     if runs is not None and not fresh:
         await runs.resume()
 
