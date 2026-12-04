@@ -7,6 +7,7 @@ import hashlib
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -42,7 +43,7 @@ def test_the_example_tasks_starter_and_greedy_score_and_overfull_is_refused(repo
     assert 0 < score(lines["starter.py"]) <= 1 and 0 < score(lines["examples/greedy.py"]) <= 1
     refused = lines["examples/overfull.py"]
     assert "refused on seed" in refused and "weigh more than the capacity" in refused
-    assert "our security limits" in out.splitlines()[-1]
+    assert out.splitlines()[-1].startswith("Not tested here: ")
 
 
 @pytest.mark.parametrize(
@@ -50,7 +51,6 @@ def test_the_example_tasks_starter_and_greedy_score_and_overfull_is_refused(repo
     [
         ('[model]\nprovider = "google"\nname = "gemini"\n', "[model]"),
         ('[reads]\nruns = "mine"\n', "[reads]"),
-        ('[environment]\ntoolchains = ["rust@1.89"]\n', "[environment]"),
     ],
 )
 def test_what_only_our_machines_can_play_is_refused_by_name(repository, capsys, table, named):
@@ -59,6 +59,60 @@ def test_what_only_our_machines_can_play_is_refused_by_name(repository, capsys, 
     status, out, err = played(capsys, str(repository / "rosadelmar"))
     assert (status, out) == (2, "")
     assert named in err and "task.check" in err
+
+
+def test_a_task_with_an_environment_plays_on_this_computers_own_tools(repository, capsys):
+    toml = repository / "rosadelmar/task.toml"
+    toml.write_text(toml.read_text() + '\n[environment]\ntoolchains = ["rust@1.89"]\n')
+    status, out, _ = played(capsys, str(repository / "rosadelmar"))
+    assert status == 0, out
+    assert "its [environment] (rust@1.89) is not built here" in out
+    assert "the task's [environment]" in out.splitlines()[-1]
+
+
+# A program that writes a file beside itself, and one that writes beneath $TMPDIR and starts a
+# process with its output thrown away, as a tool is started.
+WRITES = """import os
+
+def solve(request):
+    open(os.path.join(os.path.dirname(__file__), "kept.txt"), "w").close()
+    return []
+"""
+SCRATCH = """import subprocess, tempfile
+
+def solve(request):
+    with tempfile.NamedTemporaryFile():
+        subprocess.run(["true"], check=True, stdout=subprocess.DEVNULL)
+    return []
+"""
+
+
+@pytest.mark.skipif(
+    play._unconfined(sys.executable) is not None, reason="this computer takes no room's rights"
+)
+@pytest.mark.parametrize("tools", [False, True])
+def test_a_program_has_a_rooms_rights_and_no_more(repository, capsys, tools):
+    """It may write no file but beneath its scratch folder, and that and start processes only
+    when the task's rooms run tools, as in a room."""
+    (repository / "examples/writes.py").write_text(WRITES)
+    (repository / "examples/scratch.py").write_text(SCRATCH)
+    toml = repository / "rosadelmar/task.toml"
+    text = toml.read_text().replace(
+        'try = ["examples/greedy.py", "examples/overfull.py"]',
+        'try = ["examples/writes.py", "examples/scratch.py"]',
+    )
+    toml.write_text(
+        text.replace('call = "solve"', 'call = "solve"\ntools = true') if tools else text
+    )
+    status, out, _ = played(capsys, str(repository / "rosadelmar"))
+    lines = {line.split(":")[0].strip(): line for line in out.splitlines()}
+    assert status == 0, out
+    assert "broke on seed" in lines["examples/writes.py"]
+    assert "PermissionError" in lines["examples/writes.py"]
+    if tools:
+        assert score(lines["examples/scratch.py"]) == 0, out
+    else:
+        assert "broke on seed" in lines["examples/scratch.py"], out
 
 
 def test_a_program_that_breaks_or_runs_past_the_deadline_ends_its_own_play_alone(
