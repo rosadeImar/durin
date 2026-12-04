@@ -146,7 +146,7 @@ def test_a_toolchain_that_could_not_be_made_is_not_asked_for_again_at_once(
 ):
     """Every session of a run waits for the one that lays its toolchain: where its vendor does not
     answer, each is told why at once, and none asks the vendor in its turn. A document that asks
-    for its rows elsewhere is tried, and so is the same one once a while has passed."""
+    for its rows elsewhere is tried."""
     row = vendor.row("solc-macos", b"solc", file="bin/solc")
     document, cache = {"path": ["bin"], "rows": [row]}, host.Cache(tmp_path)
     served = vendor.files.pop(row["url"])
@@ -207,19 +207,21 @@ def test_a_toolchain_that_lacks_a_folder_of_its_path_is_refused(tmp_path, vendor
         host.Cache(tmp_path).toolchain({"path": ["bin", "sbin"], "rows": [row]})
 
 
-def test_a_row_is_fetched_as_the_whole_of_its_bytes_and_no_more(tmp_path, monkeypatch):
-    """A row is asked of its vendor as the cache asks a run's store for a file: by the range of the
+def test_a_row_is_fetched_as_the_whole_of_its_bytes_and_no_more(tmp_path, vendor, monkeypatch):
+    """A row is asked of its vendor as the cache asks a run's store for a file, by the range of the
     bytes it is said to hold, so that another file fills no disk before its SHA-256 says it is
-    another, and an answer cut short is asked for again from where it was cut."""
-    asked = []
-    monkeypatch.setattr(host.links, "fetch", lambda files: asked.extend(files.values()))
-    row = {"path": "solc", "sha256": "0" * 64, "bytes": 4, "url": "https://vendor.example/solc"}
+    another."""
+    row, asked = vendor.row("solc-macos", b"solc", file="bin/solc"), []
 
-    with pytest.raises(FileNotFoundError):
-        host.Cache(tmp_path).toolchain({"path": ["bin"], "rows": [{**row, "file": "bin/solc"}]})
+    def fetch(files):
+        asked.extend(files.values())
+        vendor.fetch(files)
 
-    part = {"url": "https://vendor.example/solc", "offset": 0, "length": 4, "headers": {}}
-    assert asked == [{"size": 4, "parts": [part]}]
+    monkeypatch.setattr(host.links, "fetch", fetch)
+    (folder,), _ = host.Cache(tmp_path).toolchain({"path": ["bin"], "rows": [row]})
+
+    part = {"url": row["url"], "offset": 0, "length": 4, "headers": {}}
+    assert asked == [{"size": 4, "parts": [part]}] and (folder / "solc").read_bytes() == b"solc"
 
 
 @pytest.mark.parametrize(

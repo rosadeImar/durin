@@ -427,6 +427,8 @@ class Cache:
                     try:
                         self._lay(laying, root)
                     except Exception as error:
+                        # Kept without what led to it, which holds its vendor's answer open.
+                        error.__context__ = None
                         _LACKED[asked] = time.monotonic(), error
                         raise
         if missing := [folder for folder in laying.path if not (root / folder).is_dir()]:
