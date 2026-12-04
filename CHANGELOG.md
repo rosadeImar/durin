@@ -3,6 +3,17 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.2.0
+
+- **An agent is woken for a result its command never showed it.** `grade` and `result --wait`
+  wait for a result, and an agent's turn can end while they wait. Rosadelmar counted such a
+  result as read once it had sent it, so the agent sat until someone wrote to it. Now the
+  command tells Rosadelmar once it has shown the result, as `work` already did, and a result
+  whose command went first wakes the agent. A command that prints into a closed pipe, as one
+  left running after its turn does, says nothing either. This holds for runs started once
+  Rosadelmar's own side asks for that word. In such a run, a computer on an older Durin has its
+  agents woken once more for a result an attached `grade` already printed, until it updates.
+
 ## 2.1.1
 
 - **Your agents can change model without starting over.** A run can switch one of its agents to

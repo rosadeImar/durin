@@ -20,11 +20,16 @@ reader of the output reads it as the session's document), but a work job's resul
 attached work command ends (``_end``). A reply that accepts the request it named, pending, is
 waited for: the tool asks ``result`` for it with ``wait``, which holds until its result is saved,
 and prints that, unless ``--detach``, when the acceptance alone prints, its request_id read later
-with ``result REQUEST_ID``, which ``--wait`` holds until it has its result. It exits 0 when the
-answer is done, pending or read, and 1 when it is refused or failed. A reader of its stdout that
-has gone, as ``| head`` goes, ends nothing: what is left to print goes nowhere, and the command
-lays its files and ends with its own status. A program's call of its shell waits on it as long as
-it waits (``durin.harness.claude_code.WAIT_MS``).
+with ``result REQUEST_ID``, which ``--wait`` holds until it has its result. A reply may say
+``"read": false`` beside a result it hands the lab, as one does whose call waited for that result,
+and the tool leaves it out as it prints the reply: its session then takes the result for read only
+once the tool, having shown it, says so on the reply's connection (``READ``), so a command its
+lab's turn ends before then leaves the result to its lab's wake. It exits 0 when the answer is
+done, pending or read, and 1 when it is refused or failed. A reader of its stdout that has gone, as
+``| head`` goes, ends nothing: what is left to print goes nowhere, and the command lays its files
+and ends with its own status, saying of no result printed after that that it showed it. A
+program's call of its shell waits on it as long as it waits
+(``durin.harness.claude_code.WAIT_MS``).
 
 ``work`` is the one verb the tool builds itself (``work``): ``work [--cores N] [--memory SIZE] [--at
 COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job of its own, over a commit:
@@ -117,9 +122,12 @@ NAMES = frozenset({"grade", "work"})
 # as our end (the run's server side) gives it.
 PUSHED = ("path", "files")
 ENDED = ("output_path", "output_digests")
-# The line a work command's client writes back on its connection once it has shown its job's result
-# to its lab (``_followed``): the one sign our end takes for the result's read. A client that goes
-# without it leaves the result to its lab's wake.
+# The line a client writes back on its connection once it has shown its lab the result its session
+# handed it there (``_said``), the one sign our end takes for the result's read: after a reply that
+# says ``"read": false`` beside its result, printed while its stdout still had a reader (``main``),
+# and after a work command's end, which every session waits to hear and whose end line went to its
+# stderr (``_followed``). It is said nowhere else, since a session that asked for nothing may have
+# closed its side already. A result whose client goes without it is left to its lab's wake.
 READ = b'{"read": true}\n'
 # Where a work command's client keeps its index and what it knows of its folder's large files, in
 # its lab's clone's Git folder, so that Git's record of each file holds from command to command.
@@ -282,15 +290,22 @@ def _commit(name: str) -> str | None:
     return found.stdout.strip() if found.returncode == 0 else None
 
 
+# Whether the reader of this command's stdout has gone (``_out``): what it has printed since
+# reached no one.
+_reader_gone = False
+
+
 def _out(text: str) -> None:
     """``text`` on stdout. A reader that has gone, as ``| head`` goes, ends nothing: stdout points
     at /dev/null from then on (Python's own recipe for a closed pipe), so the command goes on to
     lay its files and ends with its own status."""
+    global _reader_gone
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        _reader_gone = True
 
 
 def _printed(reply: Mapping[str, Any]) -> None:
@@ -334,7 +349,7 @@ def main(argv: Sequence[str]) -> int:
         arguments["commit"] = _commit(arguments["commit"]) or arguments["commit"]
     socket = settings["socket"]
     try:
-        reply = session_mcp._call(socket, verb, arguments)
+        reply, connection = session_mcp._asked(socket, verb, arguments)
         if names is not None and isinstance(reply.get("request_id"), str) and "error" not in reply:
             sys.stderr.write(f"[{verb}] {reply['request_id']} accepted\n")
             sys.stderr.flush()
@@ -344,16 +359,29 @@ def main(argv: Sequence[str]) -> int:
             and reply.get("state") == "pending"
             and isinstance(reply.get("request_id"), str)
         ):
+            connection.close()
             _printed(reply)
-            reply = session_mcp._call(
+            reply, connection = session_mcp._asked(
                 socket, "result", {"request_id": reply["request_id"], "wait": True}
             )
     except (OSError, ValueError) as error:
         print(f"{verb}: the session's socket: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
-    # A work job's result, once its job has ended, ends as an attached work command does: what it
-    # printed, the tail of its logs here, its files laid, its end line and its job's status; a
-    # pending one names no output, and prints as any reply.
+    with connection:
+        asked = reply.pop("read", None) is False
+        status = _replied(settings, verb, reply)
+        # A result printed to a reader that had gone was shown to no one, as a command that
+        # outlives its lab's turn finds: it says nothing, and the result is left to its lab's wake.
+        if asked and not _reader_gone:
+            _said(connection)
+    return status
+
+
+def _replied(settings: Mapping[str, Any], verb: str, reply: Mapping[str, Any]) -> int:
+    """A verb's last reply, shown: the command's status. A work job's result, once its job has
+    ended, ends as an attached work command does: what it printed, the tail of its logs here, its
+    files laid, its end line and its job's status; a pending one names no output, and prints as any
+    reply."""
     if verb == "result" and "work" in settings and ENDED[1] in reply:
         log = reply.get("log_tail") or ""
         seconds = (reply.get("usage") or {}).get("allocated_seconds")
@@ -787,11 +815,17 @@ def _followed(place: Mapping[str, Any], stream, connection, started: float) -> i
         # A file a push laid that the job's end does not hold, as it ended, is as it was.
         pushes.undo(result.get(ENDED[1]) or {})
     status = _end(place, result, time.time() - started)
+    _said(connection)
+    return status
+
+
+def _said(connection) -> None:
+    """``READ``, on the connection a result was handed on, once it has been shown. A session that
+    has gone hears nothing, and the command ends as it would have."""
     try:
         connection.sendall(READ)
     except OSError:
-        pass  # A session that has gone hears nothing.
-    return status
+        pass
 
 
 def _end(place: Mapping[str, Any], result: Mapping[str, Any], seconds: float | None) -> int:
