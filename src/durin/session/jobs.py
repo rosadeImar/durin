@@ -7,12 +7,14 @@ from its ``source``, the job body a lab's helpers hold, which checks the commit 
 command, so the command sees what it sees on our machines and the same files come back. What our
 end sends a computer of it, and what comes up:
 
-    down  {job, cores, bound, source, argv, environment, logs, large, trees, output, place, home}
-                                                                          start it
+    down  {job, cores, bound, source, argv, environment, logs, large, held, trees, output, place,
+           home}                                                          start it
+          {job, links}                     the links of the large files it asked for
           {job, fetch}                     send the file at ``fetch`` that a job left here
           {job, cancel}                                                   cancel it
           {job, taken}                     our end holds its end and every byte of it
-    up    {job, running}                                                  it started
+    up    {job, lacks}                     the large files of ``held`` it holds nowhere
+          {job, running}                                                  it started
           {job, log, offset, data}          what a log of it gained, as it runs and at its end
           {job, file, offset, data}         each output that comes home, a file in pieces
           {job, ended}                      last: its status, its outputs' sizes, those it kept
@@ -21,13 +23,19 @@ end sends a computer of it, and what comes up:
 ``environment`` the variables a job of its cores has on our machines, but where its sandbox puts
 its folders, which the computer gives its own; ``logs`` the names of its stdout and its stderr, as
 compute names a job's; ``large`` each large file of its commit by path, whose bytes the computer
-lays by its SHA-256 from the lab's own folder, else from its cache, which holds a view's files by
-it: a pointer the run committed, as a task's starter network, stands in the lab's folder as the
-pointer, its bytes the run's data; ``trees`` the tree objects of the commit's tree that
-its clone lacks
-(``work --at`` over a commit holding what a hand-over leaves out); ``output`` the folder of the
-job's output, which lands at ``place``, from the session's folder, where the lab's client lays it
-from. ``bound`` is what its logs and outputs may hold together: past it, the job ends
+finds by their SHA-256 where it holds them, with no network: its cache
+(``durin.computer.host.Cache``), which holds a view's files by it, checked as they landed, else the
+lab's own folder at that path, where its file there is those bytes (a pointer the run committed,
+as a task's starter network, stands in the lab's folder as the pointer, its bytes the run's data);
+``held`` the SHA-256s of those the run holds, which the computer asks for only where it holds them
+nowhere, as the job is about to run (``lacks``), and our end answers with their links (``links``,
+each ``durin.rosadelmar.links``'s ``FILE``, and ``error`` where it could not send them), which it
+fetches into its cache, where every later job finds it; one whose answer does not come within
+``ASK_SECONDS`` goes without, and a file held nowhere is refused, unasked. An end that sends no
+``held`` is never asked. ``trees`` the tree objects of the commit's tree that its
+clone lacks (``work --at`` over a commit holding what a hand-over leaves out); ``output`` the folder
+of the job's output, which lands at ``place``, from the session's folder, where the lab's client
+lays it from. ``bound`` is what its logs and outputs may hold together: past it, the job ends
 ``output_limit``. Each piece is masked (``durin.session.mask``) and at most ``CHUNK`` bytes, so that
 its frame is one of the relay's and neither end holds a file whole; a piece at offset 0 starts its
 file again.
@@ -59,7 +67,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from durin import _json as json
 from durin.session import mask as masks
@@ -80,6 +88,11 @@ JOB, END = "job.json", "end.json"
 # How often what a running job's logs gained goes up, and how long a stopped job is given to end.
 LIVE_SECONDS = 10.0
 STOP_SECONDS = 10.0
+# How long a job waits for its run's links to the large files it lacks, before it goes without
+# them. Our end signs them as it is asked, after holding in the run's store what the store lacks,
+# so a silence this long is an end that has gone, and the job holds its turn of this computer's
+# queue while it waits.
+ASK_SECONDS = 600.0
 
 
 def _iso(at: float) -> str:
@@ -107,12 +120,20 @@ class Jobs:
         self._down = down
         self._bound.set()
 
-    def run(self, job: Mapping[str, Any], *, logs: Path, files: Path) -> dict[str, Any]:
+    def run(
+        self,
+        job: Mapping[str, Any],
+        *,
+        logs: Path,
+        files: Path,
+        links: Callable[[list[str]], Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Run ``job`` on the computer and wait for it: ``{status, outputs, on_computer, error,
         landed}``, its outputs by name with the SHA-256 this end gave each that came home as it
         landed, and the computer's of each it kept (``home``), whose sizes ``on_computer`` gives,
-        and how many bytes of it landed in all."""
-        landing = _Landing(job, logs, files)
+        and how many bytes of it landed in all. ``links`` gives the link of each large file of its
+        ``held`` that its computer asks for, by its SHA-256, as it is asked."""
+        landing = _Landing(job, logs, files, links)
         with self._lock:
             if self._closed is not None:
                 return _lost(self._closed)
@@ -148,10 +169,19 @@ class Jobs:
     def received(self, frame: Mapping[str, Any]) -> list[dict[str, Any]]:
         """A frame of a job from the computer, acted on; what goes down in answer: ``taken`` once a
         job has ended, even one this end waits on no more (a computer that started again sends it
-        again)."""
+        again); and ``links`` to what it ``lacks``, each of them its job said its run holds and no
+        other, from a thread of its own, so that the session's loop waits on no store; an ask with
+        none of them at once, since a job waits for its answer."""
         name = frame["job"]
         with self._lock:
             landing = self._jobs.get(name)
+        if "lacks" in frame:
+            held = frozenset() if landing is None else landing.held
+            asked = sorted({sha for sha in frame["lacks"] if isinstance(sha, str) and sha in held})
+            if not asked:
+                return [{"kind": KIND, "job": name, "links": {}}]
+            threading.Thread(target=self._linked, args=(name, landing, asked), daemon=True).start()
+            return []
         if "ended" in frame:
             if landing is not None:
                 landing.end(frame["ended"])
@@ -162,6 +192,17 @@ class Jobs:
             elif "log" in frame or "file" in frame:
                 landing.write(frame)
         return []
+
+    def _linked(self, name: str, landing: _Landing, asked: list[str]) -> None:
+        """The links of the large files ``asked`` for, sent down: those ``landing``'s ``links``
+        gives, and why where it could not, so that the job says why it goes without them."""
+        answer: dict[str, Any] = {"kind": KIND, "job": name}
+        try:
+            answer["links"] = dict(landing.links(asked))
+        except Exception as error:  # noqa: BLE001 - why is the job's, which says it
+            answer |= {"links": {}, "error": f"{type(error).__name__}: {error}"}
+        assert self._down is not None
+        self._down(answer)
 
     def reading(self, name: str) -> dict[str, Any] | None:
         """Where a job this end waits on stands, ``{where, since}``: queued, running, or copying its
@@ -206,8 +247,17 @@ class _Landing:
     """What of one job has landed at our end: each log and output by its size, and each output's
     hash as it lands."""
 
-    def __init__(self, job: Mapping[str, Any], logs: Path, files: Path) -> None:
+    def __init__(
+        self,
+        job: Mapping[str, Any],
+        logs: Path,
+        files: Path,
+        links: Callable[[list[str]], Mapping[str, Any]] | None,
+    ) -> None:
         self.bound, self.logs, self.files = job["bound"], logs, files
+        # The large files its run holds, by SHA-256, which this end links once its computer asks.
+        self.held = frozenset(job.get("held") or ()) if links is not None else frozenset()
+        self.links = links
         self.named = tuple(job["logs"])
         self.asked, self.running, self.copying = time.time(), None, None
         self.sizes: dict[tuple[str, str], int] = {}
@@ -344,11 +394,25 @@ def _queue() -> _Queue:
     return _QUEUES[loop]
 
 
+class Cache(Protocol):
+    """What this computer keeps of its runs' files, each once by its SHA-256
+    (``durin.computer.host.Cache``)."""
+
+    def path(self, sha: str) -> Path:
+        """Where the file of ``sha`` is kept, if it is."""
+        ...
+
+    def fetch(self, wanted: Mapping[str, Mapping[str, Any]]) -> None:
+        """Each of ``wanted``, ``{SHA: {"file"}}``, fetched by its link and kept."""
+        ...
+
+
 class Runs:
     """A session's jobs on this computer: each it is sent, run in its turn of the computer's queue,
-    and each file a job left here that our end asks for, sent (``handle``); those it kept when its
-    computer last stopped, sent again (``resume``); and, as the session ends, each it holds ended
-    and sent (``close``)."""
+    its large files' bytes found by their SHA-256 where this computer holds them, its ``cache``
+    among them, and each file a job left here that our end asks for, sent (``handle``); those it
+    kept when its computer last stopped, sent again (``resume``); and, as the session ends, each it
+    holds ended and sent (``close``)."""
 
     def __init__(
         self,
@@ -356,13 +420,14 @@ class Runs:
         root: Path,
         send: Callable[[Mapping[str, Any]], Awaitable[None]],
         mask: masks.Mask,
-        held: Path | None = None,
+        cache: Cache | None = None,
     ) -> None:
         self.directory, self.send, self.mask = session.directory, send, mask
-        # The folder of this computer's cache that holds each file by its SHA-256, checked as it
-        # landed (`durin.computer.host.Cache`), where a large file's bytes are when its lab's
-        # folder holds only their pointer.
-        self.held = held
+        # This computer's cache, which keeps each file once by its SHA-256, checked as it landed:
+        # where a large file's bytes are when its lab's folder holds only their pointer, and where
+        # one its run sends by its link is kept. A computer given none finds them in its lab's
+        # folder alone, and asks for none.
+        self.cache = cache
         self.clone = (session.directory / "lab").resolve()
         # The folders of the interpreter its lab's shell runs (`host._lab_python`), whose ``python``
         # runs each job's body.
@@ -376,11 +441,16 @@ class Runs:
         self.stopping: dict[str, str] = {}
         self.groups: dict[str, int] = {}
         self.sent: dict[str, dict[str, int]] = {}
+        # What each job waits for of our end as it is about to run: the links of what it lacks.
+        self.asking: dict[str, asyncio.Future[Mapping[str, Any]]] = {}
 
     async def handle(self, frame: Mapping[str, Any]) -> None:
         name = below(frame["job"])
         if "cancel" in frame:
             self._stop(name, "cancelled")
+        elif "links" in frame:
+            if (waiting := self.asking.get(name)) is not None and not waiting.done():
+                waiting.set_result(frame)
         elif frame.get("taken"):
             await asyncio.to_thread(shutil.rmtree, self.keep / name, True)
         elif name not in self.tasks and not (self.keep / name).exists():
@@ -434,6 +504,8 @@ class Runs:
 
     def _stop(self, name: str, why: str) -> None:
         self.stopping.setdefault(name, why)
+        if (waiting := self.asking.get(name)) is not None and not waiting.done():
+            waiting.set_result({})
         group = self.groups.get(name)
         if group is None:
             return
@@ -519,6 +591,10 @@ class Runs:
         ended: its status words and facts, and why it could not run, where it could not."""
         name = frame["job"]
         refused = await asyncio.to_thread(self._prepared, frame, folder)
+        if refused is None:
+            refused = await self._large(frame, folder)
+        if name in self.stopping:
+            return {"state": self.stopping[name], "finished_at": _iso(time.time())}, None
         if refused is not None:
             return {"state": "failed", "finished_at": _iso(time.time())}, refused
         process = await asyncio.to_thread(self._started, frame, folder)
@@ -565,10 +641,9 @@ class Runs:
                 self._stop(name, "output_limit")
 
     def _prepared(self, frame: Mapping[str, Any], folder: Path) -> str | None:
-        """Its source, as a job's on our machines holds it: the files of its ``source`` folder at
-        its top, the objects of the lab's clone with the trees it lacks, and each large file's
-        bytes by SHA-256 from the lab's own folder, else from this computer's cache; None, or why
-        it cannot run."""
+        """Its source, as a job's on our machines holds it, but its large files (``_large``): the
+        files of its ``source`` folder at its top and the objects of the lab's clone with the trees
+        it lacks; None, or why it cannot run."""
         source = folder / "source"
         shutil.rmtree(source, ignore_errors=True)
         source.mkdir()
@@ -590,31 +665,93 @@ class Runs:
             )
             if made.stdout.decode().strip() != tree["id"]:
                 return f"the tree {tree['id']} its run sent is not what its id names"
-        large = source / "large"
-        large.mkdir()
-        for name, sha in sorted(frame.get("large", {}).items()):
-            path = self.clone / below(name)
-            said = (
-                f"your folder's {name} is not the bytes (sha256:{sha}) its commit names: run the "
-                "command again"
-            )
-            kept = None if self.held is None else self.held / below(sha)
-            if kept is not None and kept.is_file():
-                path = kept
-            elif path.is_symlink() or not path.is_file():
-                return said
-            else:
-                with path.open("rb") as stream:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
-                        return said
-            if not (large / sha).exists():
-                try:
-                    os.link(path, large / sha)
-                except OSError:
-                    shutil.copyfile(path, large / sha)
         for each in ("tmp", "output"):
             (folder / each).mkdir(exist_ok=True)
         return None
+
+    async def _large(self, frame: Mapping[str, Any], folder: Path) -> str | None:
+        """Each large file's bytes in its source, by SHA-256 (``large/SHA``), from where this
+        computer holds them (``_found``); and, of those it holds nowhere, each its job says its run
+        holds (``held``), from its cache once our end has sent it by its link, asked for only now,
+        as the job is about to run, since a link lasts a short while (``lacks``), and waited for
+        no longer than ``ASK_SECONDS``. None, or why it cannot run."""
+        name, large = frame["job"], dict(frame.get("large") or {})
+        found = await asyncio.to_thread(self._found, large)
+        held = set(frame.get("held") or ())
+        # A computer with no cache has nowhere to keep what its run would send, and asks for none.
+        lacking = () if self.cache is None else {s for s in large.values() if s not in found}
+        asked = sorted(sha for sha in lacking if sha in held)
+        # Why what was asked for did not come, where it did not.
+        failed = None
+        if asked and name not in self.stopping:
+            assert self.cache is not None
+            self.asking[name] = asyncio.get_running_loop().create_future()
+            try:
+                await self.send({"kind": KIND, "job": name, "lacks": asked})
+                answer = await asyncio.wait_for(self.asking[name], ASK_SECONDS)
+            except TimeoutError:
+                # An end that has gone, or whose store does not answer: the job holds its turn of
+                # this computer's queue while it waits, so it waits no longer.
+                answer = {"error": "its run did not answer"}
+            finally:
+                del self.asking[name]
+            linked = answer.get("links")
+            linked = linked if isinstance(linked, Mapping) else {}
+            failed = answer.get("error")
+            try:
+                await asyncio.to_thread(
+                    self.cache.fetch, {sha: {"file": linked[sha]} for sha in asked if sha in linked}
+                )
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                # What did not arrive whole, and what was no link at all.
+                failed = f"{type(error).__name__}: {error}"
+            for sha in asked:
+                if self.cache.path(sha).is_file():
+                    found[sha] = self.cache.path(sha)
+        into = folder / "source" / "large"
+        into.mkdir()
+        for path, sha in sorted(large.items()):
+            kept = found.get(sha)
+            if kept is None and sha in asked:
+                return (
+                    f"its run holds the bytes (sha256:{sha}) its commit names at {path}, but they "
+                    f"did not come here ({failed or 'its run sent none'}): run the command again"
+                )
+            if kept is None:
+                # Its run holds none of it where its frame names what the run holds and not this.
+                nowhere = "on this computer" + (
+                    " or in its run" if "held" in frame and sha not in held else ""
+                )
+                return (
+                    f"your folder's {path} is not the bytes (sha256:{sha}) its commit names, and "
+                    f"they are nowhere else {nowhere}: if you changed {path} after the commit was "
+                    "made, run the command again; else a job that makes it again gives you its "
+                    "bytes"
+                )
+            if not (into / sha).exists():
+                try:
+                    os.link(kept, into / sha)
+                except OSError:
+                    shutil.copyfile(kept, into / sha)
+        return None
+
+    def _found(self, large: Mapping[str, str]) -> dict[str, Path]:
+        """Where this computer holds the bytes of each of ``large``, by its SHA-256, with no
+        network: its cache, whose files were checked as they landed, else its lab's folder at its
+        path, where the file there is those bytes."""
+        found: dict[str, Path] = {}
+        for name, sha in sorted(large.items()):
+            if sha in found:
+                continue
+            kept = None if self.cache is None else self.cache.path(sha)
+            path = self.clone / below(name)
+            if kept is not None and kept.is_file():
+                found[sha] = kept
+            elif path.is_file() and not path.is_symlink():
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() == sha:
+                        found[sha] = path
+        return found
 
     def _started(self, frame: Mapping[str, Any], folder: Path) -> subprocess.Popen[bytes]:
         """Its process, in a group of its own: its ``argv``'s program from its source, by the

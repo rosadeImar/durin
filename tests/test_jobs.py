@@ -1,49 +1,167 @@
-"""A lab's work on its own computer (`durin.session.jobs`): a job's large files, whose bytes the
-computer lays by their SHA-256 for the job body to check its commit out with."""
+"""A lab's job on its computer finds each large file of its commit by the SHA-256 its pointer names,
+where its computer holds it (`durin.session.jobs.Runs`): its cache (`durin.computer.host.Cache`),
+else its lab's folder, where the file there is those bytes, with no network; and only where it
+holds them nowhere does it ask its run, for what its job says its run holds, which then comes once
+by its link into its cache. Its run's end is the test's: what the job sends up it answers itself,
+a link a file on this computer."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-import subprocess
+import os
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
-from durin.session import mask
+import pytest
+
+from durin.computer.host import Cache
+from durin.session import jobs, mask
 from durin.session.jobs import Runs
 
-POINTER = b"version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n"
+DATA = os.urandom(2**20 + 1)
+SHA = hashlib.sha256(DATA).hexdigest()
+# What a lab's folder holds of a file whose bytes it does not: the pointer its commit holds.
+POINTER = f"version https://git-lfs.github.com/spec/v1\noid sha256:{SHA}\nsize {len(DATA)}\n"
+# The job's body: the SHA-256 of each large file's bytes as its source holds them, in its output.
+BODY = """import hashlib, os
+made = os.path.join(os.environ["COMPUTE_OUTPUT"], "made")
+os.makedirs(made)
+for name in os.listdir("large"):
+    with open(os.path.join("large", name), "rb") as stream:
+        seen = hashlib.sha256(stream.read()).hexdigest()
+    with open(os.path.join(made, name), "w") as out:
+        out.write(seen)
+"""
 
 
-async def _nothing_sent(frame) -> None:
-    raise AssertionError(frame)
+@pytest.fixture
+def computer(tmp_path):
+    """A session's folder on a computer, its lab's clone at ``lab``, its helpers beside it, and the
+    computer's cache."""
+    directory = tmp_path / "run" / "island" / "session"
+    (directory / "lab").mkdir(parents=True)
+    tools = directory.parent / "tools"
+    tools.mkdir()
+    (tools / "body.py").write_text(BODY)
+    return SimpleNamespace(directory=directory, cache=Cache(tmp_path / "cache"), tmp=tmp_path)
 
 
-def _runs(tmp_path: Path, held: Path) -> tuple[Runs, dict, Path]:
-    """A session's jobs on this computer, a job's frame naming ``model.onnx`` among its large
-    files, and the folder the job is laid in."""
-    directory = tmp_path / "session"
-    (directory / "helpers").mkdir(parents=True)
-    (directory / "helpers" / "body.py").write_text("")
-    subprocess.run(["git", "init", "-q", str(directory / "lab")], check=True)
-    session = SimpleNamespace(directory=directory, lab=SimpleNamespace(python=()))
-    runs = Runs(session, tmp_path / "run", _nothing_sent, mask.Mask(directory), held)
-    data = b"a network\n" * 1000
-    sha = hashlib.sha256(data).hexdigest()
-    pointer = POINTER.replace(b"{}", sha.encode(), 1).replace(b"{}", str(len(data)).encode())
-    (directory / "lab" / "model.onnx").write_bytes(pointer)
-    (held / sha).write_bytes(data)
-    folder = tmp_path / "job"
-    folder.mkdir()
-    return runs, {"job": "job", "source": "helpers", "large": {"model.onnx": sha}}, folder
+def _job(held: list[str]) -> dict:
+    return {
+        "kind": "job",
+        "job": "one",
+        "cores": 1,
+        "bound": 2**30,
+        "source": "../tools",
+        "argv": ["body.py"],
+        "environment": {},
+        "logs": ["stdout.log", "stderr.log"],
+        "large": {"model.bin": SHA},
+        "held": held,
+        "trees": [],
+        "output": "made",
+        "place": "compute/one",
+    }
 
 
-def test_a_committed_pointer_runs_on_the_bytes_its_cache_holds(tmp_path):
-    """A lab's every `work` job on a Mac ended at once: its folder held its task's starter
-    network's pointer, which the run committed, and the job looked for its bytes there alone,
-    though the computer's cache held them as the run's data (4 December 2026)."""
-    held = tmp_path / "cache" / "files"
-    held.mkdir(parents=True)
-    runs, frame, folder = _runs(tmp_path, held)
-    assert runs._prepared(frame, folder) is None
-    sha = frame["large"]["model.onnx"]
-    assert (folder / "source" / "large" / sha).read_bytes() == (held / sha).read_bytes()
+def _ran(computer, job: dict, links: Callable[[list[str]], dict | None]) -> list[dict]:
+    """Every frame the computer sent up of ``job``, each ``lacks`` answered with ``links``, or
+    left unanswered where it gives None."""
+    up: list[dict] = []
+
+    async def run() -> None:
+        ended = asyncio.Event()
+
+        async def send(frame) -> None:
+            up.append(dict(frame))
+            if "lacks" in frame and (answer := links(frame["lacks"])) is not None:
+                await runs.handle({"job": frame["job"], "links": answer})
+            if "ended" in frame:
+                ended.set()
+
+        python = SimpleNamespace(python=(Path(sys.executable).parent,))
+        session = SimpleNamespace(directory=computer.directory, lab=python)
+        root = computer.directory.parents[1]
+        runs = Runs(session, root, send, mask.Mask(computer.directory), computer.cache)
+        await runs.handle(job)
+        await asyncio.wait_for(ended.wait(), 60)
+
+    asyncio.run(run())
+    return up
+
+
+def _linked(path: Path) -> dict:
+    """A run's link to the file at ``path``, as its store signs one: here, a file of this
+    computer's own."""
+    size = path.stat().st_size
+    return {
+        "size": size,
+        "parts": [{"url": path.as_uri(), "offset": 0, "length": size, "headers": {}}],
+    }
+
+
+@pytest.mark.parametrize("where", ["folder", "cache", "run"])
+def test_a_large_file_comes_from_its_folder_or_its_cache_and_only_else_from_its_run(
+    computer, where
+):
+    """A pointer a run committed, as a task's starter network, stands in its lab's folder as the
+    pointer, its bytes the run's data in the computer's cache: every `work` job of a lab on a Mac
+    ended at once while the job looked for them in the folder alone (4 December 2026). A file its
+    computer holds nowhere, as one another lab's job made, comes from its run, asked for once."""
+    lab = computer.directory / "lab" / "model.bin"
+    lab.write_bytes(DATA if where == "folder" else POINTER.encode())
+    if where == "cache":
+        computer.cache.path(SHA).write_bytes(DATA)
+    store = computer.tmp / "store"
+    store.write_bytes(DATA)
+    asked = []
+
+    def links(lacks: list[str]) -> dict:
+        asked.append(lacks)
+        return {sha: _linked(store) for sha in lacks}
+
+    up = _ran(computer, _job([SHA]), links)
+    (ended,) = [frame["ended"] for frame in up if "ended" in frame]
+    assert ended["status"]["state"] == "succeeded", ended
+    assert (computer.directory / "compute" / "one" / SHA).read_text() == SHA
+    # Asked for only where the computer held it nowhere, and then kept, for every later job.
+    assert asked == ([[SHA]] if where == "run" else [])
+    assert computer.cache.path(SHA).is_file() == (where != "folder")
+
+
+def test_a_large_file_held_nowhere_is_refused_unasked(computer):
+    (computer.directory / "lab" / "model.bin").write_text(POINTER)
+    asked = []
+    up = _ran(computer, _job([]), lambda lacks: asked.append(lacks) or {})
+    (ended,) = [frame["ended"] for frame in up if "ended" in frame]
+    assert ended["status"]["state"] == "failed"
+    assert "nowhere else on this computer or in its run" in ended["error"], ended
+    assert asked == [] and not computer.cache.path(SHA).exists()
+
+
+def test_a_job_whose_run_never_answers_goes_without_and_gives_its_turn_back(computer, monkeypatch):
+    """A job waits for its run's links while it holds its turn of the computer's queue: an end that
+    has gone, or whose store does not answer, would hold it, and every job behind it, until the
+    session ended. It waits ``ASK_SECONDS`` and goes without, in words that say so."""
+    monkeypatch.setattr(jobs, "ASK_SECONDS", 0.2)
+    (computer.directory / "lab" / "model.bin").write_text(POINTER)
+    up = _ran(computer, _job([SHA]), lambda lacks: None)
+    (ended,) = [frame["ended"] for frame in up if "ended" in frame]
+    assert ended["status"]["state"] == "failed"
+    assert "its run did not answer" in ended["error"] and "run the command again" in ended["error"]
+    assert jobs._HELD == 0
+
+
+@pytest.mark.parametrize("link", ["x", {}, [1], None])
+def test_what_is_no_link_fails_its_job_in_words_and_keeps_nothing(computer, link):
+    """What comes down as a file's link and is none fails the job that asked, in the words of a
+    file that did not come, and nothing of it is kept."""
+    (computer.directory / "lab" / "model.bin").write_text(POINTER)
+    up = _ran(computer, _job([SHA]), lambda lacks: {sha: link for sha in lacks})
+    (ended,) = [frame["ended"] for frame in up if "ended" in frame]
+    assert ended["status"]["state"] == "failed"
+    assert "did not come here" in ended["error"] and "run the command again" in ended["error"]
+    assert not computer.cache.path(SHA).exists()

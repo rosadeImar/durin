@@ -3,6 +3,15 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.3.0
+
+- **A job gets a large file its computer does not hold.** A `work` job on a person's computer
+  finds each large file of its commit by its SHA-256 in the computer's cache, then in the agent's
+  folder. Where the computer holds it nowhere, as with a file another agent's job made, the job
+  now asks its run for it, once, by link, and keeps it in the cache. Before, such a job was
+  refused. This holds for runs started once Rosadelmar's own side says which files it holds; with
+  an older side nothing is asked, as before.
+
 ## 2.2.0
 
 - **An agent is woken for a result its command never showed it.** `grade` and `result --wait`
