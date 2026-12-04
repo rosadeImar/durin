@@ -5,11 +5,14 @@ release's notes.
 
 ## 2.2.0
 
-- **An agent is woken for a result it never saw, and only for that.** `grade` and `result` now
-  tell Rosadelmar once they have shown a result, as `work` already did. An agent whose turn ended
-  while one of them was still running is woken when the result comes, where before it sat until
-  someone wrote to it. A computer on an older Durin has its agents woken once more for a result
-  they already saw, until it updates.
+- **An agent is woken for a result its command never showed it.** `grade` and `result --wait`
+  wait for a result, and an agent's turn can end while they wait. Rosadelmar counted such a
+  result as read once it had sent it, so the agent sat until someone wrote to it. Now the
+  command tells Rosadelmar once it has shown the result, as `work` already did, and a result
+  whose command went first wakes the agent. A command that prints into a closed pipe, as one
+  left running after its turn does, says nothing either. This holds for runs started once
+  Rosadelmar's own side asks for that word. In such a run, a computer on an older Durin has its
+  agents woken once more for a result an attached `grade` already printed, until it updates.
 
 ## 2.1.1
 

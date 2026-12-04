@@ -20,14 +20,16 @@ reader of the output reads it as the session's document), but a work job's resul
 attached work command ends (``_end``). A reply that accepts the request it named, pending, is
 waited for: the tool asks ``result`` for it with ``wait``, which holds until its result is saved,
 and prints that, unless ``--detach``, when the acceptance alone prints, its request_id read later
-with ``result REQUEST_ID``, which ``--wait`` holds until it has its result. A reply that hands the
-lab a result says so beside it, ``"read": false``, which the tool leaves out as it prints the reply:
-its session takes the result for read only once the tool, having shown it, says so on the reply's
-connection (``READ``), so a command its lab's turn ends before then leaves the result to its lab's
-wake. It exits 0 when the answer is done, pending or read, and 1 when it is refused or failed. A
-reader of its stdout that has gone, as ``| head`` goes, ends nothing: what is left to print goes
-nowhere, and the command lays its files and ends with its own status. A program's call of its shell
-waits on it as long as it waits (``durin.harness.claude_code.WAIT_MS``).
+with ``result REQUEST_ID``, which ``--wait`` holds until it has its result. A reply may say
+``"read": false`` beside a result it hands the lab, as one does whose call waited for that result,
+and the tool leaves it out as it prints the reply: its session then takes the result for read only
+once the tool, having shown it, says so on the reply's connection (``READ``), so a command its
+lab's turn ends before then leaves the result to its lab's wake. It exits 0 when the answer is
+done, pending or read, and 1 when it is refused or failed. A reader of its stdout that has gone, as
+``| head`` goes, ends nothing: what is left to print goes nowhere, and the command lays its files
+and ends with its own status, saying of no result printed after that that it showed it. A
+program's call of its shell waits on it as long as it waits
+(``durin.harness.claude_code.WAIT_MS``).
 
 ``work`` is the one verb the tool builds itself (``work``): ``work [--cores N] [--memory SIZE] [--at
 COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job of its own, over a commit:
@@ -122,10 +124,10 @@ PUSHED = ("path", "files")
 ENDED = ("output_path", "output_digests")
 # The line a client writes back on its connection once it has shown its lab the result its session
 # handed it there (``_said``), the one sign our end takes for the result's read: after a reply that
-# says ``"read": false`` beside its result (``main``), and after a work command's end, which every
-# session waits to hear (``_followed``). It is said nowhere else, since a session that asked for
-# nothing may have closed its side already. A result whose client goes without it is left to its
-# lab's wake.
+# says ``"read": false`` beside its result, printed while its stdout still had a reader (``main``),
+# and after a work command's end, which every session waits to hear and whose end line went to its
+# stderr (``_followed``). It is said nowhere else, since a session that asked for nothing may have
+# closed its side already. A result whose client goes without it is left to its lab's wake.
 READ = b'{"read": true}\n'
 # Where a work command's client keeps its index and what it knows of its folder's large files, in
 # its lab's clone's Git folder, so that Git's record of each file holds from command to command.
@@ -288,15 +290,22 @@ def _commit(name: str) -> str | None:
     return found.stdout.strip() if found.returncode == 0 else None
 
 
+# Whether the reader of this command's stdout has gone (``_out``): what it has printed since
+# reached no one.
+_reader_gone = False
+
+
 def _out(text: str) -> None:
     """``text`` on stdout. A reader that has gone, as ``| head`` goes, ends nothing: stdout points
     at /dev/null from then on (Python's own recipe for a closed pipe), so the command goes on to
     lay its files and ends with its own status."""
+    global _reader_gone
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        _reader_gone = True
 
 
 def _printed(reply: Mapping[str, Any]) -> None:
@@ -361,7 +370,9 @@ def main(argv: Sequence[str]) -> int:
     with connection:
         asked = reply.pop("read", None) is False
         status = _replied(settings, verb, reply)
-        if asked:
+        # A result printed to a reader that had gone was shown to no one, as a command that
+        # outlives its lab's turn finds: it says nothing, and the result is left to its lab's wake.
+        if asked and not _reader_gone:
             _said(connection)
     return status
 
