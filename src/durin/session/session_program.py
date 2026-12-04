@@ -559,8 +559,9 @@ def unswitchable(harness: str | None, now: str | None, model: str | None) -> str
     if other.command == runs:
         return None
     return (
-        f"it was switched to {model}, which {other.name} runs, and its conversation is {runs}'s: "
-        "switch it to a model of its own harness, or end it for a fresh agent on that model."
+        f"it was switched to {model}, which {other.name} runs, and its conversation is "
+        f"{adapter.harness(runs).name}'s: switch it to a model of its own harness, or end it for a "
+        "fresh agent on that model."
     )
 
 
