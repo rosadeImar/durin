@@ -1,0 +1,52 @@
+# By hand: a toolchain's files for a platform are proven here, on a clean computer of that platform,
+# before a run's end names them. Given one platform's document of a toolchain, as a run's end sends
+# it to a person's computer (`durin.computer.host.Cache.toolchain`), it lays it with Durin's own
+# code into a cache of its own, then runs a command with the toolchain's folders first on PATH and
+# its variables set, as an agent's shell there holds them. It holds no secret and reaches nothing
+# of ours.
+name: toolchain
+
+on:
+  workflow_dispatch:
+    inputs:
+      document:
+        description: 'One platform''s document of the toolchain, as JSON: {"path", "variables", "rows"}'
+        required: true
+      runner:
+        description: The clean computer of the platform it is for
+        type: choice
+        options: [macos-15, ubuntu-24.04-arm]
+      try:
+        description: The shell command run with it, such as `cargo --version`
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/uv
+      - run: uv sync --frozen --no-install-project --no-build
+      - name: the toolchain laid, and the command run with it
+        env:
+          DOCUMENT: ${{ inputs.document }}
+          TRY: ${{ inputs.try }}
+          PYTHONPATH: src
+        run: |
+          uv run --frozen --no-sync python - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          from durin.computer.host import Cache
+
+          cache = Cache(Path(os.environ["RUNNER_TEMP"]) / "cache")
+          folders, variables = cache.toolchain(json.loads(os.environ["DOCUMENT"]))
+          path = os.pathsep.join([*map(str, folders), os.environ["PATH"]])
+          shell = ["bash", "-ec", os.environ["TRY"]]
+          os.execvpe("bash", shell, {**os.environ, **variables, "PATH": path})
+          PYTHON

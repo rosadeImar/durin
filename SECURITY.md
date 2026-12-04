@@ -27,6 +27,11 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   registry lists for that word, at the version it lists then and at no other time; a harness that
   is an npm package runs on a Node that Durin fetches once, checked by its SHA-256. A command of
   your own (`add WORD -- COMMAND...`) is run where it is.
+- **What a run's task fetches.** Where a run's task names toolchains, its agents' shells are given
+  them. Elsewhere than Linux on x86-64, Durin downloads each over HTTPS from the address the run
+  names for your platform, keeps it only once it is the file its SHA-256 names, and unpacks it
+  under `~/durin/cache/toolchains`, running nothing of it; your agents then run it, as they run
+  anything.
 - **Rosadelmar runs code there.** An agent's `work` commands run on your computer as jobs our
   server sends, and the runs you take part in decide what your agents do. Pair a computer only to
   your own account, and revoke it (`rosadelmar uninstall`, or Settings, Connections) when you stop.

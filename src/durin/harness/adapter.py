@@ -10,10 +10,8 @@ lab on a person's computer runs on is the harness its person added (``durin.harn
 from __future__ import annotations
 
 import os
-import platform
 import re
 import shutil
-import sys
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -241,12 +239,6 @@ def every() -> tuple[Adapter, ...]:
             if record is not None
         )
     )
-
-
-# A Mac's platform as a task's image names the wheels it holds for one
-# (``durin.computer.host._laid``): ``macos-arm64`` on Apple silicon; None on Linux, whose libraries
-# are the image's own.
-PLATFORM = f"macos-{platform.machine()}" if sys.platform == "darwin" else None
 
 
 def programs() -> tuple[Adapter, ...]:

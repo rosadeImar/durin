@@ -41,7 +41,12 @@ folder, its session and its turns.
    or by a link the run signs (`durin.rosadelmar.links`), keeps each once by its SHA-256 in its
    cache (`host.Cache`), and lays the agent's folders from there under `~/durin/runs/RUN`. A task's
    image is extracted once by the standard library alone (`durin.computer.erofs`), and the agent's
-   `python` is made from Durin's own, with the task's libraries.
+   `python` is made from Durin's own, with the task's libraries. The task's toolchains go on the
+   agent's PATH: the image's own, on a computer of the platform the image holds programs for, else
+   each the task names files of for this computer's platform, downloaded from its vendor, kept once
+   it is the file its SHA-256 names and unpacked by the standard library alone, nothing of it run
+   (`host.Cache.toolchain`). One the computer cannot have is left out, and the agent starts
+   without it.
 5. **The harness starts it.** The session runs its turns (`durin.session.session_program.turns`).
    Each turn is one process of our ACP client (`durin.harness.acp_client`) around the harness's own
    command (`durin.harness.harnesses`), in the agent's folder, as the computer's own user, the
