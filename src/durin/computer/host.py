@@ -56,11 +56,11 @@ it stood. Where the website's document names the relay's second wire
 holds each run on that one connection, which brings the list as it changes in place of its asking
 for it; a run refused for now (503) is asked for again by itself, and one refused otherwise is tried
 again at the next list, as on the first. Every lab our end starts it starts the one way
-(``Session.one_launch``, an ``open`` of ``relay.WIRE`` 3): it runs the harness its setup names, as
-its person added it there (``durin.harness.harnesses``), given its charter and brief as its first
-message (``session_program.one_launch``), and a computer whose harness does not start rests it with
-why (``_unready``); a lab an older end opens, of a run whose labs started another way, rests with
-why (``_spoken``), and that end's sessions it never wakes are served.
+(``Session.one_launch``, an ``open`` of ``relay.LABS`` or later): it runs the harness its setup
+names, as its person added it there (``durin.harness.harnesses``), given its charter and brief as
+its first message (``session_program.one_launch``), and a computer whose harness does not start
+rests it with why (``_unready``); a lab an older end opens, of a run whose labs started another
+way, rests with why (``_spoken``), and that end's sessions it never wakes are served.
 Each run's sessions' folders are under ``ROOT/RUN``, and what it
 fetches in its cache (``--cache``, ``ROOT/.cache`` unless given, which every run of the computer
 shares). Its setups are one row for each harness its person added, each started with no model call
@@ -151,6 +151,7 @@ from durin.harness import harnesses
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
     DIAL,
+    LABS,
     WIRE,
     Computer,
     Refused,
@@ -761,18 +762,18 @@ def _laid(
 
 def _spoken(opened: Mapping[str, Any]) -> str | None:
     """Why this durin cannot serve an ``open`` in words its person acts on, or None: one whose
-    run speaks a newer wire number than it does (``relay.WIRE``), or an older one's lab, an open
-    that says none being of an end before the number. Such a lab, a session its run wakes, was
-    started another way than this durin starts one, so what came up of it here would be
-    refused there; an older end's session its run never wakes, a single-shot one or a look, it
-    serves as it does its own, its pin unread."""
+    run speaks a newer wire number than it does (``relay.WIRE``), or the lab of an end older than
+    the oldest whose labs it serves (``relay.LABS``), an open that says none being of an end before
+    the number. Such a lab, a session its run wakes, was started another way than this durin starts
+    one, so what came up of it here would be refused there; an older end's session its run never
+    wakes, a single-shot one or a look, it serves as it does its own, its pin unread."""
     spoken = opened.get("wire", 0)
     if spoken > WIRE:
         return (
             f"its run speaks wire {spoken} and durin {__version__} speaks {WIRE}: "
             f"{UPDATE} to update it."
         )
-    if spoken < WIRE and opened["wakes"]:
+    if spoken < LABS and opened["wakes"]:
         return (
             f"its run started before labs were started as durin {__version__} starts them, "
             "which serves such a lab no more: start a new run."
@@ -1568,9 +1569,7 @@ async def _serve(
                 # What it was to lay did not land: the lab reads its message, and finds it gone.
                 traceback.print_exc()
         message = frame["message"]
-        if message is None:
-            return None
-        return Message(message["kind"], tuple(tuple(part) for part in message["parts"]))
+        return None if message is None else Message.of(message)
 
     async def wake(failed: str | None) -> Message | None:
         say("resting", failed)
