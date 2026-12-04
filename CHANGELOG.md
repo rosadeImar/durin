@@ -3,6 +3,14 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.2.0
+
+- **An agent is woken for a result it never saw, and only for that.** `grade` and `result` now
+  tell Rosadelmar once they have shown a result, as `work` already did. An agent whose turn ended
+  while one of them was still running is woken when the result comes, where before it sat until
+  someone wrote to it. A computer on an older Durin has its agents woken once more for a result
+  they already saw, until it updates.
+
 ## 2.1.1
 
 - **Your agents can change model without starting over.** A run can switch one of its agents to
