@@ -4,10 +4,12 @@ a team's repository starts from (``config/task-repo``), as its own Git repositor
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -113,6 +115,64 @@ def test_a_program_has_a_rooms_rights_and_no_more(repository, capsys, tools):
         assert score(lines["examples/scratch.py"]) == 0, out
     else:
         assert "broke on seed" in lines["examples/scratch.py"], out
+
+
+# A program that starts a process in a session of its own, which its play's process group does not
+# hold, at each request, then answers, or never does.
+LEAVES = """import subprocess, sys
+
+def solve(request):
+    subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(600)", "MARKER"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    while FOREVER:
+        pass
+    return []
+"""
+
+
+def running(marker: str) -> list[int]:
+    """The processes whose arguments hold ``marker``."""
+    found = []
+    for name in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if marker.encode() in Path(f"/proc/{name}/cmdline").read_bytes().split(b"\0"):
+                found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a play's sweep is Linux's")
+def test_every_process_a_play_started_ends_with_it(repository, capsys):
+    """However its play ends, scored or past the deadline, nothing it started runs on, a process
+    that left its session included, as a room's sweep ends what a scenario started."""
+    marker = uuid.uuid4().hex
+    for name, forever in (("answers", False), ("forever", True)):
+        program = LEAVES.replace("MARKER", marker).replace("FOREVER", str(forever))
+        (repository / f"examples/{name}.py").write_text(program)
+    toml = repository / "rosadelmar/task.toml"
+    text = toml.read_text().replace(
+        'try = ["examples/greedy.py", "examples/overfull.py"]',
+        'try = ["examples/answers.py", "examples/forever.py"]',
+    )
+    # Twenty seeds' share of a deadline of 20 s for 200 scenarios: 2 s.
+    text = text.replace("inference_deadline = 600", "inference_deadline = 20")
+    toml.write_text(text.replace('call = "solve"', 'call = "solve"\ntools = true'))
+    try:
+        status, out, _ = played(capsys, str(repository / "rosadelmar"))
+        lines = {line.split(":")[0].strip(): line for line in out.splitlines()}
+        assert status == 0, out
+        assert score(lines["examples/answers.py"]) == 0, out
+        assert "ran past the task's deadline" in lines["examples/forever.py"], out
+        assert running(marker) == []
+    finally:
+        for pid in running(marker):
+            os.kill(pid, 9)
 
 
 def test_a_program_that_breaks_or_runs_past_the_deadline_ends_its_own_play_alone(

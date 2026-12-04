@@ -16,7 +16,9 @@ Past any build, the program and the grading run as a room's processes do: `scena
 `confine` takes their rights, so they write no file but `/dev/null` and start no process or thread,
 or, for a task whose rooms run tools, write only beneath a scratch folder of their own, `$TMPDIR`.
 That is Landlock's, so on Linux alone, and only where the kernel takes it; elsewhere it says it
-could not. A task that builds an environment plays on this computer's own tools, and says so.
+could not. Every process a program's play starts ends with it: on Linux, wherever it went, as a
+room's sweep ends what a scenario started (`_swept`), and elsewhere with its process group. A task
+that builds an environment plays on this computer's own tools, and says so.
 
 What it cannot play it refuses by name: a task that calls a model or reads runs, whose grading
 only our machines can run (`task.check`). What it does not test it says: our Linux machines, our
@@ -27,6 +29,8 @@ of the starter, is ours.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
 import json
 import os
 import random
@@ -36,8 +40,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
+import traceback
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 PLAY = """\
@@ -112,6 +119,11 @@ module.confine()
 """
 # The last lines of a play's own output that a failure shows.
 TAIL = 12
+# Linux's prctl option that makes a process the parent of each orphan below it, so that
+# whatever a play started stays below its first process (`_swept`).
+PR_SET_CHILD_SUBREAPER = 36
+# How long a play past its deadline has to end what it started, before its process group is killed.
+SWEPT_SECONDS = 5
 # A distribution's name, without what a requirement adds to it.
 DISTRIBUTION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # What the room's process prints of the Python it runs on and the libraries it lacks.
@@ -399,15 +411,16 @@ def _played(
         try:
             process.wait(timeout=limit)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+            # Told to stop, it ends the play and all the play started (`_swept`).
+            process.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=SWEPT_SECONDS)
             return {"hung": limit}
         finally:
-            # Whatever it started is ended with it.
-            try:
+            # Whatever is left in its process group is ended with it.
+            with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            process.wait()
     # The room opens it as it starts and writes it once, as it ends.
     if out.is_file() and (written := out.read_text()):
         said = json.loads(written)
@@ -448,13 +461,13 @@ def _room(
     seeds: list[int],
 ) -> None:
     """A program's play in this process, as a room plays it: the task's grading and program call
-    with ``scenario_process`` standing in for our harness, the program loaded afresh for each
-    seed, its build once, before them, for a task that builds. ``confined``, this process takes a
-    room's rights once the program is built, before the grading is imported and the program
-    loaded, as a room's processes take them before either, with its ``scratch`` folder for a task
-    whose rooms run tools. What it says is written to ``out``, held open from the start: its score
-    over the seeds, or the first seed's failure, the program's (``broke``, or ``refused`` by the
-    grading) or the task's own (``failed``)."""
+    with ``scenario_process`` standing in for our harness where a room's does, and no sooner, the
+    program loaded afresh for each seed, its build once, before them, for a task that builds.
+    ``confined``, this process takes a room's rights once the program is built, before the grading
+    is imported and the program loaded, as a room's processes take them before either, with its
+    ``scratch`` folder for a task whose rooms run tools. What it says is written to ``out``, held
+    open from the start: its score over the seeds, or the first seed's failure, the program's
+    (``broke``, or ``refused`` by the grading) or the task's own (``failed``)."""
     sys.path[:0] = [str(room)]
     sys.path.append(str(room / "target.zip"))
     import scenario_process
@@ -465,7 +478,6 @@ def _room(
         written.write(json.dumps(words))
         written.close()
 
-    scenario_process.stand_in_for_the_harness()
     data = scenario_process.task_data(room)
     given = () if data is None else (data._replace(part=part),)
     try:
@@ -483,6 +495,8 @@ def _room(
         if scratch is not None:
             os.chdir(scratch)
         scenario_process.confine(scratch)
+    # As the grading's room stands in, once confined; `program_calls` stood in for the program's.
+    scenario_process.stand_in_for_the_harness()
     try:
         import grading
     except BaseException as exc:  # noqa: BLE001 - the task's own code
@@ -515,15 +529,84 @@ def _room(
     return said(score=score, seeds=len(seeds))
 
 
+def _swept(play: Callable[[], None]) -> int:
+    """On Linux, ``play`` in a child of this process, which then ends every process the play
+    started that still runs, however the play ended and wherever they went, a process that left
+    its session among them, as a room's sweep ends what a scenario started
+    (``scenario_process.sweep``, which only a room's own pid namespace bounds). Each orphan of the
+    play's becomes this process's child (``PR_SET_CHILD_SUBREAPER``), so it finds them all below
+    it. Asked to stop (SIGTERM, past the deadline), it ends the play first. It runs none of the
+    task's code. Elsewhere the play is this process, and what it started ends with its process
+    group. Its exit status, the play's."""
+    if sys.platform != "linux":
+        play()
+        return 0
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_CHILD_SUBREAPER)")
+    child = os.fork()
+    if child == 0:
+        status = 1
+        try:
+            play()
+            status = 0
+        except BaseException:  # noqa: BLE001 - said in the play's log, as Python would say it
+            traceback.print_exc()
+        finally:
+            for stream in (sys.stdout, sys.stderr):
+                with contextlib.suppress(Exception):
+                    stream.flush()
+            os._exit(status)
+
+    def stop(*_) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGKILL)
+
+    signal.signal(signal.SIGTERM, stop)
+    status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    while below := _below(os.getpid()):
+        for pid in below:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(ChildProcessError):
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        time.sleep(0.01)
+    return status
+
+
+def _below(top: int) -> set[int]:
+    """Every process below ``top`` that has not ended, as Linux's ``/proc`` says it."""
+    parents = {}
+    for name in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            text = Path(f"/proc/{name}/stat").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        # The name is in parentheses and may hold anything; the fields after its last one are fixed.
+        state, parent = text[text.rindex(")") + 2 :].split()[:2]
+        if state != "Z":
+            parents[int(name)] = int(parent)
+    below, last = set(), {top}
+    while last := {pid for pid, parent in parents.items() if parent in last} - below:
+        below |= last
+    return below
+
+
 if __name__ == "__main__":
     room, entry, part, built, out, confined, scratch, *seeds = sys.argv[1:]
-    _room(
-        Path(room),
-        Path(entry),
-        part,
-        Path(built),
-        Path(out),
-        bool(confined),
-        Path(scratch) if scratch else None,
-        [int(seed) for seed in seeds],
+    sys.exit(
+        _swept(
+            lambda: _room(
+                Path(room),
+                Path(entry),
+                part,
+                Path(built),
+                Path(out),
+                bool(confined),
+                Path(scratch) if scratch else None,
+                [int(seed) for seed in seeds],
+            )
+        )
     )
