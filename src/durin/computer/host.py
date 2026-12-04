@@ -10,8 +10,10 @@ end's socket, which its lab's verbs, its Git and its client (or a
 look's grader) reach. A lab our end sends unwalled (``Lab.walled`` false), a person's, has no
 container of ours: its program runs as the computer's person's own process in its folder, with its
 session's environment, and whatever holds it is what its person sets up; its task's files are where
-the cache extracted them, named to its shell as ``TASK``, with none of its task's programs
-(``_unwalled``); and its shell's ``python``, first on its PATH, is made here from this process's,
+the cache extracted them, named to its shell as ``TASK``, with its task's toolchains on its shell's
+PATH: the tree's own on a computer of the platform its task's image holds programs for, else those
+the task names files of for this computer's own, laid once in the cache (``_toolchains``,
+``_unwalled``); and its shell's ``python``, first on its PATH, is made here from this process's,
 durin's own interpreter, with its task's libraries as this computer lays them (``_laid``,
 ``_lab_python``). A walled lab, the run's machine's, runs in the wall this computer is given
 (``--wall``, ``session_program.walled``), our end's container, with the interpreter our end made
@@ -125,6 +127,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -135,15 +138,16 @@ import venv
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Annotated, Any, BinaryIO
 from urllib.parse import quote, unquote
 
+import msgspec
 from websockets.exceptions import InvalidStatus
 
 from durin import __version__
 from durin import _json as json
 from durin.computer import awake, carriage, erofs, setups
-from durin.harness import adapter, harnesses
+from durin.harness import harnesses
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
     DIAL,
@@ -164,9 +168,22 @@ from durin.session.session_program import SENT, Message, Provider, Session, belo
 # The variable that names where a job of a run finds its task (compute's ``COMPUTE_TASK``), which a
 # lab's shell here is given for where this computer extracted it.
 TASK = "COMPUTE_TASK"
+# This computer's platform, as a task names the platforms it holds programs for: `linux` or
+# `macos`, a hyphen and its machine (`linux-x86_64`, `linux-aarch64`, `macos-arm64`).
+PLATFORM = f"{'macos' if sys.platform == 'darwin' else 'linux'}-{platform.machine()}"
+# The platform a task's image holds its programs for where a session's open names none, as an end
+# before toolchains were laid on a person's computer names none.
+IMAGE_PLATFORM = "linux-x86_64"
 _CHUNK = 64 * 1024
 # The longest a download from a program's vendor waits on its server at once.
 _VENDOR_SECONDS = 120
+# How long a toolchain that could not be made is left out before its vendor is tried again, and
+# each one that could not, by its root and where its rows are asked for, with when and why
+# (``Cache.toolchain``).
+_AGAIN_SECONDS = 600
+_LACKED: dict[Any, tuple[float, Exception]] = {}
+# A variable's name as a process takes one.
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # How often what changed goes up while a session runs.
 LIVE_SECONDS = 10.0
 # The longest a lab's end's push waits on our end, which may have left the session.
@@ -178,7 +195,8 @@ CACHE = ".cache"
 # `END/NAME.json` by the names the relay gives it, empty while it runs and holding the frame that
 # says how it ended once it has.
 HELD = ".held"
-# The file of a cache whose lock each making there holds (``Cache``).
+# The file of a cache whose lock each making there holds (``Cache``), and the end of the name of a
+# toolchain's own, beside it.
 MAKING = ".making"
 # Where a computer keeps how it stands, under its root (``_Standing``).
 SERVING = ".serving.json"
@@ -245,11 +263,12 @@ class _Clock:
 
 
 class Cache:
-    """What this computer fetched of its runs' stores and of the wheels of their tasks' libraries,
-    under ``root``: each file once by its SHA-256 (``files/SHA``), checked as it lands, so that a
-    file it holds is never fetched again; and what is made of them once: an image's tree
-    (``images/SHA``) and a task's libraries for a Mac (``libraries/SHA``), one making at a time
-    under the one lock of the folder (``MAKING``), whatever holds it: every session of a host, and
+    """What this computer fetched of its runs' stores and of the files of their tasks' libraries
+    and toolchains, under ``root``: each file once by its SHA-256 (``files/SHA``), checked as it
+    lands, so that a file it holds is never fetched again; and what is made of them once: an
+    image's tree (``images/SHA``), a task's libraries for a Mac (``libraries/SHA``) and a toolchain
+    for this computer's platform (``toolchains/SHA``), one making at a time under the one lock of
+    the folder (``MAKING``), or a toolchain's own, whatever holds it: every session of a host, and
     every process on the folder. Whoever waits finds it made."""
 
     def __init__(self, root: Path) -> None:
@@ -258,10 +277,10 @@ class Cache:
         self.files.mkdir(exist_ok=True)
 
     @contextlib.contextmanager
-    def _making(self) -> Iterator[None]:
+    def _making(self, lock: Path | None = None) -> Iterator[None]:
         # A lock of its own open file, so that two holders in one process wait on each other too.
-        with (self.root / MAKING).open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with (lock or self.root / MAKING).open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
             yield
 
     def path(self, sha: str) -> Path:
@@ -369,6 +388,140 @@ class Cache:
                 folder.parent.mkdir(exist_ok=True)
                 made.rename(folder)
         return folder
+
+    def toolchain(self, document: Mapping[str, Any]) -> tuple[list[Path], dict[str, str]]:
+        """A toolchain for this computer's platform, laid once at ``toolchains/SHA``, named by the
+        SHA-256 of what its ``document``'s rows lay, in their order (``_Toolchain``): the folders
+        of it a shell's PATH takes, in order, and the variables its environment takes. Each row is
+        fetched from its vendor's URL as a file of a run's is from its store (``fetch``,
+        ``durin.rosadelmar.links``): by its range, so that it is the bytes it is said to hold and
+        no more, an answer cut short asked for again from where it was cut; and kept once it is
+        the file its SHA-256 names. It is then laid in the toolchain's one root, in the rows'
+        order, a later row's file over an earlier one's: an archive's members under its
+        ``folder``, relative to it, in whatever compression ``tarfile`` reads and by its ``data``
+        filter, which lays no member outside the root; or a plain ``file`` at its path, made
+        executable. Nothing of a row is run. It is made in a scratch folder and renamed into place,
+        so that a half-made one is never found. Its rows are fetched under a lock of its own
+        (``SHA.making`` beside it), not before it as a wheel is, nor under the folder's: every
+        session of a run opens at once, and each would fetch the same hundreds of megabytes, which
+        under the folder's lock every other making, of any run, would wait for. So whoever waits
+        for the same toolchain finds it made, and nothing else waits on it; and where it could not
+        be made, after its vendor was asked as often as a store is, whoever waited, and whoever
+        asks for the same rows in the next ``_AGAIN_SECONDS``, is told why at once (``_LACKED``),
+        rather than each asking its vendor in its turn. A document that is none raises
+        ``ValueError``, as do a file that is not the one its SHA-256 names, an archive that holds
+        nothing under its row's folder and a root that lacks a folder of its PATH; an archive that
+        would lay a member outside the root raises ``tarfile.TarError``, and a vendor that does
+        not answer ``OSError``."""
+        laying = msgspec.convert(document, _Toolchain)
+        places = [[row.sha256, row.folder, row.file] for row in laying.rows]
+        root = self.root / "toolchains" / hashlib.sha256(json.dumps_bytes(places)).hexdigest()
+        if not root.is_dir():
+            root.parent.mkdir(exist_ok=True)
+            asked = root, tuple((row.url, row.size) for row in laying.rows)
+            with self._making(root.with_name(root.name + MAKING)):
+                if not root.is_dir():
+                    lacked = _LACKED.get(asked)
+                    if lacked is not None and time.monotonic() - lacked[0] < _AGAIN_SECONDS:
+                        raise lacked[1].with_traceback(None)
+                    try:
+                        self._lay(laying, root)
+                    except Exception as error:
+                        # Kept without what led to it, which holds its vendor's answer open.
+                        error.__context__ = None
+                        _LACKED[asked] = time.monotonic(), error
+                        raise
+        if missing := [folder for folder in laying.path if not (root / folder).is_dir()]:
+            raise ValueError(f"its files lay no {', '.join(missing)}")
+        return [root / folder for folder in laying.path], laying.variables
+
+    def _lay(self, laying: _Toolchain, root: Path) -> None:
+        """``laying``'s rows fetched and laid as ``root`` (``toolchain``)."""
+        self.fetch({row.sha256: {"file": row.linked} for row in laying.rows})
+        with tempfile.TemporaryDirectory(prefix=".toolchain-", dir=self.root) as scratch:
+            # By the name it will have, so that a link that names its own root holds once it is
+            # in place.
+            made = Path(scratch) / root.name
+            made.mkdir()
+            for row in laying.rows:
+                if row.folder is not None:
+                    with tarfile.open(self.path(row.sha256)) as archive:
+                        members = _under(archive, row.folder)
+                        archive.extractall(made, members=members, filter="data")
+                else:
+                    assert row.file is not None
+                    (made / row.file).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(self.path(row.sha256), made / row.file)
+                    (made / row.file).chmod(0o755)
+            made.rename(root)
+
+
+class _Row(msgspec.Struct):
+    """A file of a toolchain's document (``Cache.toolchain``): its SHA-256, the bytes it holds and
+    the https URL it is downloaded from, and where it is laid, one of the two: the ``folder`` of an
+    archive whose members under it are laid as the toolchain's root, or a plain ``file``, laid at
+    that path under the root."""
+
+    path: str
+    sha256: str
+    size: Annotated[int, msgspec.Meta(ge=0)] = msgspec.field(name="bytes")
+    url: str
+    folder: str | None = None
+    file: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.url.startswith("https://"):
+            raise ValueError(f"{self.url!r} is no https URL")
+        if (self.folder is None) == (self.file is None):
+            raise ValueError(f"the row {self.path} names neither a folder nor a file, or both")
+        if self.folder is not None:
+            self.folder = below(self.folder)
+        else:
+            self.file = below(self.file)
+
+    @property
+    def linked(self) -> dict[str, Any]:
+        """Its file as the cache fetches one (``durin.rosadelmar.links``): one part, the whole of
+        it, at its vendor's URL."""
+        part = {"url": self.url, "offset": 0, "length": self.size, "headers": {}}
+        return {"size": self.size, "parts": [part]}
+
+
+class _Toolchain(msgspec.Struct):
+    """A toolchain's document for one platform, as our end names it (``Cache.toolchain``): the
+    folders of its root a shell's PATH takes, in order, its rows, and the variables it sets, each
+    one a process takes: a session's turn is started with them, and one it refused would end its
+    session, not leave its toolchain out."""
+
+    path: list[str]
+    rows: list[_Row]
+    variables: dict[str, str] = {}
+
+    def __post_init__(self) -> None:
+        self.path = [below(folder) for folder in self.path]
+        for folder in self.path:
+            if os.pathsep in folder or "\0" in folder:
+                raise ValueError(f"{folder!r} is no one folder of a PATH")
+        for name, value in self.variables.items():
+            if not _VARIABLE.fullmatch(name) or "\0" in value:
+                raise ValueError(f"{name!r} is no variable a process takes")
+
+
+def _under(archive: tarfile.TarFile, folder: str) -> Iterator[tarfile.TarInfo]:
+    """The members of ``archive`` under ``folder``, each named relative to it, as a toolchain's
+    root takes them (``Cache.toolchain``), a hard link's target under it too, which names another
+    member; an archive that holds none there raises ``ValueError`` as its last is asked for, since
+    its row would lay nothing."""
+    prefix, found = folder + "/", False
+    for member in archive:
+        if member.name.startswith(prefix):
+            found = True
+            renamed = {"name": member.name.removeprefix(prefix)}
+            if member.islnk() and member.linkname.startswith(prefix):
+                renamed["linkname"] = member.linkname.removeprefix(prefix)
+            yield member.replace(**renamed, deep=False)
+    if not found:
+        raise ValueError(f"its archive holds nothing under {folder}")
 
 
 # The parts of a task's libraries, each a folder of its own: the program's, then what its labs add.
@@ -483,11 +636,52 @@ def _needs(opened: Mapping[str, Any], cache: Cache) -> Path | None:
     return None if task is None else cache.image(task)
 
 
-def _unwalled(lab: session_program.Lab, tree: Path | None) -> session_program.Lab:
+def _toolchains(
+    world: Mapping[str, Any], cache: Cache
+) -> tuple[tuple[list[str], dict[str, str]] | None, list[tuple[str, str]]]:
+    """The toolchains of a lab's task on this computer, the folders its shell's PATH takes and the
+    variables its environment takes, and each that it lacks with why. None where this computer's
+    platform is the one its task's image holds programs for (``world``'s ``platform``,
+    ``IMAGE_PLATFORM`` where its open names none), whose tree holds them (``_unwalled``); else, in
+    its task's order, those its ``toolchains`` name a document of for this computer's platform,
+    laid once in the ``cache`` (``Cache.toolchain``). Each it names none for, whose document is
+    none, or whose files do not arrive whole or do not unpack, is left out with why, never its
+    session."""
+    if world.get("platform", IMAGE_PLATFORM) == PLATFORM:
+        return None, []
+    path: list[str] = []
+    variables: dict[str, str] = {}
+    left_out: list[tuple[str, str]] = []
+    named = world.get("toolchains")
+    for each in named if isinstance(named, list) else ():
+        name = "a toolchain"
+        try:
+            name = str(each["name"])
+            document = each["platforms"].get(PLATFORM)
+            if document is None:
+                left_out.append((name, f"its run names no files of it for {PLATFORM}"))
+                continue
+            folders, given = cache.toolchain(document)
+        except Exception as error:  # noqa: BLE001 - a toolchain is left out, never its session
+            left_out.append((name, f"{type(error).__name__}: {error}"))
+            continue
+        path += map(str, folders)
+        variables.update(given)
+    return (path, variables), left_out
+
+
+def _unwalled(
+    lab: session_program.Lab,
+    tree: Path | None,
+    laid: tuple[Sequence[str], Mapping[str, str]] | None,
+) -> session_program.Lab:
     """A lab here, which runs as its person's own process, in no container of ours and so with no
     ``/task``: its task's files where this computer extracted them, named to its shell as ``TASK``
-    and in each of its task's variables that named ``/task``, and none of its task's programs,
-    which its run's machines run (``work``)."""
+    and in each of its task's variables that named ``/task``; and its task's programs, on its
+    shell's PATH where its task puts them (``Lab.path``): the tree's own where this computer is of
+    the platform its task's image holds them for, ``laid`` None, else the folders of the toolchains
+    this computer ``laid`` for its own platform, whose variables its environment takes too
+    (``_toolchains``)."""
     if lab.task is None or tree is None:
         return replace(lab, path=(), libraries=None)
     inside = str(lab.task)
@@ -509,11 +703,12 @@ def _unwalled(lab: session_program.Lab, tree: Path | None) -> session_program.La
             scripts=tuple(map(here, libraries.scripts)),
             platforms=None if libraries.platforms is None else here(libraries.platforms),
         )
+    path, variables = (tuple(map(here, lab.path)), {}) if laid is None else laid
     return replace(
         lab,
         task=tree,
-        environment={**environment, TASK: str(tree)},
-        path=(),
+        environment={**environment, **variables, TASK: str(tree)},
+        path=tuple(path),
         libraries=libraries,
     )
 
@@ -531,15 +726,15 @@ def _laid(
     built, ours = (".".join(version.split(".")[:2]) for version in (libraries.python, _PYTHON))
     if built != ours:
         return None, f"its task's libraries are for Python {built}, and durin's here is {ours}"
-    if adapter.PLATFORM is None:
+    if not PLATFORM.startswith("macos-"):
         return libraries, None
     try:
         held = json.loads(Path(libraries.platforms or "").read_text())
     except (FileNotFoundError, IsADirectoryError):
         return None, "its task's image holds no wheels for any computer but the base's"
-    wheels = held.get(adapter.PLATFORM)
+    wheels = held.get(PLATFORM)
     if wheels is None:
-        return None, f"its task's image holds no wheels for {adapter.PLATFORM}"
+        return None, f"its task's image holds no wheels for {PLATFORM}"
     if "unavailable" in wheels:
         return None, wheels["unavailable"]
     version = platform.mac_ver()[0]
@@ -1288,7 +1483,16 @@ async def _serve(
         if not lab.walled:
             # Its `python` is made here from durin's own interpreter, with its task's libraries
             # as this computer lays them, first on its shell's PATH: our end makes none for it.
-            lab = _unwalled(lab, tree)
+            # Its task's toolchains follow, the tree's own or those laid here for this computer.
+            world = opened.get("world") or {}
+            laid, left_out = (
+                (None, [])
+                if tree is None or lab.task is None
+                else await asyncio.to_thread(_toolchains, world, store)
+            )
+            for name, why in left_out:
+                print(f"{session.directory.name}: its shell has no {name}: {why}", file=sys.stderr)
+            lab = _unwalled(lab, tree, laid)
             libraries, why = await asyncio.to_thread(_laid, lab.libraries, store)
             if why is not None:
                 print(
