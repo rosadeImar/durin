@@ -22,13 +22,13 @@ session's turns (``session_program.turns``), its callbacks frames, its texts as 
 open laid them and how they ended its one word of them, since our end reads what it left from what
 comes up: ``wake`` sends ``rested``, with why where its turn failed (``failed``), and waits for
 ``woken``, the turn in progress ends at once as our end sets its ``cut``, and the clock
-runs on the seconds left that every frame down carries. Every ``LIVE_SECONDS`` while it runs, before
-each rest and at its end, it sends what changed of the session's evidence, its folder's files and
-its lab's reflogs (``frames.up_files``), so that our end's readers read a turn as it goes. However
-it ends, by a failure of its own too, it says how (``ended``), a lab after it pushed its ``HEAD``
-through its ``origin`` to its own end in its island's repository (``_push_end``), which is what the
-run keeps of its folder, since its ``.git`` stays here; a lab whose first turn cannot start here
-rests instead, with why (``serve``).
+runs on the seconds left that every frame down carries. Every ``LIVE_SECONDS`` while it runs,
+``TURN_SECONDS`` after each turn starts, before each rest and at its end, it sends what changed of
+the session's evidence, its folder's files and its lab's reflogs (``frames.up_files``), so that our
+end's readers read a turn as it goes. However it ends, by a failure of its own too, it says how
+(``ended``), a lab after it pushed its ``HEAD`` through its ``origin`` to its own end in its
+island's repository (``_push_end``), which is what the run keeps of its folder, since its ``.git``
+stays here; a lab whose first turn cannot start here rests instead, with why (``serve``).
 
 Of what ``open`` lists, it asks our end for the files it lacks (``lacks``): none it holds at its
 path, which stays as it is, but one our end keeps current that is not as listed (``_stale``), which
@@ -56,11 +56,11 @@ it stood. Where the website's document names the relay's second wire
 holds each run on that one connection, which brings the list as it changes in place of its asking
 for it; a run refused for now (503) is asked for again by itself, and one refused otherwise is tried
 again at the next list, as on the first. Every lab our end starts it starts the one way
-(``Session.one_launch``, an ``open`` of ``relay.WIRE`` 3): it runs the harness its setup names, as
-its person added it there (``durin.harness.harnesses``), given its charter and brief as its first
-message (``session_program.one_launch``), and a computer whose harness does not start rests it with
-why (``_unready``); a lab an older end opens, of a run whose labs started another way, rests with
-why (``_spoken``), and that end's sessions it never wakes are served.
+(``Session.one_launch``, an ``open`` of ``relay.LABS`` or later): it runs the harness its setup
+names, as its person added it there (``durin.harness.harnesses``), given its charter and brief as
+its first message (``session_program.one_launch``), and a computer whose harness does not start
+rests it with why (``_unready``); a lab an older end opens, of a run whose labs started another
+way, rests with why (``_spoken``), and that end's sessions it never wakes are served.
 Each run's sessions' folders are under ``ROOT/RUN``, and what it
 fetches in its cache (``--cache``, ``ROOT/.cache`` unless given, which every run of the computer
 shares). Its setups are one row for each harness its person added, each started with no model call
@@ -151,6 +151,7 @@ from durin.harness import harnesses
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
     DIAL,
+    LABS,
     WIRE,
     Computer,
     Refused,
@@ -186,6 +187,9 @@ _LACKED: dict[Any, tuple[float, Exception]] = {}
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # How often what changed goes up while a session runs.
 LIVE_SECONDS = 10.0
+# How soon after a turn starts what changed goes up, its program's first lines among it, so that our
+# end sees a turn begin within seconds rather than at the next tick.
+TURN_SECONDS = 1.0
 # The longest a lab's end's push waits on our end, which may have left the session.
 END_SECONDS = 300
 # Where a computer keeps what it fetched of its runs' stores and its programs' vendors, under its
@@ -758,18 +762,18 @@ def _laid(
 
 def _spoken(opened: Mapping[str, Any]) -> str | None:
     """Why this durin cannot serve an ``open`` in words its person acts on, or None: one whose
-    run speaks a newer wire number than it does (``relay.WIRE``), or an older one's lab, an open
-    that says none being of an end before the number. Such a lab, a session its run wakes, was
-    started another way than this durin starts one, so what came up of it here would be
-    refused there; an older end's session its run never wakes, a single-shot one or a look, it
-    serves as it does its own, its pin unread."""
+    run speaks a newer wire number than it does (``relay.WIRE``), or the lab of an end older than
+    the oldest whose labs it serves (``relay.LABS``), an open that says none being of an end before
+    the number. Such a lab, a session its run wakes, was started another way than this durin starts
+    one, so what came up of it here would be refused there; an older end's session its run never
+    wakes, a single-shot one or a look, it serves as it does its own, its pin unread."""
     spoken = opened.get("wire", 0)
     if spoken > WIRE:
         return (
             f"its run speaks wire {spoken} and durin {__version__} speaks {WIRE}: "
             f"{UPDATE} to update it."
         )
-    if spoken < WIRE and opened["wakes"]:
+    if spoken < LABS and opened["wakes"]:
         return (
             f"its run started before labs were started as durin {__version__} starts them, "
             "which serves such a lab no more: start a new run."
@@ -1511,7 +1515,11 @@ async def _serve(
     over = asyncio.Event()
     # A lab's work that runs here (`durin.session.jobs`): its jobs, and what it kept of them when
     # this computer last stopped, which goes up again.
-    runs = None if session.lab is None else jobs.Runs(session, root, frames.send, sender.mask)
+    runs = (
+        None
+        if session.lab is None
+        else jobs.Runs(session, root, frames.send, sender.mask, store.files)
+    )
     if runs is not None and not fresh:
         await runs.resume()
 
@@ -1534,13 +1542,21 @@ async def _serve(
     if bridge is not None:
         bridge.before, bridge.mask, bridge.git = up, sender.mask, lab_git(session)
 
+    # Set as a turn starts, so that what its program first writes goes up after ``TURN_SECONDS``.
+    turned = asyncio.Event()
+
     async def live() -> None:
         while True:
-            try:
-                await asyncio.wait_for(over.wait(), LIVE_SECONDS)
+            waits = [asyncio.ensure_future(over.wait()), asyncio.ensure_future(turned.wait())]
+            await asyncio.wait(waits, timeout=LIVE_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+            for waiting in waits:
+                waiting.cancel()
+            if over.is_set():
                 return
-            except TimeoutError:
-                await up()
+            if turned.is_set():
+                turned.clear()
+                await asyncio.sleep(TURN_SECONDS)
+            await up()
 
     async def given() -> Message | None:
         """What our end woke the session with, once what it lays with it is laid: the files its
@@ -1553,9 +1569,7 @@ async def _serve(
                 # What it was to lay did not land: the lab reads its message, and finds it gone.
                 traceback.print_exc()
         message = frame["message"]
-        if message is None:
-            return None
-        return Message(message["kind"], tuple(tuple(part) for part in message["parts"]))
+        return None if message is None else Message.of(message)
 
     async def wake(failed: str | None) -> Message | None:
         say("resting", failed)
@@ -1564,6 +1578,7 @@ async def _serve(
         message = await given()
         if message is not None:
             say("working", None)
+            turned.set()
         return message
 
     # Whether our end said ``stop``: it has left the session, and answers no call of it.
@@ -1640,6 +1655,7 @@ async def _serve(
             elif thread is not None:
                 again = session.restart
         say("working", None)
+        turned.set()
         try:
             # Its texts were laid by its open, and our end reads what it left from what comes up.
             ended = await session_program.turns(

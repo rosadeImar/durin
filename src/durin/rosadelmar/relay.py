@@ -93,9 +93,15 @@ COMPUTER = "computer"
 # serves an open of its number or an older one (`durin.computer.host`), one that says none being of
 # an end before it, which speaks 1's frames. 2, a lab started the one way (`Session.one_launch`). 3,
 # a lab on a person's computer runs its harness over ACP, whose record is what comes up of it
-# (`durin.harness.acp`). Our end says it of a lab alone, saying one less of every other session,
-# which neither changed, so that a host of 2 serves those.
-WIRE = 3
+# (`durin.harness.acp`). 4, a message that wakes a lab may switch its model and effort
+# (`Message.switch`), which a host of 3 would drop. Our end says it of a lab alone, saying 2 of
+# every other session, which none of these changed, so that a host of 2 serves those.
+WIRE = 4
+# The oldest number whose labs a host serves: a lab of 3 is started as one of 4 is, and its end
+# never sends a switch.
+LABS = 3
+# The number our end says of every session but a lab, which no number since 2 changed.
+OTHERS = 2
 # The number of how a computer dials the relay, which is the dial's own and not the open's: raised
 # with ``WIRE``, every host of the number before would rest every lab of a run of this one. 1, a
 # connection for each run (``Relay``); 2, one for every run (``Computer``). The relay tells the two

@@ -20,6 +20,7 @@ from websockets.http11 import Response
 
 from durin import __version__
 from durin import _json as json
+from durin.computer import host
 from durin.rosadelmar import relay as relays
 from durin.rosadelmar import site
 from durin.rosadelmar.relay import (
@@ -624,3 +625,15 @@ def test_a_computer_whose_key_the_relay_refuses_as_it_dials_its_one_connection_i
         return str(unpaired.value)
 
     assert asyncio.run(scripted()) == '{"error":"revoked"}'
+
+
+def test_a_host_serves_the_labs_of_every_wire_since_its_oldest():
+    """A host serves a lab of its own wire and of the oldest it still serves, since a lab of that
+    one starts as its own does and its end never sends what is newer; a lab of an older wire, or of
+    a newer one, rests with why. A session its run never wakes it serves at any wire up to its
+    own."""
+    assert host._spoken({"wire": relays.WIRE, "wakes": True}) is None
+    assert host._spoken({"wire": relays.LABS, "wakes": True}) is None
+    assert "update" in host._spoken({"wire": relays.WIRE + 1, "wakes": True})
+    assert "start a new run" in host._spoken({"wire": relays.LABS - 1, "wakes": True})
+    assert host._spoken({"wire": relays.OTHERS, "wakes": False}) is None
