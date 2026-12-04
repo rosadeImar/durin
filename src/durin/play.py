@@ -12,10 +12,16 @@ for those seeds ends its own play, and the next one plays.
 The room's side is this same file, run by its path in that process (`_room`): it imports nothing
 of the command, so any Python with the standard library from 3.11 runs it.
 
-What it cannot play it refuses by name: a task that calls a model, reads runs or builds an
-environment, whose grading only our machines can run (`task.check`). What it does not test it says:
-our Linux machines, our library versions and our security limits, which a room's processes run
-under. A local score is never sent anywhere: a run's first grade, of the starter, is ours.
+Past any build, the program and the grading run as a room's processes do: `scenario_process`'s
+`confine` takes their rights, so they write no file but `/dev/null` and start no process or thread,
+or, for a task whose rooms run tools, write only beneath a scratch folder of their own, `$TMPDIR`.
+That is Landlock's, so on Linux alone, and only where the kernel takes it; elsewhere it says it
+could not. A task that builds an environment plays on this computer's own tools, and says so.
+
+What it cannot play it refuses by name: a task that calls a model or reads runs, whose grading
+only our machines can run (`task.check`). What it does not test it says: our Linux machines, our
+library versions and the rest of a room. A local score is never sent anywhere: a run's first grade,
+of the starter, is ours.
 """
 
 from __future__ import annotations
@@ -52,10 +58,13 @@ It sends nothing anywhere.
                    the Git repository FOLDER is in
   --python PYTHON  the Python to play on: the one that has the task's [libraries], 3.11 or newer
 
-A task that calls a model, reads runs or builds an [environment] is refused by name: task.check
-plays it on our machines. It ends with what it did not test: our Linux machines, our library
-versions and our security limits. It ends with status 1 when the starter does not score or the
-grading itself fails.
+Past any build, each program and the grading run as a room's processes do: they can write no file
+but /dev/null and start no process or thread, or, for a task whose rooms run tools, write only
+beneath a scratch folder of their own, $TMPDIR. That takes Linux's Landlock: on a Mac, or a kernel
+without it, it says it could not. A task that builds an [environment] plays on this computer's own
+tools, as your PATH finds them, and says so. A task that calls a model or reads runs is refused by
+name: task.check plays it on our machines. It ends with what it did not test, and with status 1
+when the starter does not score or the grading itself fails.
 """
 # The stand-in for our harness, beside this module: research's rooms run the same file.
 SCENARIO_PROCESS = Path(__file__).with_name("scenario_process.py")
@@ -70,8 +79,37 @@ OLDEST = (3, 11)
 UNPLAYABLE = {
     "model": "its grading calls a model ([model]), which only our grading reaches",
     "reads": "its data is our runs ([reads]), which only our machines are lent",
-    "environment": "it builds an [environment], whose image only our machines build",
 }
+# What a room's processes may do, past any build, without and with tools.
+LIMITS = "can write no file but /dev/null and start no process or thread"
+TOOLS_LIMITS = "can write only beneath a scratch folder of their own, $TMPDIR, and start processes"
+# A room runs one thread, which a library told nothing would try more of: a process confined
+# without tools can start none, so OpenBLAS's second would hang it.
+ONE_THREAD = {
+    name: "1"
+    for name in (
+        "BLIS_NUM_THREADS",
+        "GOMAXPROCS",
+        "MKL_NUM_THREADS",
+        "NUMBA_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "OMP_NUM_THREADS",
+        "OMP_THREAD_LIMIT",
+        "OPENBLAS_NUM_THREADS",
+        "POLARS_MAX_THREADS",
+        "TF_NUM_INTEROP_THREADS",
+        "TF_NUM_INTRAOP_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+    )
+}
+# Whether the Python a play runs on can take a room's rights: run with scenario_process.py's path.
+CONFINES = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("scenario_process", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.confine()
+"""
 # The last lines of a play's own output that a failure shows.
 TAIL = 12
 # A distribution's name, without what a requirement adds to it.
@@ -130,11 +168,23 @@ def play(options: argparse.Namespace) -> int:
     limit = _limit(task, options.part, len(seeds))
     entry = task.get("program", {}).get("file", ENTRY)
     version = ".".join(map(str, probed["version"]))
+    tools = task.get("program", {}).get("tools", False)
+    unconfined = _unconfined(python)
     print(f"{task['name']}: {len(seeds)} seeds of its {options.part} part, on Python {version}")
+    if unconfined is None:
+        limits = TOOLS_LIMITS if tools else LIMITS
+        print(f"  past any build, each program and the grading {limits}, as in a room")
     if probed["lacks"]:
         print(
             f"  this Python lacks {', '.join(probed['lacks'])}, which [libraries] graded lists: "
             "name one that has them with --python"
+        )
+    if "environment" in task:
+        toolchains = task["environment"].get("toolchains", [])
+        named = f" ({', '.join(toolchains)})" if toolchains else ""
+        print(
+            f"  its [environment]{named} is not built here: its programs build and run on this "
+            "computer's own tools, as your PATH finds them"
         )
     with tempfile.TemporaryDirectory(prefix="rosadelmar-play-") as scratch:
         room = Path(scratch) / "room"
@@ -149,17 +199,37 @@ def play(options: argparse.Namespace) -> int:
             for path, data in files.items():
                 (place / path).parent.mkdir(parents=True, exist_ok=True)
                 (place / path).write_bytes(data)
-            said = _played(python, room, place, entry, options.part, seeds, limit)
+            said = _played(
+                python, room, place, entry, options.part, seeds, limit, unconfined is None, tools
+            )
             print(f"  {name}: {_said(said)}")
             failed |= "failed" in said or (number == 0 and "score" not in said)
             for line in said.get("tail", []):
                 print(f"      {line}")
-    print(
-        "Not tested here: our Linux machines, our library versions and our security limits (each "
-        "scenario in a process of its own that can write no file and start none, with no "
-        "network). task.check plays it on ours."
-    )
+    untested = ["our Linux machines", "our library versions"]
+    if "environment" in task:
+        untested.append("the task's [environment]")
+    if unconfined is not None:
+        untested.append(f"a room's limits, since {unconfined}")
+    untested.append("a process of its own for each scenario, and no network")
+    print(f"Not tested here: {', '.join(untested)}. task.check plays it on ours.")
     return 1 if failed else 0
+
+
+def _unconfined(python: str) -> str | None:
+    """Why ``python`` cannot take a room's rights here, or None when it can."""
+    if sys.platform != "linux":
+        return "they are Linux's Landlock, which this computer has not"
+    done = subprocess.run(
+        [python, "-I", "-c", CONFINES, str(SCENARIO_PROCESS)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode:
+        said = done.stderr.strip().splitlines()
+        return f"this computer's kernel refuses Landlock ({said[-1] if said else done.returncode})"
+    return None
 
 
 def _probe(python: str, graded: list[str]) -> dict:
@@ -293,19 +363,34 @@ def _limit(task: dict, part: str, seeds: int) -> float:
 
 
 def _played(
-    python: str, room: Path, place: Path, entry: str, part: str, seeds: list[int], limit: float
+    python: str,
+    room: Path,
+    place: Path,
+    entry: str,
+    part: str,
+    seeds: list[int],
+    limit: float,
+    confined: bool,
+    tools: bool,
 ) -> dict:
     """One program's play, in a process of its own (``_room``), ended with all it started past
-    ``limit``: what it said, or why it said nothing, with the last lines it printed."""
+    ``limit``: what it said, or why it said nothing, with the last lines it printed. ``confined``,
+    it takes a room's rights past the program's build, with a scratch folder of its own when the
+    task's rooms run ``tools``."""
     out, log = place.with_suffix(".json"), place.with_suffix(".log")
     built = place.with_name(f"{place.name}-built")
     built.mkdir()
+    scratch = ""
+    if confined and tools:
+        scratch = str(place.with_name(f"{place.name}-scratch"))
+        Path(scratch).mkdir()
     argv = [python, "-I", str(Path(__file__).resolve()), str(room), str(place / entry)]
-    argv += [part, str(built), str(out), *map(str, seeds)]
+    argv += [part, str(built), str(out), "1" if confined else "", scratch, *map(str, seeds)]
     with log.open("wb") as printed:
         process = subprocess.Popen(
             argv,
             cwd=place,
+            env={**os.environ, **ONE_THREAD},
             stdin=subprocess.DEVNULL,
             stdout=printed,
             stderr=subprocess.STDOUT,
@@ -323,8 +408,9 @@ def _played(
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-    if out.is_file():
-        said = json.loads(out.read_text())
+    # The room opens it as it starts and writes it once, as it ends.
+    if out.is_file() and (written := out.read_text()):
+        said = json.loads(written)
     else:
         said = {"failed": f"its process ended with status {process.returncode}, saying nothing"}
     if "score" not in said:
@@ -351,27 +437,41 @@ class _Broke(BaseException):
     """The program's own failure, carried through the grading, which it may not catch."""
 
 
-def _room(room: Path, entry: Path, part: str, built: Path, out: Path, seeds: list[int]) -> None:
+def _room(
+    room: Path,
+    entry: Path,
+    part: str,
+    built: Path,
+    out: Path,
+    confined: bool,
+    scratch: Path | None,
+    seeds: list[int],
+) -> None:
     """A program's play in this process, as a room plays it: the task's grading and program call
     with ``scenario_process`` standing in for our harness, the program loaded afresh for each
-    seed, its build once, before them, for a task that builds. What it says is written to ``out``:
-    its score over the seeds, or the first seed's failure, the program's (``broke``, or ``refused``
-    by the grading) or the task's own (``failed``)."""
+    seed, its build once, before them, for a task that builds. ``confined``, this process takes a
+    room's rights once the program is built, before the grading is imported and the program
+    loaded, as a room's processes take them before either, with its ``scratch`` folder for a task
+    whose rooms run tools. What it says is written to ``out``, held open from the start: its score
+    over the seeds, or the first seed's failure, the program's (``broke``, or ``refused`` by the
+    grading) or the task's own (``failed``)."""
     sys.path[:0] = [str(room)]
     sys.path.append(str(room / "target.zip"))
     import scenario_process
 
+    written = out.open("w")
+
     def said(**words) -> None:
-        out.write_text(json.dumps(words))
+        written.write(json.dumps(words))
+        written.close()
 
     scenario_process.stand_in_for_the_harness()
     data = scenario_process.task_data(room)
     given = () if data is None else (data._replace(part=part),)
     try:
         calls = scenario_process.program_calls(room, built)
-        import grading
     except BaseException as exc:  # noqa: BLE001 - the task's own code
-        return said(failed=scenario_process.describe(exc, room / "grading.py"), seed=None)
+        return said(failed=scenario_process.describe(exc, room / "program_call.py"), seed=None)
     try:
         if calls.build is not None:
             calls.build(entry)
@@ -379,6 +479,14 @@ def _room(room: Path, entry: Path, part: str, built: Path, out: Path, seeds: lis
                 calls.check(entry)
     except BaseException as exc:  # noqa: BLE001 - the program's build
         return said(broke=f"its build: {scenario_process.describe(exc, entry)}", seed=None)
+    if confined:
+        if scratch is not None:
+            os.chdir(scratch)
+        scenario_process.confine(scratch)
+    try:
+        import grading
+    except BaseException as exc:  # noqa: BLE001 - the task's own code
+        return said(failed=scenario_process.describe(exc, room / "grading.py"), seed=None)
     rows = []
     for seed in seeds:
         try:
@@ -408,5 +516,14 @@ def _room(room: Path, entry: Path, part: str, built: Path, out: Path, seeds: lis
 
 
 if __name__ == "__main__":
-    room, entry, part, built, out, *seeds = sys.argv[1:]
-    _room(Path(room), Path(entry), part, Path(built), Path(out), [int(seed) for seed in seeds])
+    room, entry, part, built, out, confined, scratch, *seeds = sys.argv[1:]
+    _room(
+        Path(room),
+        Path(entry),
+        part,
+        Path(built),
+        Path(out),
+        bool(confined),
+        Path(scratch) if scratch else None,
+        [int(seed) for seed in seeds],
+    )
