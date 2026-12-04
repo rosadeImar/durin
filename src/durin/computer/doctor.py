@@ -181,7 +181,12 @@ def check(key: Path, service: bool = False) -> Report:
         return report
     held, refused = awake.probe()
     if refused is None:
-        report.noted("awake", True, f"it keeps this computer from {held} while agents work")
+        said = f"it keeps this computer from {held} while agents work"
+        # Nothing a process of its person's holds keeps a Mac awake with its lid closed, unless it
+        # is on power with a display attached: its labs then go away mid-turn.
+        if awake.MAC:
+            said += ", but not with its lid closed: keep the lid open while a run lasts"
+        report.noted("awake", True, said)
     elif (said := awake.wakeful(held)) is not None:
         report.noted("awake", True, said)
     else:
