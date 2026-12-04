@@ -28,7 +28,7 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   is an npm package runs on a Node that Durin fetches once, checked by its SHA-256. A command of
   your own (`add WORD -- COMMAND...`) is run where it is.
 - **What a run's task fetches.** Where a run's task names toolchains, its agents' shells are given
-  them. Elsewhere than Linux on x86-64, Durin asks for each by https at the address the run names
+  them. Elsewhere than Linux on x86-64, Durin asks for each at the https address the run names
   for your platform, takes no more than the bytes the run says it holds, keeps it only once it is
   the file its SHA-256 names, and unpacks it under `~/durin/cache/toolchains`, running nothing of
   it; your agents then run it, as they run anything.

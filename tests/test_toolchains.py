@@ -34,16 +34,18 @@ class _Vendor:
         digest = hashlib.sha256(data).hexdigest()
         return {"path": name, "sha256": digest, "bytes": len(data), "url": url, **where}
 
-    def download(self, files: dict[Path, tuple[str, int]]) -> None:
-        for path, (url, _most) in files.items():
-            self.asked.append(url)
-            path.write_bytes(self.files[url])
+    def fetch(self, files: dict[Path, dict]) -> None:
+        """Each file fetched as the cache's fetcher would, by its one part's URL."""
+        for path, file in files.items():
+            (part,) = file["parts"]
+            self.asked.append(part["url"])
+            path.write_bytes(self.files[part["url"]])
 
 
 @pytest.fixture
 def vendor(monkeypatch) -> _Vendor:
     served = _Vendor()
-    monkeypatch.setattr(host, "_sized", served.download)
+    monkeypatch.setattr(host.links, "fetch", served.fetch)
     return served
 
 
@@ -125,38 +127,55 @@ def test_sessions_that_lay_one_toolchain_at_once_download_it_once(tmp_path, vend
     cache = host.Cache(tmp_path)
     second = threading.Thread(target=cache.toolchain, args=(document,))
 
-    def download(files):
-        vendor.download(files)
+    def fetch(files):
+        vendor.fetch(files)
         if len(vendor.asked) == 1:
-            # Long enough for the second to download it too, were it not waiting.
+            # Long enough for the second to fetch it too, were it not waiting.
             second.start()
             second.join(0.2)
 
-    monkeypatch.setattr(host, "_sized", download)
+    monkeypatch.setattr(host.links, "fetch", fetch)
     cache.toolchain(document)
     second.join()
 
     assert vendor.asked == [document["rows"][0]["url"]]
 
 
-def test_a_toolchain_that_could_not_be_made_is_not_tried_again_at_once(
+def test_a_toolchain_that_could_not_be_made_is_not_asked_for_again_at_once(
     tmp_path, vendor, monkeypatch
 ):
-    """Every session of a run waits for the one that lays its toolchain: where its vendor cannot be
-    reached, each is told why at once, and none asks the vendor in its turn."""
-    document = {"path": ["bin"], "rows": [vendor.row("solc-macos", b"solc", file="bin/solc")]}
-    cache, served = host.Cache(tmp_path), dict(vendor.files)
-    vendor.files.clear()
+    """Every session of a run waits for the one that lays its toolchain: where its vendor does not
+    answer, each is told why at once, and none asks the vendor in its turn. A document that asks
+    for its rows elsewhere is tried, and so is the same one once a while has passed."""
+    row = vendor.row("solc-macos", b"solc", file="bin/solc")
+    document, cache = {"path": ["bin"], "rows": [row]}, host.Cache(tmp_path)
+    served = vendor.files.pop(row["url"])
 
     for _session in range(2):
         with pytest.raises(KeyError):
             cache.toolchain(document)
-    assert len(vendor.asked) == 1
+    assert vendor.asked == [row["url"]]
 
-    vendor.files.update(served)
+    mirror = {**row, "url": "https://mirror.example/solc-macos"}
+    vendor.files[mirror["url"]] = served
+    (folder,), _ = cache.toolchain({"path": ["bin"], "rows": [mirror]})
+    assert (folder / "solc").read_bytes() == b"solc"
+
+
+def test_a_toolchain_that_could_not_be_made_is_asked_for_again_after_a_while(
+    tmp_path, vendor, monkeypatch
+):
+    row = vendor.row("solc-macos", b"solc", file="bin/solc")
+    document, cache = {"path": ["bin"], "rows": [row]}, host.Cache(tmp_path)
+    served = vendor.files.pop(row["url"])
+    with pytest.raises(KeyError):
+        cache.toolchain(document)
+
+    vendor.files[row["url"]] = served
     monkeypatch.setattr(host, "_AGAIN_SECONDS", 0)
     (folder,), _ = cache.toolchain(document)
-    assert (folder / "solc").read_bytes() == b"solc"
+
+    assert (folder / "solc").read_bytes() == b"solc" and len(vendor.asked) == 2
 
 
 def test_documents_whose_rows_lay_the_same_files_share_one_root(tmp_path, vendor):
@@ -188,18 +207,52 @@ def test_a_toolchain_that_lacks_a_folder_of_its_path_is_refused(tmp_path, vendor
         host.Cache(tmp_path).toolchain({"path": ["bin", "sbin"], "rows": [row]})
 
 
-def test_a_server_that_sends_more_than_a_files_bytes_is_refused(tmp_path, monkeypatch):
-    """A row says the bytes its file holds, so that another file fills no disk before its SHA-256
-    says it is another."""
-    sent = b"x" * 1000
-    monkeypatch.setattr(host.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(sent))
+def test_a_row_is_fetched_as_the_whole_of_its_bytes_and_no_more(tmp_path, monkeypatch):
+    """A row is asked of its vendor as the cache asks a run's store for a file: by the range of the
+    bytes it is said to hold, so that another file fills no disk before its SHA-256 says it is
+    another, and an answer cut short is asked for again from where it was cut."""
+    asked = []
+    monkeypatch.setattr(host.links, "fetch", lambda files: asked.extend(files.values()))
+    row = {"path": "solc", "sha256": "0" * 64, "bytes": 4, "url": "https://vendor.example/solc"}
 
-    host._sized({tmp_path / "whole": ("https://vendor.example/file", len(sent))})
-    with pytest.raises(ValueError, match="more than the 4 bytes"):
-        host._sized({tmp_path / "longer": ("https://vendor.example/file", 4)})
+    with pytest.raises(FileNotFoundError):
+        host.Cache(tmp_path).toolchain({"path": ["bin"], "rows": [{**row, "file": "bin/solc"}]})
 
-    assert (tmp_path / "whole").read_bytes() == sent
-    assert (tmp_path / "longer").stat().st_size == 5
+    part = {"url": "https://vendor.example/solc", "offset": 0, "length": 4, "headers": {}}
+    assert asked == [{"size": 4, "parts": [part]}]
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"bytes": -5}, {"url": "http://vendor.example/solc"}, {"url": "file:///etc/passwd"}],
+)
+def test_a_row_that_names_no_count_of_bytes_or_no_https_address_is_refused_as_it_is_read(
+    tmp_path, vendor, wrong
+):
+    row = {**vendor.row("solc-macos", b"solc", file="bin/solc"), **wrong}
+
+    with pytest.raises(ValueError):
+        host.Cache(tmp_path).toolchain({"path": ["bin"], "rows": [row]})
+
+    assert vendor.asked == []
+
+
+def test_a_hard_link_under_the_folder_is_laid_to_its_target_there(tmp_path, vendor):
+    """A hard link names its target from the archive's root, which the toolchain's root is not."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:xz") as archive:
+        tool = tarfile.TarInfo("pkg/bin/tool")
+        tool.size, tool.mode = 4, 0o755
+        archive.addfile(tool, io.BytesIO(b"tool"))
+        link = tarfile.TarInfo("pkg/bin/also")
+        link.type, link.linkname = tarfile.LNKTYPE, "pkg/bin/tool"
+        archive.addfile(link)
+    row = vendor.row("pkg.tar.xz", data.getvalue(), folder="pkg")
+
+    (folder,), _ = host.Cache(tmp_path).toolchain({"path": ["bin"], "rows": [row]})
+
+    assert (folder / "also").read_bytes() == b"tool"
+    assert (folder / "also").samefile(folder / "tool")
 
 
 # A task's image holds Rust and its own programs, as its lab's document names them.

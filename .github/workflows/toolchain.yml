@@ -46,7 +46,7 @@ jobs:
           from pathlib import Path
 
           from durin.computer.host import Cache
-          from durin.session.session_program import system_path
+          from durin.session.session_program import identity, system_path
 
           scratch = Path(os.environ["RUNNER_TEMP"])
           cache = Cache(scratch / "cache")
@@ -54,6 +54,6 @@ jobs:
           home = scratch / "home"
           home.mkdir()
           path = os.pathsep.join([*map(str, folders), system_path(None)])
-          shell = {**variables, "PATH": path, "HOME": str(home), "TMPDIR": str(scratch)}
+          shell = {**variables, **identity(), "PATH": path, "HOME": str(home), "TMPDIR": str(scratch)}
           os.execve("/bin/bash", ["bash", "-ec", os.environ["TRY"]], shell)
           PYTHON

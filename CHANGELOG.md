@@ -11,7 +11,8 @@ release's notes.
   x86-64 they are the task's own files. Elsewhere each is downloaded from the toolchain's vendor,
   checked by its SHA-256 and kept once under the cache, `~/durin/cache/toolchains`, for every run
   that names it. A computer that cannot install one still serves the run: its agents start without
-  that toolchain, and the service's log says why.
+  that toolchain, the service's log says why, and its vendor is asked again for agents that start
+  ten minutes later.
 - **An outdated computer tries a release that failed once in a while.** A computer older than the
   oldest version Rosadelmar serves takes a newer release even where it set that release aside
   after a failed trial. It tried it again each time its service started, which is seconds after it

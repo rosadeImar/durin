@@ -138,7 +138,7 @@ import venv
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Annotated, Any, BinaryIO
 from urllib.parse import quote, unquote
 
 import msgspec
@@ -178,9 +178,10 @@ _CHUNK = 64 * 1024
 # The longest a download from a program's vendor waits on its server at once.
 _VENDOR_SECONDS = 120
 # How long a toolchain that could not be made is left out before its vendor is tried again, and
-# each one that could not, by its root, with when and why (``Cache.toolchain``).
+# each one that could not, by its root and where its rows are asked for, with when and why
+# (``Cache.toolchain``).
 _AGAIN_SECONDS = 600
-_LACKED: dict[Path, tuple[float, Exception]] = {}
+_LACKED: dict[Any, tuple[float, Exception]] = {}
 # A variable's name as a process takes one.
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # How often what changed goes up while a session runs.
@@ -392,44 +393,49 @@ class Cache:
         """A toolchain for this computer's platform, laid once at ``toolchains/SHA``, named by the
         SHA-256 of what its ``document``'s rows lay, in their order (``_Toolchain``): the folders
         of it a shell's PATH takes, in order, and the variables its environment takes. Each row is
-        downloaded by its URL, within the bytes it is said to hold, and kept once it is the file
-        its SHA-256 names (``_sized``), then laid in the toolchain's one root, in the rows' order,
-        a later row's file over an earlier one's: an archive's members under its ``folder``,
-        relative to it, in whatever compression ``tarfile`` reads and by its ``data`` filter, which
-        lays no member outside the root; or a plain ``file`` at its path, made executable. Nothing
-        of a row is run. It is made in a scratch folder and renamed into place, so that a half-made
-        one is never found. Its rows are downloaded under a lock of its own (``SHA.making`` beside
-        it), not before it as a wheel is, nor under the folder's: every session of a run opens at
-        once, and each would download the same hundreds of megabytes, which under the folder's
-        lock every other making, of any run, would wait for. So whoever waits for the same
-        toolchain finds it made, and nothing else waits on it; and where it could not be made,
-        whoever waited, and whoever asks in the next ``_AGAIN_SECONDS``, is told why at once
-        (``_LACKED``), rather than each trying its vendor in turn. A document that is none raises
+        fetched from its vendor's URL as a file of a run's is from its store (``fetch``,
+        ``durin.rosadelmar.links``): by its range, so that it is the bytes it is said to hold and
+        no more, an answer cut short asked for again from where it was cut; and kept once it is
+        the file its SHA-256 names. It is then laid in the toolchain's one root, in the rows'
+        order, a later row's file over an earlier one's: an archive's members under its
+        ``folder``, relative to it, in whatever compression ``tarfile`` reads and by its ``data``
+        filter, which lays no member outside the root; or a plain ``file`` at its path, made
+        executable. Nothing of a row is run. It is made in a scratch folder and renamed into place,
+        so that a half-made one is never found. Its rows are fetched under a lock of its own
+        (``SHA.making`` beside it), not before it as a wheel is, nor under the folder's: every
+        session of a run opens at once, and each would fetch the same hundreds of megabytes, which
+        under the folder's lock every other making, of any run, would wait for. So whoever waits
+        for the same toolchain finds it made, and nothing else waits on it; and where it could not
+        be made, after its vendor was asked as often as a store is, whoever waited, and whoever
+        asks for the same rows in the next ``_AGAIN_SECONDS``, is told why at once (``_LACKED``),
+        rather than each asking its vendor in its turn. A document that is none raises
         ``ValueError``, as do a file that is not the one its SHA-256 names, an archive that holds
         nothing under its row's folder and a root that lacks a folder of its PATH; an archive that
-        would lay a member outside the root raises ``tarfile.TarError``."""
+        would lay a member outside the root raises ``tarfile.TarError``, and a vendor that does
+        not answer ``OSError``."""
         laying = msgspec.convert(document, _Toolchain)
         places = [[row.sha256, row.folder, row.file] for row in laying.rows]
         root = self.root / "toolchains" / hashlib.sha256(json.dumps_bytes(places)).hexdigest()
         if not root.is_dir():
             root.parent.mkdir(exist_ok=True)
+            asked = root, tuple((row.url, row.size) for row in laying.rows)
             with self._making(root.with_name(root.name + MAKING)):
                 if not root.is_dir():
-                    lacked = _LACKED.get(root)
+                    lacked = _LACKED.get(asked)
                     if lacked is not None and time.monotonic() - lacked[0] < _AGAIN_SECONDS:
-                        raise lacked[1]
+                        raise lacked[1].with_traceback(None)
                     try:
                         self._lay(laying, root)
                     except Exception as error:
-                        _LACKED[root] = time.monotonic(), error.with_traceback(None)
+                        _LACKED[asked] = time.monotonic(), error
                         raise
         if missing := [folder for folder in laying.path if not (root / folder).is_dir()]:
             raise ValueError(f"its files lay no {', '.join(missing)}")
         return [root / folder for folder in laying.path], laying.variables
 
     def _lay(self, laying: _Toolchain, root: Path) -> None:
-        """``laying``'s rows downloaded and laid as ``root`` (``toolchain``)."""
-        self._land({row.sha256: (row.url, row.size) for row in laying.rows}, _sized)
+        """``laying``'s rows fetched and laid as ``root`` (``toolchain``)."""
+        self.fetch({row.sha256: {"file": row.linked} for row in laying.rows})
         with tempfile.TemporaryDirectory(prefix=".toolchain-", dir=self.root) as scratch:
             # By the name it will have, so that a link that names its own root holds once it is
             # in place.
@@ -456,18 +462,27 @@ class _Row(msgspec.Struct):
 
     path: str
     sha256: str
-    size: int = msgspec.field(name="bytes")
+    size: Annotated[int, msgspec.Meta(ge=0)] = msgspec.field(name="bytes")
     url: str
     folder: str | None = None
     file: str | None = None
 
     def __post_init__(self) -> None:
+        if not self.url.startswith("https://"):
+            raise ValueError(f"{self.url!r} is no https URL")
         if (self.folder is None) == (self.file is None):
             raise ValueError(f"the row {self.path} names neither a folder nor a file, or both")
         if self.folder is not None:
             self.folder = below(self.folder)
         else:
             self.file = below(self.file)
+
+    @property
+    def linked(self) -> dict[str, Any]:
+        """Its file as the cache fetches one (``durin.rosadelmar.links``): one part, the whole of
+        it, at its vendor's URL."""
+        part = {"url": self.url, "offset": 0, "length": self.size, "headers": {}}
+        return {"size": self.size, "parts": [part]}
 
 
 class _Toolchain(msgspec.Struct):
@@ -492,13 +507,17 @@ class _Toolchain(msgspec.Struct):
 
 def _under(archive: tarfile.TarFile, folder: str) -> Iterator[tarfile.TarInfo]:
     """The members of ``archive`` under ``folder``, each named relative to it, as a toolchain's
-    root takes them (``Cache.toolchain``); an archive that holds none there raises ``ValueError``
-    as its last is asked for, since its row would lay nothing."""
+    root takes them (``Cache.toolchain``), a hard link's target under it too, which names another
+    member; an archive that holds none there raises ``ValueError`` as its last is asked for, since
+    its row would lay nothing."""
     prefix, found = folder + "/", False
     for member in archive:
         if member.name.startswith(prefix):
             found = True
-            yield member.replace(name=member.name.removeprefix(prefix), deep=False)
+            renamed = {"name": member.name.removeprefix(prefix)}
+            if member.islnk() and member.linkname.startswith(prefix):
+                renamed["linkname"] = member.linkname.removeprefix(prefix)
+            yield member.replace(**renamed, deep=False)
     if not found:
         raise ValueError(f"its archive holds nothing under {folder}")
 
@@ -525,39 +544,16 @@ def _written(files: Mapping[Path, str]) -> None:
 
 
 def _download(files: Mapping[Path, str]) -> None:
-    """Each file of ``files``, ``{PATH: URL}``, downloaded from its vendor's URL to its path
-    (``_get``)."""
+    """Each file of ``files``, ``{PATH: URL}``, downloaded from its vendor's URL to its path: an
+    https URL alone."""
     for path, url in files.items():
-        _get(url, path)
-
-
-def _sized(files: Mapping[Path, tuple[str, int]]) -> None:
-    """Each file of ``files``, ``{PATH: (URL, BYTES)}``, downloaded as ``_download`` does, and
-    refused, with ``ValueError``, once its server sends more than the bytes it is said to hold, so
-    that what is not the file fills no disk before its SHA-256 says so."""
-    for path, (url, most) in files.items():
-        _get(url, path, most)
-
-
-def _get(url: str, path: Path, most: int | None = None) -> None:
-    """``url``, which it asks by https alone, downloaded to ``path``, within ``most`` bytes where
-    it is given them."""
-    if not url.startswith("https://"):
-        raise ValueError(f"{url!r} is no https URL")
-    with (
-        urllib.request.urlopen(url, timeout=_VENDOR_SECONDS) as response,
-        path.open("wb") as file,
-    ):
-        if most is None:
+        if not url.startswith("https://"):
+            raise ValueError(f"{url!r} is no https URL")
+        with (
+            urllib.request.urlopen(url, timeout=_VENDOR_SECONDS) as response,
+            path.open("wb") as file,
+        ):
             shutil.copyfileobj(response, file, 1 << 20)
-            return
-        # One byte past what it is said to hold tells a longer file from the whole one.
-        left = most + 1
-        while left and (data := response.read(min(left, 1 << 20))):
-            file.write(data)
-            left -= len(data)
-        if not left:
-            raise ValueError(f"{url} sends more than the {most} bytes it is said to hold")
 
 
 def lay(
