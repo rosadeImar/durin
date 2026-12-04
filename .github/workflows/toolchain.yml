@@ -1,9 +1,10 @@
 # By hand: a toolchain's files for a platform are proven here, on a clean computer of that platform,
 # before a run's end names them. Given one platform's document of a toolchain, as a run's end sends
 # it to a person's computer (`durin.computer.host.Cache.toolchain`), it lays it with Durin's own
-# code into a cache of its own, then runs a command with the toolchain's folders first on PATH and
-# its variables set, as an agent's shell there holds them. It holds no secret and reaches nothing
-# of ours.
+# code into a cache of its own, then runs a command with the toolchain's folders, then the system's
+# programs alone, on PATH, its variables set, in a home of its own, as an agent's shell there has
+# them: nothing else the runner holds, a toolchain of its own among it, can answer for the one laid.
+# It holds no secret and reaches nothing of ours.
 name: toolchain
 
 on:
@@ -29,6 +30,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/uv
       - run: uv sync --frozen --no-install-project --no-build
       - name: the toolchain laid, and the command run with it
@@ -43,10 +46,14 @@ jobs:
           from pathlib import Path
 
           from durin.computer.host import Cache
+          from durin.session.session_program import system_path
 
-          cache = Cache(Path(os.environ["RUNNER_TEMP"]) / "cache")
+          scratch = Path(os.environ["RUNNER_TEMP"])
+          cache = Cache(scratch / "cache")
           folders, variables = cache.toolchain(json.loads(os.environ["DOCUMENT"]))
-          path = os.pathsep.join([*map(str, folders), os.environ["PATH"]])
-          shell = ["bash", "-ec", os.environ["TRY"]]
-          os.execvpe("bash", shell, {**os.environ, **variables, "PATH": path})
+          home = scratch / "home"
+          home.mkdir()
+          path = os.pathsep.join([*map(str, folders), system_path(None)])
+          shell = {**variables, "PATH": path, "HOME": str(home), "TMPDIR": str(scratch)}
+          os.execve("/bin/bash", ["bash", "-ec", os.environ["TRY"]], shell)
           PYTHON

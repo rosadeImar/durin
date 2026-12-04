@@ -177,6 +177,12 @@ IMAGE_PLATFORM = "linux-x86_64"
 _CHUNK = 64 * 1024
 # The longest a download from a program's vendor waits on its server at once.
 _VENDOR_SECONDS = 120
+# How long a toolchain that could not be made is left out before its vendor is tried again, and
+# each one that could not, by its root, with when and why (``Cache.toolchain``).
+_AGAIN_SECONDS = 600
+_LACKED: dict[Path, tuple[float, Exception]] = {}
+# A variable's name as a process takes one.
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # How often what changed goes up while a session runs.
 LIVE_SECONDS = 10.0
 # The longest a lab's end's push waits on our end, which may have left the session.
@@ -384,56 +390,73 @@ class Cache:
 
     def toolchain(self, document: Mapping[str, Any]) -> tuple[list[Path], dict[str, str]]:
         """A toolchain for this computer's platform, laid once at ``toolchains/SHA``, named by the
-        SHA-256 of its ``document`` as our end names it (``_Toolchain``): the folders of it a
-        shell's PATH takes, in order, and the variables its environment takes. Each row is
-        downloaded by its URL and kept once it is the file its SHA-256 names, as a wheel is
-        (``libraries``), then laid in the toolchain's one root, in the rows' order: an archive's
-        members under its ``folder``, relative to it, in whatever compression ``tarfile`` reads and
-        by its ``data`` filter, which lays no member outside the root; or a plain ``file`` at its
-        path, made executable. Nothing of a row is run. It is made in a scratch folder and renamed
-        into place, so that a half-made one is never found. Its rows are downloaded under a lock of
-        its own (``SHA.making`` beside it), not before it as a wheel is, nor under the folder's:
-        every session of a run opens at once, and each would download the same hundreds of
-        megabytes, which under the folder's lock every other making, of any run, would wait for.
-        So whoever waits for the same toolchain finds it made, and nothing else waits on it. A
-        document that is none raises ``ValueError``, as a file that is not the one its SHA-256
-        names does, and an archive that would lay a member outside the root ``tarfile.TarError``."""
+        SHA-256 of what its ``document``'s rows lay, in their order (``_Toolchain``): the folders
+        of it a shell's PATH takes, in order, and the variables its environment takes. Each row is
+        downloaded by its URL, within the bytes it is said to hold, and kept once it is the file
+        its SHA-256 names (``_sized``), then laid in the toolchain's one root, in the rows' order,
+        a later row's file over an earlier one's: an archive's members under its ``folder``,
+        relative to it, in whatever compression ``tarfile`` reads and by its ``data`` filter, which
+        lays no member outside the root; or a plain ``file`` at its path, made executable. Nothing
+        of a row is run. It is made in a scratch folder and renamed into place, so that a half-made
+        one is never found. Its rows are downloaded under a lock of its own (``SHA.making`` beside
+        it), not before it as a wheel is, nor under the folder's: every session of a run opens at
+        once, and each would download the same hundreds of megabytes, which under the folder's
+        lock every other making, of any run, would wait for. So whoever waits for the same
+        toolchain finds it made, and nothing else waits on it; and where it could not be made,
+        whoever waited, and whoever asks in the next ``_AGAIN_SECONDS``, is told why at once
+        (``_LACKED``), rather than each trying its vendor in turn. A document that is none raises
+        ``ValueError``, as do a file that is not the one its SHA-256 names, an archive that holds
+        nothing under its row's folder and a root that lacks a folder of its PATH; an archive that
+        would lay a member outside the root raises ``tarfile.TarError``."""
         laying = msgspec.convert(document, _Toolchain)
-        named = hashlib.sha256(json.dumps_bytes(document)).hexdigest()
-        root = self.root / "toolchains" / named
-        laid = [root / folder for folder in laying.path], laying.variables
-        if root.is_dir():
-            return laid
-        root.parent.mkdir(exist_ok=True)
-        with self._making(root.with_name(named + MAKING)):
-            if root.is_dir():
-                return laid
-            self._land({row.sha256: row.url for row in laying.rows}, _download)
-            with tempfile.TemporaryDirectory(prefix=".toolchain-", dir=self.root) as scratch:
-                made = Path(scratch) / "toolchain"
-                made.mkdir()
-                for row in laying.rows:
-                    if row.folder is not None:
-                        with tarfile.open(self.path(row.sha256)) as archive:
-                            members = _under(archive, row.folder)
-                            archive.extractall(made, members=members, filter="data")
-                    else:
-                        assert row.file is not None
-                        (made / row.file).parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(self.path(row.sha256), made / row.file)
-                        (made / row.file).chmod(0o755)
-                made.rename(root)
-        return laid
+        places = [[row.sha256, row.folder, row.file] for row in laying.rows]
+        root = self.root / "toolchains" / hashlib.sha256(json.dumps_bytes(places)).hexdigest()
+        if not root.is_dir():
+            root.parent.mkdir(exist_ok=True)
+            with self._making(root.with_name(root.name + MAKING)):
+                if not root.is_dir():
+                    lacked = _LACKED.get(root)
+                    if lacked is not None and time.monotonic() - lacked[0] < _AGAIN_SECONDS:
+                        raise lacked[1]
+                    try:
+                        self._lay(laying, root)
+                    except Exception as error:
+                        _LACKED[root] = time.monotonic(), error.with_traceback(None)
+                        raise
+        if missing := [folder for folder in laying.path if not (root / folder).is_dir()]:
+            raise ValueError(f"its files lay no {', '.join(missing)}")
+        return [root / folder for folder in laying.path], laying.variables
+
+    def _lay(self, laying: _Toolchain, root: Path) -> None:
+        """``laying``'s rows downloaded and laid as ``root`` (``toolchain``)."""
+        self._land({row.sha256: (row.url, row.size) for row in laying.rows}, _sized)
+        with tempfile.TemporaryDirectory(prefix=".toolchain-", dir=self.root) as scratch:
+            # By the name it will have, so that a link that names its own root holds once it is
+            # in place.
+            made = Path(scratch) / root.name
+            made.mkdir()
+            for row in laying.rows:
+                if row.folder is not None:
+                    with tarfile.open(self.path(row.sha256)) as archive:
+                        members = _under(archive, row.folder)
+                        archive.extractall(made, members=members, filter="data")
+                else:
+                    assert row.file is not None
+                    (made / row.file).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(self.path(row.sha256), made / row.file)
+                    (made / row.file).chmod(0o755)
+            made.rename(root)
 
 
 class _Row(msgspec.Struct):
-    """A file of a toolchain's document (``Cache.toolchain``): its SHA-256 and the https URL it is
-    downloaded from, and where it is laid, one of the two: the ``folder`` of an archive whose
-    members under it are laid as the toolchain's root, or a plain ``file``, laid at that path under
-    the root."""
+    """A file of a toolchain's document (``Cache.toolchain``): its SHA-256, the bytes it holds and
+    the https URL it is downloaded from, and where it is laid, one of the two: the ``folder`` of an
+    archive whose members under it are laid as the toolchain's root, or a plain ``file``, laid at
+    that path under the root."""
 
     path: str
     sha256: str
+    size: int = msgspec.field(name="bytes")
     url: str
     folder: str | None = None
     file: str | None = None
@@ -449,7 +472,9 @@ class _Row(msgspec.Struct):
 
 class _Toolchain(msgspec.Struct):
     """A toolchain's document for one platform, as our end names it (``Cache.toolchain``): the
-    folders of its root a shell's PATH takes, in order, its rows, and the variables it sets."""
+    folders of its root a shell's PATH takes, in order, its rows, and the variables it sets, each
+    one a process takes: a session's turn is started with them, and one it refused would end its
+    session, not leave its toolchain out."""
 
     path: list[str]
     rows: list[_Row]
@@ -457,18 +482,25 @@ class _Toolchain(msgspec.Struct):
 
     def __post_init__(self) -> None:
         self.path = [below(folder) for folder in self.path]
+        for folder in self.path:
+            if os.pathsep in folder or "\0" in folder:
+                raise ValueError(f"{folder!r} is no one folder of a PATH")
+        for name, value in self.variables.items():
+            if not _VARIABLE.fullmatch(name) or "\0" in value:
+                raise ValueError(f"{name!r} is no variable a process takes")
 
 
 def _under(archive: tarfile.TarFile, folder: str) -> Iterator[tarfile.TarInfo]:
     """The members of ``archive`` under ``folder``, each named relative to it, as a toolchain's
-    root takes them (``Cache.toolchain``): a hard link's target too, which names another member."""
-    prefix = folder + "/"
+    root takes them (``Cache.toolchain``); an archive that holds none there raises ``ValueError``
+    as its last is asked for, since its row would lay nothing."""
+    prefix, found = folder + "/", False
     for member in archive:
         if member.name.startswith(prefix):
-            renamed = {"name": member.name.removeprefix(prefix)}
-            if member.islnk():
-                renamed["linkname"] = member.linkname.removeprefix(prefix)
-            yield member.replace(**renamed, deep=False)
+            found = True
+            yield member.replace(name=member.name.removeprefix(prefix), deep=False)
+    if not found:
+        raise ValueError(f"its archive holds nothing under {folder}")
 
 
 # The parts of a task's libraries, each a folder of its own: the program's, then what its labs add.
@@ -493,16 +525,39 @@ def _written(files: Mapping[Path, str]) -> None:
 
 
 def _download(files: Mapping[Path, str]) -> None:
-    """Each file of ``files``, ``{PATH: URL}``, downloaded from its vendor's URL to its path: an
-    https URL alone."""
+    """Each file of ``files``, ``{PATH: URL}``, downloaded from its vendor's URL to its path
+    (``_get``)."""
     for path, url in files.items():
-        if not url.startswith("https://"):
-            raise ValueError(f"{url!r} is no https URL")
-        with (
-            urllib.request.urlopen(url, timeout=_VENDOR_SECONDS) as response,
-            path.open("wb") as file,
-        ):
+        _get(url, path)
+
+
+def _sized(files: Mapping[Path, tuple[str, int]]) -> None:
+    """Each file of ``files``, ``{PATH: (URL, BYTES)}``, downloaded as ``_download`` does, and
+    refused, with ``ValueError``, once its server sends more than the bytes it is said to hold, so
+    that what is not the file fills no disk before its SHA-256 says so."""
+    for path, (url, most) in files.items():
+        _get(url, path, most)
+
+
+def _get(url: str, path: Path, most: int | None = None) -> None:
+    """``url``, which it asks by https alone, downloaded to ``path``, within ``most`` bytes where
+    it is given them."""
+    if not url.startswith("https://"):
+        raise ValueError(f"{url!r} is no https URL")
+    with (
+        urllib.request.urlopen(url, timeout=_VENDOR_SECONDS) as response,
+        path.open("wb") as file,
+    ):
+        if most is None:
             shutil.copyfileobj(response, file, 1 << 20)
+            return
+        # One byte past what it is said to hold tells a longer file from the whole one.
+        left = most + 1
+        while left and (data := response.read(min(left, 1 << 20))):
+            file.write(data)
+            left -= len(data)
+        if not left:
+            raise ValueError(f"{url} sends more than the {most} bytes it is said to hold")
 
 
 def lay(
@@ -599,7 +654,8 @@ def _toolchains(
     path: list[str] = []
     variables: dict[str, str] = {}
     left_out: list[tuple[str, str]] = []
-    for each in world.get("toolchains") or ():
+    named = world.get("toolchains")
+    for each in named if isinstance(named, list) else ():
         name = "a toolchain"
         try:
             name = str(each["name"])
@@ -1431,7 +1487,11 @@ async def _serve(
             # as this computer lays them, first on its shell's PATH: our end makes none for it.
             # Its task's toolchains follow, the tree's own or those laid here for this computer.
             world = opened.get("world") or {}
-            laid, left_out = await asyncio.to_thread(_toolchains, world, store)
+            laid, left_out = (
+                (None, [])
+                if tree is None or lab.task is None
+                else await asyncio.to_thread(_toolchains, world, store)
+            )
             for name, why in left_out:
                 print(f"{session.directory.name}: its shell has no {name}: {why}", file=sys.stderr)
             lab = _unwalled(lab, tree, laid)

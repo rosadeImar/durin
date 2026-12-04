@@ -34,8 +34,8 @@ class _Vendor:
         digest = hashlib.sha256(data).hexdigest()
         return {"path": name, "sha256": digest, "bytes": len(data), "url": url, **where}
 
-    def download(self, files: dict[Path, str]) -> None:
-        for path, url in files.items():
+    def download(self, files: dict[Path, tuple[str, int]]) -> None:
+        for path, (url, _most) in files.items():
             self.asked.append(url)
             path.write_bytes(self.files[url])
 
@@ -43,7 +43,7 @@ class _Vendor:
 @pytest.fixture
 def vendor(monkeypatch) -> _Vendor:
     served = _Vendor()
-    monkeypatch.setattr(host, "_download", served.download)
+    monkeypatch.setattr(host, "_sized", served.download)
     return served
 
 
@@ -132,11 +132,74 @@ def test_sessions_that_lay_one_toolchain_at_once_download_it_once(tmp_path, vend
             second.start()
             second.join(0.2)
 
-    monkeypatch.setattr(host, "_download", download)
+    monkeypatch.setattr(host, "_sized", download)
     cache.toolchain(document)
     second.join()
 
     assert vendor.asked == [document["rows"][0]["url"]]
+
+
+def test_a_toolchain_that_could_not_be_made_is_not_tried_again_at_once(
+    tmp_path, vendor, monkeypatch
+):
+    """Every session of a run waits for the one that lays its toolchain: where its vendor cannot be
+    reached, each is told why at once, and none asks the vendor in its turn."""
+    document = {"path": ["bin"], "rows": [vendor.row("solc-macos", b"solc", file="bin/solc")]}
+    cache, served = host.Cache(tmp_path), dict(vendor.files)
+    vendor.files.clear()
+
+    for _session in range(2):
+        with pytest.raises(KeyError):
+            cache.toolchain(document)
+    assert len(vendor.asked) == 1
+
+    vendor.files.update(served)
+    monkeypatch.setattr(host, "_AGAIN_SECONDS", 0)
+    (folder,), _ = cache.toolchain(document)
+    assert (folder / "solc").read_bytes() == b"solc"
+
+
+def test_documents_whose_rows_lay_the_same_files_share_one_root(tmp_path, vendor):
+    row = vendor.row("solc-macos", b"solc", file="bin/solc")
+    cache = host.Cache(tmp_path)
+
+    (one,), _ = cache.toolchain({"path": ["bin"], "rows": [row]})
+    (other,), given = cache.toolchain({"rows": [row], "variables": {"CC": "cc"}, "path": ["bin"]})
+
+    assert one == other and given == {"CC": "cc"} and vendor.asked == [row["url"]]
+
+
+def test_an_archive_that_holds_nothing_under_its_folder_lays_nothing(tmp_path, vendor):
+    """A folder that names no member of its archive would lay an empty toolchain, which an agent
+    would be told it has."""
+    archive = _archive({"rustc-1/rustc/bin/rustc": b"rustc"})
+    row = vendor.row("rustc.tar.xz", archive, folder="rustc-1/rust")
+
+    with pytest.raises(ValueError, match="holds nothing under rustc-1/rust"):
+        host.Cache(tmp_path).toolchain({"path": ["bin"], "rows": [row]})
+
+    assert not any(path.is_dir() for path in (tmp_path / "toolchains").iterdir())
+
+
+def test_a_toolchain_that_lacks_a_folder_of_its_path_is_refused(tmp_path, vendor):
+    row = vendor.row("solc-macos", b"solc", file="bin/solc")
+
+    with pytest.raises(ValueError, match="lay no sbin"):
+        host.Cache(tmp_path).toolchain({"path": ["bin", "sbin"], "rows": [row]})
+
+
+def test_a_server_that_sends_more_than_a_files_bytes_is_refused(tmp_path, monkeypatch):
+    """A row says the bytes its file holds, so that another file fills no disk before its SHA-256
+    says it is another."""
+    sent = b"x" * 1000
+    monkeypatch.setattr(host.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(sent))
+
+    host._sized({tmp_path / "whole": ("https://vendor.example/file", len(sent))})
+    with pytest.raises(ValueError, match="more than the 4 bytes"):
+        host._sized({tmp_path / "longer": ("https://vendor.example/file", 4)})
+
+    assert (tmp_path / "whole").read_bytes() == sent
+    assert (tmp_path / "longer").stat().st_size == 5
 
 
 # A task's image holds Rust and its own programs, as its lab's document names them.
@@ -202,10 +265,30 @@ def test_a_toolchain_this_computer_cannot_have_is_left_out_with_why(tmp_path, ve
     (path, _), left_out = host._toolchains(world, host.Cache(tmp_path))
 
     assert [Path(folder).joinpath("solc").read_bytes() for folder in path] == [b"solc"]
-    assert left_out == [
-        ("rust@1.99.1", "its run names no files of it for linux-aarch64"),
-        ("lean@4.28.0", "ValidationError: Expected `array`, got `str` - at `$.path`"),
-    ]
+    (rust, why), (lean, invalid) = left_out
+    assert (rust, why) == ("rust@1.99.1", "its run names no files of it for linux-aarch64")
+    assert lean == "lean@4.28.0" and invalid.startswith("ValidationError")
+
+
+@pytest.mark.parametrize(
+    ("path", "variables"),
+    [(["bin:/tmp/anywhere"], {}), (["bin"], {"CC=cc": "1"}), (["bin"], {"CC": "c\0c"})],
+)
+def test_a_document_a_process_would_refuse_leaves_its_toolchain_out(
+    tmp_path, vendor, monkeypatch, path, variables
+):
+    """A session's turn is started with its toolchains' folders and variables: one a process does
+    not take would end the session, or put another folder on its PATH, where its toolchain is only
+    to be left out. It is refused as it is read, before its vendor is asked for anything."""
+    monkeypatch.setattr(host, "PLATFORM", "macos-arm64")
+    members = {"pkg/bin/tool": b"tool", "pkg/bin:/tmp/anywhere/tool": b"tool"}
+    row = vendor.row("pkg.tar.xz", _archive(members), folder="pkg")
+    document = {"path": path, "variables": variables, "rows": [row]}
+    world = {"toolchains": [{"name": "rust@1.99.1", "platforms": {"macos-arm64": document}}]}
+
+    (laid, given), [(name, _why)] = host._toolchains(world, host.Cache(tmp_path))
+
+    assert (laid, given, name) == ([], {}, "rust@1.99.1") and vendor.asked == []
 
 
 @pytest.mark.parametrize(("platform", "laid"), [("linux-x86_64", None), ("macos-arm64", ([], {}))])
