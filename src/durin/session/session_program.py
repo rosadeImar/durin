@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -234,10 +234,34 @@ class Message:
 
     kind: str
     parts: tuple[tuple[str, str], ...]
+    # The model and effort its lab runs at from the turn it starts on, each None for its program's
+    # own default, where it changes them (``turns``); None where it changes neither.
+    switch: tuple[str | None, str | None] | None = None
 
     @property
     def text(self) -> str:
         return "".join(text for _role, text in self.parts)
+
+    @property
+    def document(self) -> dict[str, Any]:
+        """The message as a frame or a session's document carries it: its switch only where it has
+        one, so that a message with none reads as before switches were."""
+        switch = self.switch
+        return {
+            "kind": self.kind,
+            "parts": [list(part) for part in self.parts],
+            **({} if switch is None else {"switch": {"model": switch[0], "effort": switch[1]}}),
+        }
+
+    @classmethod
+    def of(cls, document: Mapping[str, Any]) -> Message:
+        """The message a ``document`` holds (``document``)."""
+        switch = document.get("switch")
+        return cls(
+            document["kind"],
+            tuple(tuple(part) for part in document["parts"]),
+            None if switch is None else (switch["model"], switch["effort"]),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,16 +433,12 @@ class Session:
 
 def _message_document(message: Message | None) -> dict[str, Any] | None:
     """A message as a session's document carries it, or None."""
-    if message is None:
-        return None
-    return {"kind": message.kind, "parts": [list(part) for part in message.parts]}
+    return None if message is None else message.document
 
 
 def _message(document: Mapping[str, Any] | None) -> Message | None:
     """The message a session's document carries, or None."""
-    if document is None:
-        return None
-    return Message(document["kind"], tuple(tuple(part) for part in document["parts"]))
+    return None if document is None else Message.of(document)
 
 
 def below(name: object) -> str:
@@ -525,6 +545,22 @@ def program_of(session: Session) -> adapter.Adapter:
     else:
         program = adapter.of(session.model or "")
     return program if session.lab is None or session.lab.grader else adapter.on(program)
+
+
+def unswitchable(session: Session, model: str | None) -> str | None:
+    """Why ``session``'s lab cannot switch to ``model`` on its thread, or None: a model another
+    program runs than the one that holds its thread, its setup's harness where it names one, else
+    its model's (``adapter.of``). A model of None is its own program's default."""
+    if model is None:
+        return None
+    runs = session.harness if session.harness is not None else adapter.of(session.model).command
+    other = adapter.of(model)
+    if other.command == runs:
+        return None
+    return (
+        f"it was switched to {model}, which {other.name} runs, and its conversation is {runs}'s: "
+        "switch it to a model of its own harness, or end it for a fresh agent on that model."
+    )
 
 
 def first_message(charter: str, brief: str, prompt: str) -> str:
@@ -722,35 +758,56 @@ async def turns(
     The first message is the session's ``prompt.txt``, or a lab's (``one_launch``) charter, brief
     and prompt joined (``first_message``); each message after it is a line of ``SENT`` as it is
     sent, with its time, kind and parts. A lab is told a new brief in what wakes it, and its first
-    message is never rewritten. With ``again``, the session's turns went on before
+    message is never rewritten. A message that wakes it may switch its model and effort
+    (``Message.switch``): from the turn it starts, its program runs at them on the same thread,
+    its ``SENT`` line saying so. A switch to a model another program runs is never made: it is
+    given to ``wake`` as why, as a failed turn is, and its lab rests. With ``again``, the session's
+    turns went on before
     in a process that has gone (a person's computer that started again, ``durin.computer.host``),
     and its first turn here goes on with its ``thread``, sending ``again`` as a message after the
-    first."""
+    first, at the model and effort its session names now, which is what any switch it carries
+    made them, since its end opened it again with them."""
     program = program_of(session)
     if session.lab is not None:
         # The commands of its verbs, on its shell's PATH: they ask the session's socket, which a
         # person's computer serves in this loop.
         await asyncio.to_thread(lab_cli.configure, session.directory, session.lab, program.shell)
     one = session.one_launch and session.lab is not None
-    if one:
-        command, environment = one_launch(session, program)
-    else:
-        command, environment = program.launch(session)
+
+    def launch(session: Session, thread: str | None) -> tuple[list[str], dict[str, str]]:
+        """The command its turns run, at its session's model and effort, on ``thread`` where its
+        program has named one: the same command resumes it, its prompt on stdin."""
+        command, environment = one_launch(session, program) if one else program.launch(session)
+        return (command if thread is None else program.resume(command, thread)), environment
+
     directory = session.directory
+    thread = session.thread
+    command, environment = launch(session, thread)
     if session.clock is not None:
         session.clock.check()
     # The message a turn sends after the first, None while it is the first.
     message: Message | None = again
     turn, refused = 0, 0
-    resumed = session.thread is not None
-    if resumed:
-        command = program.resume(command, session.thread)
+    resumed = thread is not None
+
+    async def woken(failed: str | None) -> Message | None:
+        """What wakes the lab, past any switch its program cannot make, each given back to
+        ``wake`` as why its lab rests."""
+        while True:
+            message = await asyncio.wait_for(
+                wake(failed), None if session.clock is None else session.clock.remaining
+            )
+            if message is None or message.switch is None:
+                return message
+            if (failed := unswitchable(session, message.switch[0])) is None:
+                return message
+
     while True:
         turn += 1
         report = directory / f".lab-resources-{turn}.json"
         if message is not None:
             with (directory / SENT).open("a", encoding="utf-8") as sent:
-                document = {"at": time.time(), "kind": message.kind, "parts": message.parts}
+                document = {"at": time.time(), **message.document}
                 sent.write(json.dumps(document, ensure_ascii=False) + "\n")
         if message is not None:
             prompt = message.text
@@ -802,17 +859,20 @@ async def turns(
             failed = program.failure(directory) or f"{program.name} exited with {outcome}"
         refused = 0
         try:
-            woken = await asyncio.wait_for(
-                wake(failed), None if session.clock is None else session.clock.remaining
-            )
+            woke = await woken(failed)
         except TimeoutError:
             ended = "expired"
             break
-        if woken is None:
+        if woke is None:
             break
+        if woke.switch is not None:
+            # From this turn on, its program runs at the model and effort it switched to.
+            model, effort = woke.switch
+            session = replace(session, model=model, effort=effort)
+            command, environment = launch(session, thread if resumed else None)
         # A first turn cut, or failed, before its program named its thread is asked again from
         # its start.
-        message = woken if resumed else message
+        message = woke if resumed else message
     return Ended(
         ended=ended,
         exit_code=outcome,
