@@ -1512,7 +1512,11 @@ async def _serve(
     over = asyncio.Event()
     # A lab's work that runs here (`durin.session.jobs`): its jobs, and what it kept of them when
     # this computer last stopped, which goes up again.
-    runs = None if session.lab is None else jobs.Runs(session, root, frames.send, sender.mask)
+    runs = (
+        None
+        if session.lab is None
+        else jobs.Runs(session, root, frames.send, sender.mask, store.files)
+    )
     if runs is not None and not fresh:
         await runs.resume()
 
