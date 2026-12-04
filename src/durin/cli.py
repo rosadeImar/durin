@@ -78,6 +78,7 @@ import io
 import itertools
 import os
 import re
+import secrets
 import shlex
 import shutil
 import socket
@@ -340,6 +341,28 @@ def call_until_ended(tool: dict, given: dict) -> tuple[str, bool]:
                 return text, failed
             answered = time.monotonic()
         time.sleep(max(0, started + AGAIN_SECONDS - time.monotonic()))
+
+
+# How many times `ask` is made while the site does not answer, the first among them.
+ASK_TRIES = 5
+
+
+def asked(tool: dict, given: dict) -> tuple[str, bool]:
+    """`ask`, under an `id` of its own unless one is given, made again under that id while the site
+    does not answer (a dropped connection, a 502), at most `ASK_TRIES` times: the site takes an
+    `id` it has had as the same request, so the box gets it once, and its answer is that request's.
+    So a connection that drops after the site took a `run.start` neither fails a started run nor
+    starts a second one."""
+    given = {"id": secrets.token_hex(16), **given}
+    for _ in range(ASK_TRIES - 1):
+        try:
+            return call(tool, given)
+        except Unreached as error:
+            print(
+                f"rosadelmar: {error}; asking again as {given['id']}", file=sys.stderr, flush=True
+            )
+            time.sleep(AGAIN_SECONDS)
+    return call(tool, given)
 
 
 # An agent on a computer `login` paired: `connect` adds this command to it as a local MCP server,
@@ -925,7 +948,7 @@ TEXT_MOST = 40_000
 def _answer(tools: dict, given: dict) -> tuple[dict, str]:
     """A request's line, and its answer's text whole: beside the line where it fits in one answer,
     else read from the asker's log with `text`."""
-    text, failed = call(tools["ask"], given)
+    text, failed = asked(tools["ask"], given)
     line, _, rest = text.partition("\n")
     if failed:
         raise Refused(text)
@@ -1138,7 +1161,7 @@ def main(argv: list[str]) -> int:
         return 0
     follow = "--all" in rest
     given = arguments(tool, [one for one in rest if one != "--all"])
-    ask = call_until_ended if given.get("wait") == "ended" else call
+    ask = call_until_ended if given.get("wait") == "ended" else asked if argv[0] == "ask" else call
     while True:
         text, failed = ask(tool, given)
         if failed:

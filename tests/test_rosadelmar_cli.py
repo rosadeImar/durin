@@ -14,6 +14,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -884,6 +885,46 @@ def test_a_wait_for_a_runs_end_gives_up_on_a_site_that_never_answers(wait, capsy
 def test_an_answer_that_does_not_say_where_the_run_stands_is_printed_as_any(wait, capsys) -> None:
     code, calls, _ = wait("summary")
     assert (code, len(calls), capsys.readouterr().out) == (0, 1, "summary\n")
+
+
+ASK = {
+    "name": "ask",
+    "inputSchema": {
+        "properties": {"verb": {"type": "string"}, "id": {"type": "string"}},
+        "required": ["verb"],
+    },
+}
+
+
+def test_an_ask_whose_connection_drops_is_asked_again_as_the_same_request(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """A connection that drops after the site took an ask fails nothing: the command asks again
+    under the id it chose, which the site takes as the same request, so a `run.start` starts once
+    and its answer is printed (a Sluice run, 4 December 2026, asked again by hand)."""
+    key = tmp_path / "computer-key"
+    key.write_text("rdmc_good\n")
+    monkeypatch.setattr(rosadelmar, "computer_key", lambda: key)
+    monkeypatch.setattr(rosadelmar.time, "sleep", lambda _seconds: None)
+    left, calls = iter([ConnectionResetError("reset by peer"), (502, {}), '{"state": "done"}']), []
+
+    def fetch(address, *, data, headers):
+        message = json.loads(data)
+        if message["method"] == "tools/list":
+            return 200, {"result": {"tools": [ASK]}}
+        calls.append(message["params"]["arguments"])
+        answer = next(left)
+        if isinstance(answer, Exception):
+            raise answer
+        if isinstance(answer, tuple):
+            return answer
+        return 200, {"result": {"content": [{"type": "text", "text": answer}]}}
+
+    monkeypatch.setattr(rosadelmar, "fetch", fetch)
+    assert rosadelmar.main(["ask", "run.start"]) == 0
+    assert capsys.readouterr().out == '{"state": "done"}\n'
+    assert len(calls) == 3 and all(call == calls[0] for call in calls)
+    assert re.fullmatch("[0-9a-f]{32}", calls[0]["id"])
 
 
 # --- `rosadelmar upload`: a task's files with no URL sent to their links, then `task.fetch`
