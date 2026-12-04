@@ -547,13 +547,14 @@ def program_of(session: Session) -> adapter.Adapter:
     return program if session.lab is None or session.lab.grader else adapter.on(program)
 
 
-def unswitchable(session: Session, model: str | None) -> str | None:
-    """Why ``session``'s lab cannot switch to ``model`` on its thread, or None: a model another
-    program runs than the one that holds its thread, its setup's harness where it names one, else
-    its model's (``adapter.of``). A model of None is its own program's default."""
+def unswitchable(harness: str | None, now: str | None, model: str | None) -> str | None:
+    """Why a lab that runs ``now`` cannot switch to ``model`` on its thread, or None: a model
+    another program runs than the one that holds its thread, the ``harness`` its setup names where
+    it names one, else its model's (``adapter.of``). A model of None is its own program's default.
+    Its run asks it before it asks for a switch, and ``turns`` before it makes one."""
     if model is None:
         return None
-    runs = session.harness if session.harness is not None else adapter.of(session.model).command
+    runs = harness if harness is not None else adapter.of(now).command
     other = adapter.of(model)
     if other.command == runs:
         return None
@@ -799,7 +800,8 @@ async def turns(
             )
             if message is None or message.switch is None:
                 return message
-            if (failed := unswitchable(session, message.switch[0])) is None:
+            failed = unswitchable(session.harness, session.model, message.switch[0])
+            if failed is None:
                 return message
 
     while True:
