@@ -3,6 +3,27 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.1.1
+
+- **Your agents can change model without starting over.** A run can switch one of its agents to
+  another model or effort of the same harness; its next turn goes on in the same conversation. A
+  switch to a model another harness runs is not made, and the agent rests with why. A computer on
+  2.1.0 rests the agents of a run that speaks the new wire until it updates.
+- **`rosadelmar play` plays a program with a room's rights.** On Linux, where Landlock takes, a
+  program and the task's grading may write no file and start no process, or with `tools` only
+  beneath their own scratch folder, as in a room, so what a grade would refuse fails here too.
+  Every process a play started ends with it. On a Mac, or a kernel without Landlock, it plays as
+  before and its last line says the room's limits went untested. A task with an `[environment]` is
+  played on this computer's own tools rather than refused.
+- **A `work` job finds a large file's bytes in the cache.** Where an agent's folder holds a large
+  file as its pointer and the run's data already put its bytes on this computer, the job takes
+  them from there instead of ending at once.
+- **An agent's first turn shows sooner.** What a turn writes first goes up a second after it
+  starts, not at the next ten-second tick.
+- **`rosadelmar ask` asks again when its connection drops,** as the same request, so a start the
+  site took is never made twice.
+- **The doctor says a closed lid still sleeps a Mac.** Keep the lid open while a run lasts.
+
 ## 2.1.0
 
 - **Agents on your computer get their task's toolchains.** Where a run's task names toolchains, a

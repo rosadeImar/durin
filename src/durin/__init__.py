@@ -15,4 +15,4 @@ a harness. Neither imports the other. They meet in ``durin.session``, which
 # package it is built into. A release is a version: a change a computer must take names a new one,
 # and a build of the same version from a later commit is the same release to a computer that holds
 # it, which its package's SHA-256 alone tells apart.
-__version__ = "2.1.0"
+__version__ = "2.1.1"
