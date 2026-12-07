@@ -10,6 +10,7 @@ runs that want it."""
 from __future__ import annotations
 
 import asyncio
+import time
 from http import HTTPStatus
 
 import pytest
@@ -784,6 +785,76 @@ def test_a_computers_one_connection_passes_over_a_message_of_a_run_it_does_not_k
 
     assert asyncio.run(scripted()) is False
     assert "a message it does not know (1 so far)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("wire", [1, 2])
+def test_a_connection_still_moving_what_it_sent_is_not_cut_for_a_late_receipt(monkeypatch, wire):
+    """On a slow link a long frame takes longer than ``RECEIPT_SECONDS`` to leave the computer, and
+    no receipt can come meanwhile: while what it sent is still leaving, the connection is left
+    alone, and only once nothing more leaves and no receipt comes is it closed and dialled again,
+    rather than cut every ``RECEIPT_SECONDS`` with nothing gained."""
+    monkeypatch.setattr(relays, "RECEIPT_SECONDS", 0.4)
+    listed = {"computer": {"id": "c" * 32, "name": "mac"}, "login": "wren", "runs": [], "ended": []}
+    moving = [True]
+    began = time.monotonic()
+
+    def queued(socket):
+        # A link that moves a byte a microsecond while `moving`, then nothing.
+        return 10**9 - int((time.monotonic() - began) * 1e6) if moving[0] else 10**9
+
+    monkeypatch.setattr(relays, "_queued", queued)
+
+    async def scripted():
+        again = asyncio.Event()
+        dials = [0]
+
+        async def handler(count, socket):
+            dials[0] = count
+            if wire == 1:
+                await socket.send(_text({"have": 0, "end": "campaign"}))
+            else:
+                await socket.send(_text(listed))
+            async for message in socket:
+                said = json.loads(message)
+                if said.get("hold") == RUN:
+                    await socket.send(_text({"held": RUN}))
+                    if count == 1:
+                        await socket.send(_text({"run": RUN, "have": 0, "end": "campaign"}))
+                if said.get("frame") == {"kind": "said"} and count > 1:
+                    again.set()
+
+        server, address = await _listening(handler)
+        if wire == 1:
+            relay = Relay(address, RUN, "token", end="campaign")
+            relay.start()
+            stop = lambda: asyncio.to_thread(relay.stop)  # noqa: E731
+            frames = relay.session("ada", person="wren")
+        else:
+            computer = Computer(address, "key")
+            held = computer.relay(RUN)
+            tasks = [asyncio.ensure_future(computer.run()), asyncio.ensure_future(held.run())]
+
+            async def stop():
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+            while not held.connected:
+                await asyncio.sleep(0.01)
+            frames = held.session("ada", "campaign")
+        try:
+            await frames.send({"kind": "said"})
+            # Five times the bound, still moving: one connection.
+            await asyncio.sleep(2.0)
+            kept = dials[0]
+            moving[0] = False
+            await asyncio.wait_for(again.wait(), 5)
+        finally:
+            await stop()
+            server.close()
+        return kept
+
+    assert asyncio.run(scripted()) == 1
 
 
 @pytest.mark.parametrize("wire", [1, 2])

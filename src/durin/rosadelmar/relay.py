@@ -57,11 +57,12 @@ end reads in ``offered``, ``unready``, ``room``, ``wire`` and ``size``: a comput
 none of a key, a host before it, has no entry there, nor does any computer where the relay passes
 none of it, as one before ``size`` does.
 
-A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with no receipt
-coming meanwhile, closes its connection, which dials again and sends again what it keeps: a socket
-the relay no longer has, left open at this end, is mended so. A message of the relay's that this
-end does not know, as a newer relay's may be, is written on stderr with how many there have been,
-and passed over.
+A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with neither a
+receipt nor any byte of what this end sent leaving it meanwhile, closes its connection, which dials
+again and sends again what it keeps: a socket the relay no longer has, left open at this end, is
+mended so, and one on a slow link that is still moving what it holds is left alone. A message of
+the relay's that this end does not know, as a newer relay's may be, is written on stderr with how
+many there have been, and passed over.
 
 A computer beats on its one connection (``BEAT``), as it opens and every ``BEAT_SECONDS`` after:
 a computer asleep closes nothing, so the relay learns it went by its silence alone, and takes one
@@ -74,12 +75,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import struct
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import AsyncIterator, Iterator, Mapping
+from socket import SOL_SOCKET
 from typing import Any
 from urllib.parse import quote
 
@@ -152,10 +155,13 @@ BEAT_SECONDS = 30.0
 # A wait of a frame's way past which it is written on stderr, what waited and for how long, so that
 # a slow answer to a person's computer is placed at this end or this end ruled out.
 SLOW_SECONDS = 5.0
-# How long a frame sent waits for the relay's receipt, with none coming, before its connection is
-# closed and dialled again: well within the websockets library's keepalive, the one other thing
-# that would notice a socket the relay no longer has.
+# How long a frame sent waits for the relay's receipt, with none coming and none of what this end
+# sent leaving it, before its connection is closed and dialled again: well within the websockets
+# library's keepalive, the one other thing that would notice a socket the relay no longer has.
 RECEIPT_SECONDS = 20.0
+# The kernel's count of what a socket holds unsent or unacknowledged, by its system's name for it:
+# Linux's TIOCOUTQ (SIOCOUTQ) and a Mac's SO_NWRITE.
+_SO_NWRITE = 0x1024
 
 
 @contextlib.contextmanager
@@ -230,11 +236,46 @@ class _Dial(connect):
         return exc
 
 
-async def _watched(socket: ClientConnection, overdue: Any) -> None:
+def _queued(socket: ClientConnection) -> int:
+    """The bytes written to ``socket`` that have not yet left this computer and been taken at the
+    relay's end: its transport's buffer and, where its system says it, the kernel's queue of what
+    is unsent or unacknowledged."""
+    transport = socket.transport
+    queued = transport.get_write_buffer_size()
+    with contextlib.suppress(OSError, AttributeError, ValueError, struct.error):
+        raw = transport.get_extra_info("socket")
+        if sys.platform == "darwin":
+            queued += raw.getsockopt(SOL_SOCKET, _SO_NWRITE)
+        else:
+            import fcntl
+            import termios
+
+            count = fcntl.ioctl(raw.fileno(), termios.TIOCOUTQ, bytes(4))
+            queued += struct.unpack("i", count)[0]
+    return queued
+
+
+async def _watched(socket: ClientConnection, overdue: Any, progressed: Any) -> None:
     """``socket`` closed at once, to be dialled again, once ``overdue()``: checked a few times
-    each ``RECEIPT_SECONDS``. A socket the relay no longer has would not finish a close."""
-    while not overdue():
+    each ``RECEIPT_SECONDS``. Each time more of what was written to it has left this computer than
+    before (``_queued``), ``progressed()`` counts its wait from then, so that a slow link that is
+    moving a long frame is not cut. A socket the relay no longer has would not finish a close."""
+    transport, written = socket.transport, [0]
+    write = transport.write
+
+    def counted(data: Any) -> None:
+        written[0] += len(data)
+        write(data)
+
+    transport.write = counted
+    gone = -_queued(socket)
+    while True:
         await asyncio.sleep(RECEIPT_SECONDS / 4)
+        if (left := written[0] - _queued(socket)) > gone:
+            gone = left
+            progressed()
+        if overdue():
+            break
     print(
         f"durin relay: no receipt for {RECEIPT_SECONDS:.0f}s: dialling again",
         file=sys.stderr,
@@ -657,7 +698,9 @@ class Relay(_Run):
         # the loop's own closing, which finds it still closing and fails (`aclose()`).
         async with contextlib.aclosing(aiter(connections)) as sockets:
             async for socket in sockets:
-                watching = asyncio.ensure_future(_watched(socket, self._overdue))
+                watching = asyncio.ensure_future(
+                    _watched(socket, self._overdue, self._waiting_from_now)
+                )
                 try:
                     if self.end is not None:
                         await self._take(await socket.recv())
@@ -758,7 +801,11 @@ class Computer:
             async for socket in sockets:
                 beating = asyncio.ensure_future(self._beat(socket))
                 watching = asyncio.ensure_future(
-                    _watched(socket, lambda: any(held._overdue() for held in self._runs.values()))
+                    _watched(
+                        socket,
+                        lambda: any(held._overdue() for held in self._runs.values()),
+                        lambda: [held._waiting_from_now() for held in self._runs.values()],
+                    )
                 )
                 try:
                     self._socket, self.waiting = socket, None
