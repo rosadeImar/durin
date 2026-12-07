@@ -380,10 +380,12 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
     monkeypatch.setattr(update, "lay", lambda entry, root: laid.append(entry) or root / NEWER)
     read = []
     monkeypatch.setattr(doctor, "check", lambda key, service: read.append(key) or _report(None))
-    # Set aside just now, it is not fetched and tried at each start of the service: outdated.
+    # Set aside just now, it is not fetched and tried at each start of the service: outdated, it
+    # says it waits, holding nothing, until it starts again.
     with pytest.raises(SystemExit) as end:
         host.main(argv)
     assert end.value.code == host.OUTDATED and laid == [] and release.trial(root) is None
+    assert host.floored(arguments.root)
     # Set aside longer ago than a host waits between its own updates, it is tried again.
     long_ago = time.time() - update.SECONDS - 1
     os.utime(mark, (long_ago, long_ago))
@@ -391,6 +393,7 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
         host.main(argv)
     assert end.value.code == host.UPDATING and release.trial(root) == (NEWER, len(doctor.CHECKS))
     assert len(laid) == 1 and set(read) == {arguments.token_file}
+    assert not host.floored(arguments.root)
 
 
 def _computer(monkeypatch, tmp_path, *, serving: bool, offered) -> list:

@@ -209,6 +209,9 @@ HELD = ".held"
 MAKING = ".making"
 # Where a computer keeps how it stands, under its root (``_Standing``).
 SERVING = ".serving.json"
+# The mark, under ROOT, of a host the floor ended that waits for its service to start it again,
+# holding nothing (`_floored`), which goes as a host starts.
+FLOORED = ".floored"
 # How often a computer asks the relay for its person's runs that want it, and how often what it
 # keeps of how it stands is written again, where it changed.
 LIST_SECONDS = 30.0
@@ -2258,6 +2261,7 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("give at most a relay and a root")
     *relay, root = arguments.places
     arguments.root = Path(root)
+    (arguments.root / FLOORED).unlink(missing_ok=True)
     # The website's document, kept beside the key, which is in no folder a lab is given.
     said = site.read(path=arguments.token_file.expanduser().parent / site.KEPT.name)
     arguments.relay = relay[0] if relay else said.document.relay
@@ -2283,7 +2287,7 @@ def main(argv: list[str] | None = None) -> None:
             file=sys.stderr,
         )
         _now(arguments, releases)
-        _floored()
+        _floored(arguments.root)
     try:
         asyncio.run(_serving(arguments, trying))
     except _Updating:
@@ -2296,7 +2300,7 @@ def main(argv: list[str] | None = None) -> None:
                 file=sys.stderr,
             )
             _now(arguments, releases)
-            _floored()
+            _floored(arguments.root)
         print(
             f"the relay refused this computer's key: {why(str(refused))}: pair it again "
             "(remove the key, then `rosadelmar computer setup`)",
@@ -2305,12 +2309,21 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(UNPAIRED)
 
 
-def _floored() -> NoReturn:
+def _floored(root: Path) -> NoReturn:
     """The end of a host the floor ended and that did not update now: ``OUTDATED``, after
     ``FLOOR_SECONDS``, which its service starts it again after (``durin.computer.service``). It
-    holds nothing meanwhile, so a person's ``durin update`` tries a release at once."""
+    holds nothing meanwhile and says so under ``root`` (``FLOORED``), so a person's ``durin
+    update`` tries a release at once."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (root / FLOORED).touch()
     time.sleep(FLOOR_SECONDS)
     sys.exit(OUTDATED)
+
+
+def floored(root: Path) -> bool:
+    """Whether the host serving from ``root`` is one the floor ended, waiting and holding nothing,
+    as it said there (``_floored``)."""
+    return (root / FLOORED).exists()
 
 
 def updated_by(page: str) -> str:
@@ -2349,6 +2362,7 @@ def why(refused: str) -> str:
 
 __all__ = [
     "CACHE",
+    "FLOORED",
     "OUTDATED",
     "REASONS",
     "TRIED",
@@ -2361,6 +2375,7 @@ __all__ = [
     "reason",
     "serve",
     "turning",
+    "floored",
     "updated_by",
     "why",
 ]

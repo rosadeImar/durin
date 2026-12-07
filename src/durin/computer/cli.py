@@ -19,7 +19,8 @@ Mac and on Linux:
   which a key durin carries signed, laid, one set aside here tried again, and left for its
   host, which starts no new turn for a few minutes and tries it once no lab is mid-turn
   (``durin.rosadelmar.update``), keeping it once it has connected and its doctor gets as far as
-  before; at once where its service is not running, or its durin is outdated, or with
+  before; at once where its service is not running, or its host is one the floor ended waiting to
+  be started again (``host.floored``), or with
   ``--now``, which first says how many labs are mid-turn, each told its turn was cut as its service
   starts again to try it; where there is none it takes, why, and the website's one line that
   reinstalls the newest and keeps this computer's key (``site.reinstall``), for a durin too old for
@@ -224,9 +225,10 @@ def updated(arguments: argparse.Namespace) -> int:
         release.keep(entry["version"])
         print(f"rosadelmar: {said} is laid and in use: no service serves here, so none was cut")
         return 0
-    # An outdated host holds nothing as it waits for its service to start it again (`host`): it is
-    # as one not running, and the release is tried at once, cutting nothing.
-    running = service.status()["active"] and not document.outdated()
+    # A host the floor ended holds nothing as it waits for its service to start it again, and says
+    # so (`host.floored`): it is as one not running, and the release is tried at once, cutting
+    # nothing. One the floor rose over that still serves holds its turns, as any running host does.
+    running = service.status()["active"] and not host.floored(service.served().expanduser())
     if running and not arguments.now:
         if update.off(key):
             print(

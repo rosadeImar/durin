@@ -506,8 +506,8 @@ def test_update_by_hand_tries_the_release_the_computer_takes_or_says_how_else_to
     active.append(False)
     assert update() == 0 and "mid-turn here" not in capsys.readouterr().out
     assert again == [True, True] and cli.release.trial(root)[0] == "99.0.0"
-    # An outdated host waits for its service to start it again, active and holding nothing: the
-    # release is tried at once, and no turn is said cut.
+    # A host the floor rose over that still serves holds its turns, as any running host does: the
+    # website's document says nothing of whether it serves.
     (root / cli.release.TRYING).unlink()
     active.append(True)
     monkeypatch.setattr(
@@ -515,6 +515,12 @@ def test_update_by_hand_tries_the_release_the_computer_takes_or_says_how_else_to
         "fetch",
         lambda origin, **_: site.Document("https://app.test", "wss://relay.test", "999.0.0"),
     )
+    assert update() == 0 and "once no agent is mid-turn" in capsys.readouterr().out
+    assert again == [True, True] and cli.release.trial(root) is None
+    # A host the floor ended waits for its service to start it again, active and holding nothing,
+    # and says so: the release is tried at once, and no turn is said cut.
+    (runs / host.FLOORED).touch()
+    assert host.floored(runs)
     assert update() == 0 and "mid-turn" not in capsys.readouterr().out
     assert again == [True, True, True] and cli.release.trial(root) == ("99.0.0", 0)
     # The relay out of reach: nothing is put on trial against a reading of it.
