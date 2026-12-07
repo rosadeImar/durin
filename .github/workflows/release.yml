@@ -5,7 +5,9 @@
 # signed with the release key, which only this workflow's `release` environment holds, and the
 # tag's GitHub release is made of the tars, their signed entries (entries.jsonl), the wheel and
 # install.sh, its notes the tag's entry of CHANGELOG.md. A tar's name holds its SHA-256, so no
-# checksum file is added. The website names a release by a change of its own.
+# checksum file is added. Before it is signed, the Linux tar is also laid on a clean runner by the
+# update of the release the website names to everyone, and must keep itself there (`update`). The
+# website names a release by a change of its own. Nothing here runs on a pull request.
 #
 # Run by hand (Actions, release, Run workflow), it builds and lays on a branch, and releases
 # nothing.
@@ -81,8 +83,43 @@ jobs:
           uv pip install --no-deps built/dist/durin-*.whl
           uv run --frozen --no-sync pytest
 
+  # Everyone's release, the one the website names to every Linux computer, laid by its own line on
+  # a clean runner, which then lays this build through its own update and serves it on trial
+  # (release/updated_computer.py): the build keeps itself, as it must on every computer that
+  # updates into it. Linux alone, as GitHub bills a Mac's minutes at ten of Linux's.
+  update:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: durin-ubuntu-24.04
+          path: built
+      - name: everyone's release, by its own line
+        run: |
+          read -r version url sha < <(curl -fsSL https://app.rosadelmar.com/.well-known/durin.json \
+            | python3 -I -c 'import json, sys; e = json.load(sys.stdin)["releases"]["linux-amd64"]; print(e["version"], e["url"], e["sha256"])')
+          echo "everyone's release is $version"
+          curl -fsSL -o everyones-install.sh "${url%/*}/install.sh"
+          sh everyones-install.sh --url "$url" --sha256 "$sha"
+      - name: this runner's user's systemd
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for _ in $(seq 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          [ -S "/run/user/$(id -u)/bus" ] || { echo "the runner's user has no systemd of its own"; exit 1; }
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: this build, laid by everyone's update, keeps itself
+        run: '"$HOME/.local/share/durin/current/python/bin/python3" -I release/updated_computer.py'
+      - name: what its service said, where it failed
+        if: failure()
+        run: |
+          systemctl --user status durin.service --no-pager || true
+          journalctl --user -u durin.service --no-pager -n 120 || true
+
   release:
-    needs: [build, install]
+    needs: [build, install, update]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

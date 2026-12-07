@@ -29,7 +29,10 @@ runner.
 
 A release is one pull request that sets `durin.__version__` (`src/durin/__init__.py`) and adds its
 entry to `CHANGELOG.md`, what changed for a person who runs it, and, once merged, the tag `vVERSION`
-on its commit. `.github/workflows/release.yml` does the rest.
+on its commit. `.github/workflows/release.yml` does the rest: on a clean runner of each platform it
+lays each tar by the one line and runs the clean-computer check, and on Linux it lays the release
+the website names to everyone, has that release's own update lay the new tar, and holds that the
+new one keeps itself (`release/updated_computer.py`). None of it runs on a pull request.
 
 By contributing, you agree that your contribution is licensed under the Apache License 2.0, as
 the rest of Durin is.
