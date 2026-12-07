@@ -128,6 +128,26 @@ def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(script
     assert mine.program.command == "mine" and said.models == ("one",)
 
 
+def test_the_doctor_starts_a_harness_in_a_home_like_its_labs(
+    scripted, tmp_path, monkeypatch, sandbox
+):
+    """The doctor starts a harness in a home of its own that shows of its person's only what its
+    fence lets it reach, as a lab's turn has, so that it meets what a lab meets: started in its
+    person's own home, Claude Code in a Mac's sandbox was refused a cache there that no lab's turn
+    asks for (7 December 2026)."""
+    person = tmp_path / "person"
+    for name in ("login", "papers"):
+        (person / name).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(person))
+    seen = tmp_path / "seen"
+    start = ("/bin/sh", "-c", f'ls -A "$HOME" > {seen}; exec {scripted}')
+    harness = harnesses.Harness("mine", "mine", "1", None, start, os.environ["PATH"])
+    fence = isolation.Fence(home=person, readable=(), writable=(person / "login",))
+    said = harnesses.check(harness, fence)
+    assert said.why is None, said
+    assert seen.read_text().split() == ["login"]
+
+
 def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
     out = harnesses.Checked("it is not signed in", "x", "1", (("web", "Browser"),), signed_out=True)
     monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: out)

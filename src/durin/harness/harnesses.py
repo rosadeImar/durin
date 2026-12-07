@@ -272,10 +272,10 @@ def _installation(program: Path) -> Path:
 
 
 def check(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
-    """Start ``harness`` in an empty folder, as a lab of it starts, within ``fence`` where given,
-    and open a session, with no model call: signed out where its person lacks an entry its own
-    folder links, saying what its facts say of that (``own``'s ``lacking``), which its sign-in
-    alone may not mend."""
+    """Start ``harness`` in an empty folder and a home of its own, as a lab of it starts, within
+    ``fence`` where given, so that it meets what a lab of it meets, and open a session, with no
+    model call: signed out where its person lacks an entry its own folder links, saying what its
+    facts say of that (``own``'s ``lacking``), which its sign-in alone may not mend."""
     said, held = _started(harness, fence), harness.facts
     if not said.signed_out or held is None or held.own is None or "lacking" not in held.own:
         return said
@@ -286,16 +286,20 @@ def check(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
 
 
 def _started(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
-    """``harness`` started in an empty folder, as a lab of it starts, a session opened."""
+    """``harness`` started in an empty folder and a home of its own, as a lab of it starts, a
+    session opened."""
     held = harness.facts
     with tempfile.TemporaryDirectory(prefix="durin-harness-") as folder:
-        empty = Path(folder) / "empty"
+        empty, own_home = Path(folder) / "empty", Path(folder) / "home"
         empty.mkdir()
+        own_home.mkdir()
+        home(own_home, fence)
         environment = {
             **os.environ,
             "PATH": _path(harness),
-            # A temporary folder of its own, as a lab has (``session_program.shell``).
+            # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
             **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
+            "HOME": str(own_home),
             **_environment(harness, held, session=folder),
             **_own(held, Path(folder) / "own"),
         }
