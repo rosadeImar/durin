@@ -1947,6 +1947,9 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                         file=sys.stderr,
                         flush=True,
                     )
+                    # The relay out of reach says nothing of this version, which is tried again.
+                    if isinstance(error, OSError):
+                        release.unreached(__version__, trying)
                     sys.exit(TRIED)
             else:
                 # A run's id names its folder here: what is not one is no run.
@@ -2152,12 +2155,14 @@ def _trial(arguments: argparse.Namespace, before: int) -> None:
     reach, within ``durin.rosadelmar.update.TRIAL_SECONDS``: where it has connected and got as far
     as ``before``, the reach of the one before it, it goes on to serve, and keeps itself at its
     first list of runs (``_serving``); else it ends ``TRIED``, and the launcher sets it aside,
-    once the relay stayed out of reach to be tried again (``durin.rosadelmar.update.aside``)."""
+    once the relay stayed out of reach to be tried again (``durin.rosadelmar.update.aside``), but
+    not where its doctor itself failed."""
     from durin.computer import doctor
 
     deadline = time.monotonic() + update.TRIAL_SECONDS
-    while (reach := _measured(arguments)) is None and time.monotonic() < deadline:
+    while (read := doctor.reading(arguments.token_file))[0] is None and time.monotonic() < deadline:
         time.sleep(LIST_SECONDS)
+    reach, unreached = read
     if reach is not None and reach >= max(before, doctor.CONNECTED):
         print(
             f"durin {__version__} on trial got as far as before ({reach} checks): it keeps "
@@ -2166,8 +2171,15 @@ def _trial(arguments: argparse.Namespace, before: int) -> None:
             flush=True,
         )
         return
-    got = "never reached the relay" if reach is None else f"passed {reach} checks"
-    if reach is None and (releases := update.releases()) is not None:
+    got = (
+        "never reached the relay"
+        if unreached
+        else "failed itself"
+        if reach is None
+        else f"passed {reach} checks"
+    )
+    # A doctor that fails itself says something of this version: it is not tried again for it.
+    if unreached and (releases := update.releases()) is not None:
         release.unreached(__version__, releases)
     print(
         f"durin {__version__} is set aside: its doctor {got}, where the one before it passed "

@@ -238,12 +238,20 @@ def measured(key: Path) -> int | None:
     """How far this computer stands as its service (``Report.reach``), which a version on trial
     reaches again (``durin.rosadelmar.update``); none while the relay is out of reach, or where the
     doctor itself failed, which says nothing of a version."""
+    return reading(key)[0]
+
+
+def reading(key: Path) -> tuple[int | None, bool]:
+    """How far this computer stands as its service (``measured``), and whether that is none because
+    the relay was out of reach, as against a doctor that itself failed, which a version on trial
+    is set aside for as for any failure (``durin.rosadelmar.release.unreached``)."""
     try:
         report = check(key, True)
     except Exception:  # noqa: BLE001 - a doctor that fails measures nothing, and stops nothing
         traceback.print_exc()
-        return None
-    return None if report.code == UNREACHED else report.reach
+        return None, False
+    unreached = report.code == UNREACHED
+    return (None if unreached else report.reach), unreached
 
 
 def printed(report: Report) -> None:
@@ -274,7 +282,17 @@ def main(argv: list[str] | None = None) -> None:
     sys.exit(report.code)
 
 
-__all__ = ["CHECKS", "CONNECTED", "Report", "check", "main", "measured", "printed", "stood"]
+__all__ = [
+    "CHECKS",
+    "CONNECTED",
+    "Report",
+    "check",
+    "main",
+    "measured",
+    "printed",
+    "reading",
+    "stood",
+]
 
 
 if __name__ == "__main__":

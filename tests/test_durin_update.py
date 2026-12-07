@@ -470,6 +470,8 @@ def test_a_version_on_trial_that_never_lists_its_runs_is_set_aside_within_its_bo
         asyncio.run(served())
     assert end.value.code == host.TRIED
     assert release.trial(root) == (__version__, 5)
+    # The relay out of reach says nothing of the version: it is tried again a day after.
+    assert (root / release.UNREACHED / __version__).exists()
 
 
 def test_a_version_set_aside_as_its_trial_never_reached_the_relay_waits_again_a_day_after(
@@ -503,3 +505,23 @@ def test_a_version_set_aside_as_its_trial_never_reached_the_relay_waits_again_a_
     (root / release.ASIDE / NEWER).touch()
     os.utime(root / release.ASIDE / NEWER, (a_day_ago, a_day_ago))
     assert update.waiting(root) is None
+
+
+def test_a_version_on_trial_whose_doctor_fails_itself_is_not_tried_again(tmp_path, monkeypatch):
+    """A doctor that raises measures nothing, as the relay out of reach does, but says something of
+    the version: its trial ends ``TRIED`` with no mark of the relay, so it is never taken again,
+    where one marked would be held and set aside again every day."""
+    root = tmp_path / "share/durin"
+    monkeypatch.setenv(release.RELEASES, str(root))
+    monkeypatch.setattr(host, "LIST_SECONDS", 0.0)
+    monkeypatch.setattr(update, "TRIAL_SECONDS", 0.0)
+
+    def failed(key, service):
+        raise RuntimeError("the doctor failed itself")
+
+    monkeypatch.setattr(doctor, "check", failed)
+    arguments = SimpleNamespace(token_file=tmp_path / "key", home=tmp_path / "home")
+    with pytest.raises(SystemExit) as end:
+        host._trial(arguments, 5)
+    assert end.value.code == host.TRIED
+    assert not (root / release.UNREACHED / __version__).exists()
