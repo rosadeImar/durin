@@ -260,16 +260,23 @@ def test_the_service_launcher_serves_the_version_in_use_past_a_trial_it_cannot_r
     assert release.trial(root) is None and release.aside(root) == set()
 
 
-def test_the_service_launcher_with_no_current_serves_the_newest_version_not_set_aside(tmp_path):
-    """With no `current`, the launcher serves the newest version laid that was not set aside and
-    names it `current` again, rather than ending at every start."""
+def test_the_service_launcher_with_no_current_serves_the_version_last_used(tmp_path):
+    """With no `current`, the launcher serves the version last used and names it `current` again,
+    rather than ending at every start; never one laid that waits to be tried, which would serve
+    untried with no version to fall back to; and where it knows none used, the oldest laid that
+    was not set aside."""
     root, bin = tmp_path / "share/durin", tmp_path / "bin"
     _served(root, ("0.3.0", "0.3.1", "0.10.0", "0.11.0"))
-    release.use("0.3.0", root, bin)
+    release.use("0.3.1", root, bin)
     (root / release.ASIDE).mkdir()
     (root / release.ASIDE / "0.11.0").touch()
     (root / release.CURRENT).unlink()
     for _ in range(2):
         started = _launched(root)
-        assert (started.returncode, started.stdout) == (0, "0.10.0 service serve ROOT\n")
-    assert (root / release.CURRENT).resolve() == root / "0.10.0"
+        assert (started.returncode, started.stdout) == (0, "0.3.1 service serve ROOT\n")
+    assert (root / release.CURRENT).resolve() == root / "0.3.1"
+    (root / release.CURRENT).unlink()
+    (root / release.USED).unlink()
+    (root / release.ASIDE / "0.3.0").touch()
+    started = _launched(root)
+    assert (started.returncode, started.stdout) == (0, "0.3.1 service serve ROOT\n")
