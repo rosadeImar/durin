@@ -345,6 +345,7 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
     )
     arguments = _arguments(tmp_path)
     argv = [str(arguments.root), "--token-file", str(arguments.token_file)]
+    monkeypatch.setattr(host, "FLOOR_SECONDS", 0.0)
     done = []
     monkeypatch.setattr(host, "_trial", lambda arguments, before: done.append(("trial", before)))
 

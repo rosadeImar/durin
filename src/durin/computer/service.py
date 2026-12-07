@@ -3,8 +3,10 @@
 Serving is no background process of the agent that set it up, whose labs would end with that agent's
 session: it is the person's own service, started at their login, which runs this durin's
 ``durin.computer.host`` with the arguments its ``on`` was given and is started again ten seconds
-after it ends, but for the two ends that ask the person for something: a refused key (``UNPAIRED``),
-which pairs again, and an outdated durin (``OUTDATED``), which updates. A durin laid among the
+after it ends, but for the one end that asks the person for something: a refused key
+(``UNPAIRED``), which pairs again. An outdated durin (``OUTDATED``) ends an hour after the floor
+ended it (``host.FLOOR_SECONDS``) and is started again too, to read the floor and try its update
+again. A durin laid among the
 releases (``durin.rosadelmar.release.laid``) serves through their launcher (``program``), which
 serves a version on trial once, so that it updates itself (``durin.rosadelmar.update``).
 
@@ -16,7 +18,7 @@ serves a version on trial once, so that it updates itself (``durin.rosadelmar.up
   it is now (``serve``).
 - On a Mac, a LaunchAgent, ``com.rosadelmar.durin`` in ``~/Library/LaunchAgents``, its
   arguments in its file, which launchd starts again after any end in error: so it runs the
-  package's ``durin service serve``, which ends with 0 at the host's two ends that ask the
+  package's ``durin service serve``, which ends with 0 at the host's end that asks the
   person (``agent``, ``serve``). It logs to ``~/Library/Logs``. macOS says so in a notification,
   Background Items Added, and lists it in its Login Items by its program's name, ``durin``.
 
@@ -99,7 +101,7 @@ EnvironmentFile=%h/.config/durin/host.env
 ExecStart={" ".join(start)} $DURIN_ARGUMENTS
 Restart=on-failure
 RestartSec=10
-RestartPreventExitStatus={host.UNPAIRED} {host.OUTDATED}
+RestartPreventExitStatus={host.UNPAIRED}
 MemoryMax={MEMORY}
 OOMPolicy=continue
 
@@ -155,7 +157,7 @@ def agent(argv: list[str], start: list[str]) -> dict[str, Any]:
 
 def serve(argv: list[str]) -> None:
     """The host with ``argv``, as a Mac's agent and the releases' launcher run it: ending 0 where it
-    ended asking its person for something (a refused key, an outdated durin), since launchd
+    ended asking its person for something (a refused key), since launchd
     starts an agent again after any end in error and cannot be told which. The unit the launcher
     runs it in, where an older durin wrote it, is first written as this one writes it, and
     holds from then on."""
@@ -168,7 +170,7 @@ def serve(argv: list[str]) -> None:
     try:
         host.main(argv)
     except SystemExit as end:
-        if end.code in (host.UNPAIRED, host.OUTDATED):
+        if end.code == host.UNPAIRED:
             sys.exit(0)
         raise
 

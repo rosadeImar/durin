@@ -83,7 +83,9 @@ again (401), saying the relay's reason (``REASONS``). The computer pairs again. 
 than the document's ``min_version`` ends exiting ``OUTDATED``, saying to update it, and where its
 update cannot, the website's line that reinstalls the newest (``updated_by``), and never to pair
 again: at its start, or, where the floor rose while it served, as the relay refuses it
-so (``outdated``, ``reason``).
+so (``outdated``, ``reason``). It ends ``FLOOR_SECONDS`` after, for its service to start it again,
+so that a computer whose updates are off, or whose one update failed, serves again once the floor
+comes down or the update can be taken, with no person's hand.
 Started by the releases' launcher (``durin.rosadelmar.release``), it updates itself
 (``durin.rosadelmar.update``): at its start, every ``durin.rosadelmar.update.SECONDS`` and before it
 ends outdated, it lays the newer release the relay names to its key that a key durin carries signed.
@@ -140,7 +142,7 @@ import venv
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any, BinaryIO
+from typing import Annotated, Any, BinaryIO, NoReturn
 from urllib.parse import quote, unquote
 
 import msgspec
@@ -230,8 +232,10 @@ _END = re.compile(r"(?!\.\.?\Z)[A-Za-z0-9_.-]+")
 # again.
 UNPAIRED = 3
 # How it ends when this durin is older than the oldest the website's document says it serves,
-# as the document says at its start or the relay as it serves.
+# as the document says at its start or the relay as it serves, and how long it waits first: its
+# service starts it again after, to read the floor again and try its update again.
 OUTDATED = 4
+FLOOR_SECONDS = 3600.0
 # How a person updates an outdated durin: the one command, which lays the newer release the
 # relay names to its key and tries it (`durin.rosadelmar.update`), at once where its host is
 # stopped, as an outdated one is, else once no lab is mid-turn; and says, where there is none it
@@ -2249,7 +2253,7 @@ def main(argv: list[str] | None = None) -> None:
             file=sys.stderr,
         )
         _now(arguments, releases)
-        sys.exit(OUTDATED)
+        _floored()
     try:
         asyncio.run(_serving(arguments, trying))
     except _Updating:
@@ -2262,13 +2266,21 @@ def main(argv: list[str] | None = None) -> None:
                 file=sys.stderr,
             )
             _now(arguments, releases)
-            sys.exit(OUTDATED)
+            _floored()
         print(
             f"the relay refused this computer's key: {why(str(refused))}: pair it again "
             "(remove the key, then `rosadelmar computer setup`)",
             file=sys.stderr,
         )
         sys.exit(UNPAIRED)
+
+
+def _floored() -> NoReturn:
+    """The end of a host the floor ended and that did not update now: ``OUTDATED``, after
+    ``FLOOR_SECONDS``, which its service starts it again after (``durin.computer.service``). It
+    holds nothing meanwhile, so a person's ``durin update`` tries a release at once."""
+    time.sleep(FLOOR_SECONDS)
+    sys.exit(OUTDATED)
 
 
 def updated_by(page: str) -> str:
