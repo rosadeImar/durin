@@ -4,13 +4,13 @@ Mac and on Linux:
 - ``durin setup [--code CODE] [--name NAME] [--wait SECONDS] [--json]``: pairs the computer
   where it keeps no key, by the setup ``CODE`` the website's line carries where it has one and that
   code may pair (``pair.redeem``, no approval), else by its person's one browser step (``durin
-  pair``); adds the harness whose chat runs it, where none is added yet (``_added``);
-  serves as its person's service from its folders (``durin service on``); and reads the doctor
-  while it fails on what passes by itself (the service starting, the relay out of reach) until
-  ``--wait`` has gone, exiting with its code. It reads no stdin, which under ``curl | sh`` is the
-  script, and says each step as it begins, a line, or with ``--json`` as ``{"event": "step", "step",
-  "said"}``; a step that fails says why and that ``durin setup`` run again goes on from there,
-  with ``--json`` as ``{"event": "failed", "error"}``;
+  pair``); adds the harness whose chat runs it where it is not added yet, beside each one
+  installed here (``_added``); serves as its person's service from its folders (``durin service
+  on``); and reads the doctor while it fails on what passes by itself (the service starting, the
+  relay out of reach) until ``--wait`` has gone, exiting with its code. It reads no stdin, which
+  under ``curl | sh`` is the script, and says each step as it begins, a line, or with ``--json`` as
+  ``{"event": "step", "step", "said"}``; a step that fails says why and that ``durin setup`` run
+  again goes on from there, with ``--json`` as ``{"event": "failed", "error"}``;
 - ``durin harness [add WORD [--yes] [--sign-in WAY] [-- COMMAND...] | remove WORD]``: the
   harnesses this computer's agents run on (``durin.harness.harnesses``), each as it stands, one
   added, renewed or removed;
@@ -130,13 +130,13 @@ def _step(as_json: bool, step: str, words: str) -> None:
 
 
 def _added(as_json: bool) -> None:
-    """The harness whose chat runs this process added (``harnesses.chat``), where none is added yet
-    and one can be told, so that its person sets up once; a refusal said, stopping nothing, since
-    the doctor says what to do next."""
-    if harnesses.added() or harnesses.installed():
-        return
+    """Each harness installed here added (``harnesses.installed``), and the one whose chat runs this
+    process (``harnesses.chat``) where it is not among them, whatever else is, so that its person
+    sets up once and their agents can work in the program they set up from; a refusal said,
+    stopping nothing, since the doctor says what to do next."""
+    harnesses.installed()
     word = harnesses.chat(os.environ)
-    if word is None:
+    if word is None or harnesses.named_by(word) is not None:
         return
     _step(as_json, "harness", f"adding {word}, the program you are using")
     try:

@@ -360,6 +360,25 @@ def test_setup_pairs_a_computer_with_no_key_serves_and_waits_only_for_what_passe
     assert read == [key] * reads and all(folder.is_dir() for folder in folders)
 
 
+@pytest.mark.parametrize("held", [False, True], ids=["not added", "added already"])
+def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(monkeypatch, held):
+    """A person setting up from Claude Code's chat with OpenCode installed, which speaks ACP itself
+    and is added on its own (`harnesses.installed`), has Claude Code added too, so that their agents
+    can work where they set up; one added already is not fetched again."""
+    done = []
+
+    def installed():
+        done.append("opencode")
+        return ["opencode"]
+
+    monkeypatch.setattr(harnesses, "installed", installed)
+    monkeypatch.setattr(harnesses, "named_by", lambda word: held or None)
+    monkeypatch.setattr(harnesses, "add", done.append)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    cli._added(False)
+    assert done == ["opencode"] + ([] if held else ["claude"])
+
+
 @pytest.mark.parametrize(
     ("keyed", "redeemed", "paired_by"),
     [(False, True, ["redeem"]), (False, False, ["redeem", "pair"]), (True, True, [])],
