@@ -1,0 +1,1 @@
+{"computers": {"sub_ada": "there", "sub_bo": "away"}, "since": {"sub_bo": 1765101600000}, "setups": {"sub_ada": [{"name": "codex", "harness": "codex", "model": null, "effort": null}]}, "unready": {"sub_ada": {}}, "room": {"sub_ada": false}, "wire": {"sub_ada": [3, 4]}, "size": {"sub_ada": {"cores": 8, "memory_bytes": 17179869184}}}

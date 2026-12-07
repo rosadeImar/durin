@@ -1,0 +1,1 @@
+{"computer": {"id": "cccccccccccccccccccccccccccccccc", "name": "mac"}, "login": "ada", "runs": [{"id": "0b5e4d3c-2a19-4f8e-9d7c-6b5a49382716", "label": "prediction-1", "task": "offered-prediction", "by": "ada", "at": "2026-12-07T10:00:00Z", "standing": "Running"}], "ended": []}

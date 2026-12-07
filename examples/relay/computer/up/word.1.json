@@ -1,0 +1,1 @@
+{"setups": [{"name": "codex", "harness": "codex", "model": null, "effort": null}], "unready": {}, "room": false, "wire": [3, 4], "size": {"cores": 8, "memory_bytes": 17179869184}, "harnesses": [{"harness": "codex", "name": "codex-acp", "version": "0.9.0", "models": ["gpt-6"], "whole": true}]}

@@ -13,6 +13,9 @@ exactly what a person's computer runs of Rosadelmar: the command `rosadelmar` an
 - **Durin imports itself, the standard library, `msgspec` and `websockets`.** It reads and writes
   JSON through `durin._json`. A new library is a line of `pyproject.toml` and of `uv.lock`, and
   every computer's release carries it.
+- **What crosses the relay is on record** in `examples/relay/`, one real document of each message
+  Durin's ends say and read there (`tests/test_examples.py`). The examples only grow: a change of a
+  message's shape adds `KIND.N.json` beside the last, which stays.
 - **Test only what is ours:** a test proves one promise someone relies on, once, at the code that
   decides it, and never a platform, a library or a harness's own behaviour. The scripted agent
   (`tests/support/scripted_harness.py`) stands in for every harness.
