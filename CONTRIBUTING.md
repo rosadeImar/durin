@@ -34,5 +34,14 @@ lays each tar by the one line and runs the clean-computer check, and on Linux it
 the website names to everyone, has that release's own update lay the new tar, and holds that the
 new one keeps itself (`release/updated_computer.py`). None of it runs on a pull request.
 
+A release changes no computer: it is taken only where it is named, twice, each by a change of
+Rosadelmar's own, in this order. The website names it first to the house's own computers, then, a
+day later at the soonest, to everyone; and Rosadelmar pins it last, which is what its own end of a
+session and every run's machine run. A change of the wire (`relay.WIRE`) is ordered by its
+direction, as written beside `relay.LABS`: for what comes up from a computer, or how a lab starts,
+a release whose end reads both numbers is pinned first and the host speaks the new one in a later
+release; for what goes down that an older host cannot pass over, the release whose host serves the
+new number is held by people's computers before the pin moves to it.
+
 By contributing, you agree that your contribution is licensed under the Apache License 2.0, as
 the rest of Durin is.
