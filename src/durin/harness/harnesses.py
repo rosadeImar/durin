@@ -93,7 +93,8 @@ class Facts:
     own (``meta``); its variables (``env``: a value may hold ``{model}`` and ``{effort}``, left out
     where the session names none, ``{session}``, the session's own folder, or ``~``, and a table is
     given as JSON); a program of the person's own a variable names to it (``runs``); a folder of
-    the session's own a variable names, which links the person's (``own``: ``_own``);
+    the session's own a variable names, which links the person's (``own``: ``_own``), and what it
+    says, signed out, where they lack an entry it links (its ``lacking``: ``check``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); and whether the models
     it lists are all it takes (``whole``)."""
@@ -231,8 +232,20 @@ def _path(harness: Harness) -> str:
 
 
 def check(harness: Harness) -> Checked:
-    """Start ``harness`` in an empty folder, as a lab of it starts but in its person's own home, and
-    open a session, with no model call."""
+    """Start ``harness`` in an empty folder, as a lab of it starts, and open a session, with no
+    model call: signed out where its person lacks an entry its own folder links, saying what its
+    facts say of that (``own``'s ``lacking``), which its sign-in alone may not mend."""
+    said, held = _started(harness), harness.facts
+    if not said.signed_out or held is None or held.own is None or "lacking" not in held.own:
+        return said
+    theirs = Path(held.own["from"]).expanduser()
+    if all((theirs / name).exists() for name in held.own["link"]):
+        return said
+    return dataclasses.replace(said, why=f"{said.why}; {held.own['lacking']}")
+
+
+def _started(harness: Harness) -> Checked:
+    """``harness`` started in an empty folder, as a lab of it starts, a session opened."""
     held = harness.facts
     with tempfile.TemporaryDirectory(prefix="durin-harness-") as folder:
         empty = Path(folder) / "empty"
@@ -530,7 +543,11 @@ def sign_in(word: str, way: str) -> None:
     harness = named_by(word)
     if harness is None:
         raise Refused(f"no harness {word} is added here: add it first")
-    environment = {**os.environ, "PATH": _path(harness), **_environment(harness, harness.facts)}
+    held = harness.facts
+    environment = {**os.environ, "PATH": _path(harness), **_environment(harness, held)}
+    if held is not None and held.own is not None:
+        # In its person's own folder, whose entries its agents' own folders link.
+        environment[held.own["variable"]] = str(Path(held.own["from"]).expanduser())
     process = subprocess.Popen(
         harness.start,
         stdin=subprocess.PIPE,

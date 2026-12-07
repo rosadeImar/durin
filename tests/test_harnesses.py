@@ -179,6 +179,23 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     assert (own / "config.yaml").resolve() == tmp_path / ".hermes/config.yaml"
 
 
+def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path, monkeypatch):
+    """A person whose Codex keeps its login in the system keychain, which no agent's own folder
+    reaches, is told that its agents read the file and how to keep it there; one who has the file
+    is told only that it is signed out."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    out = harnesses.Checked("it refuses: Authentication required", signed_out=True)
+    monkeypatch.setattr(harnesses, "_started", lambda harness: out)
+    codex = harnesses.Harness(
+        "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
+    )
+    said = harnesses.check(codex).why
+    assert said.startswith(out.why) and 'cli_auth_credentials_store = "file"' in said
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/auth.json").write_text("{}\n")
+    assert harnesses.check(codex) == out
+
+
 def test_a_codex_lab_begun_in_its_persons_folder_goes_on_with_its_thread(tmp_path, monkeypatch):
     """A lab whose thread Codex began in its person's folder, before its session had one of its
     own, goes on with it from its own: its harness finds it there, and it is still theirs."""

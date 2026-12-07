@@ -29,11 +29,14 @@ apps = false
 plugins = false
 remote_plugin = false
 
-# Codex writes its login by a rename where the link leads, so a token it refreshes is its person's too.
+# Codex writes its login by a rename where the link leads, so a token it refreshes is its person's too. One it keeps in the
+# system keychain (`cli_auth_credentials_store`, not its default) it files under its folder's path, which an agent's own
+# folder does not reach, and it then removes that file.
 [own]
 variable = "CODEX_HOME"
 from = "~/.codex"
 link = ["auth.json"]
+lacking = 'its agents read its login from ~/.codex/auth.json, which is not there: if your Codex keeps its login in the system keychain, set cli_auth_credentials_store = "file" in ~/.codex/config.toml, then sign in again'
 
 [runs]
 CODEX_PATH = "codex"
