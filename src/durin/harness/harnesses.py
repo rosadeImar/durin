@@ -92,9 +92,8 @@ class Facts:
     session ``mode`` with no approvals and no sandbox; what its session is opened with beside ACP's
     own (``meta``); its variables (``env``: a value may hold ``{model}`` and ``{effort}``, left out
     where the session names none, ``{session}``, the session's own folder, or ``~``, and a table is
-    given as JSON); a program of the person's own a variable names to it (``runs``); a file of the
-    person's whose table's every entry is switched off by its name in one of its variables
-    (``off``); a folder of the session's own a variable names, which links the person's (``own``);
+    given as JSON); a program of the person's own a variable names to it (``runs``); a folder of
+    the session's own a variable names, which links the person's (``own``: ``_own``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); and whether the models
     it lists are all it takes (``whole``)."""
@@ -109,7 +108,6 @@ class Facts:
     meta: Mapping[str, Any] = field(default_factory=dict)
     env: Mapping[str, Any] = field(default_factory=dict)
     runs: Mapping[str, str] = field(default_factory=dict)
-    off: Mapping[str, str] | None = None
     own: Mapping[str, Any] | None = None
     fails: str | None = None
     failing: Mapping[str, Any] | None = None
@@ -218,11 +216,6 @@ def _environment(harness: Harness, held: Facts | None, **given: str | None) -> d
         return value.replace("{session}", given.get("session") or "")
 
     tables = {name: filled(value) for name, value in held.env.items()}
-    if held.off is not None:
-        path = Path(held.off["file"]).expanduser()
-        theirs = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-        off = {name: {"enabled": False} for name in theirs.get(held.off["table"], {})}
-        tables[held.off["into"]] = {**tables.get(held.off["into"], {}), held.off["table"]: off}
     environment = dict(harness.env)
     for name, value in tables.items():
         environment[name] = value if isinstance(value, str) else json.dumps(value)
@@ -250,6 +243,7 @@ def check(harness: Harness) -> Checked:
             # A temporary folder of its own, as a lab has (``session_program.shell``).
             **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
             **_environment(harness, held, session=folder),
+            **_own(held, Path(folder) / "own"),
         }
         try:
             process = subprocess.Popen(
@@ -659,11 +653,32 @@ def start(
     environment = _environment(
         harness, held, model=named, effort=effort, session=str(directory / acp.HOME)
     )
-    if held is not None and held.own is not None:
-        folder, theirs = directory / acp.HOME / "own", Path(held.own["from"]).expanduser()
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for name in held.own["link"]:
-            if (theirs / name).exists() and not (folder / name).is_symlink():
-                (folder / name).symlink_to(theirs / name)
-        environment[held.own["variable"]] = str(folder)
+    own = _own(held, directory / acp.HOME / "own")
+    environment.update(own)
+    # A thread its harness began in its person's folder, before its session had one of its own
+    # (Durin 2.3 and before), goes on there, linked into its own once: by a hard link, which Codex
+    # finds where it looks first, or across disks by a symbolic one, which it finds later.
+    inner, thread = adapter.harness_of(record), record.thread_of(directory)
+    if held is not None and held.own is not None and inner is not None and thread is not None:
+        ours, theirs = Path(own[held.own["variable"]]), Path(held.own["from"]).expanduser()
+        for path in () if inner.thread_files(ours, thread) else inner.thread_files(theirs, thread):
+            (ours / path).parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(theirs / path, ours / path)
+            except OSError:
+                (ours / path).symlink_to(theirs / path)
     return command, environment, _path(harness)
+
+
+def _own(held: Facts | None, folder: Path) -> dict[str, str]:
+    """The folder of the session's own its facts name, at ``folder``, in place of its person's: a
+    link to each entry of theirs it names that they have, so that a lab of it signs in as they do
+    and loads nothing else of theirs; the variable that names it, or none."""
+    if held is None or held.own is None:
+        return {}
+    theirs = Path(held.own["from"]).expanduser()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in held.own["link"]:
+        if (theirs / name).exists() and not (folder / name).is_symlink():
+            (folder / name).symlink_to(theirs / name)
+    return {held.own["variable"]: str(folder)}

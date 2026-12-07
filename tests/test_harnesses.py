@@ -137,13 +137,14 @@ def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
 
 def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_path, monkeypatch):
     """An agent is granted everything it asks, so Claude Code is opened with none of its person's
-    settings and no server but those its client gives it, and Codex with each MCP server of its
-    person's off by its name, at the model and effort it runs at; found by the name a harness says
-    of itself. Hermes, whose sessions of one folder share one program, has a folder of its own that
-    links its person's."""
+    settings and no server but those its client gives it, and Codex on a folder of its own that
+    holds its person's login alone, at the model and effort it runs at; found by the name a harness
+    says of itself. Hermes, whose sessions of one folder share one program, has a folder of its own
+    that links its person's."""
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".codex").mkdir()
-    (tmp_path / ".codex/config.toml").write_text('[mcp_servers.mail]\ncommand = "mail"\n')
+    for name in ("auth.json", "config.toml", "AGENTS.md", "hooks.json"):
+        (tmp_path / ".codex" / name).write_text("theirs\n")
     (tmp_path / ".hermes").mkdir()
     (tmp_path / ".hermes/config.yaml").write_text("model: gemma4\n")
     claude = harnesses.Harness(
@@ -159,8 +160,12 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     )
     command, environment, _ = harnesses.start(codex, "gpt-6-luna", "low", tmp_path / "b")
     given = json.loads(environment["CODEX_CONFIG"])
-    assert given["mcp_servers"] == {"mail": {"enabled": False}}
     assert (given["model"], given["model_reasoning_effort"]) == ("gpt-6-luna", "low")
+    own = Path(environment["CODEX_HOME"])
+    assert own.is_relative_to(tmp_path / "b") and [path.name for path in own.iterdir()] == [
+        "auth.json"
+    ]
+    assert (own / "auth.json").resolve() == tmp_path / ".codex/auth.json"
     assert command[command.index("--fails") + 1] == harnesses.facts("codex").fails
     # At its own default it is given no model and no effort.
     _, environment, _ = harnesses.start(codex, "codex:", None, tmp_path / "b")
@@ -172,6 +177,25 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     own = Path(environment["HERMES_HOME"])
     assert own.is_relative_to(tmp_path / "c")
     assert (own / "config.yaml").resolve() == tmp_path / ".hermes/config.yaml"
+
+
+def test_a_codex_lab_begun_in_its_persons_folder_goes_on_with_its_thread(tmp_path, monkeypatch):
+    """A lab whose thread Codex began in its person's folder, before its session had one of its
+    own, goes on with it from its own: its harness finds it there, and it is still theirs."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    thread = "019af0aa-0000-7000-8000-000000000001"
+    rollout = Path("sessions/2026/12/03") / f"rollout-2026-12-03T10-00-00-{thread}.jsonl"
+    (tmp_path / ".codex" / rollout).parent.mkdir(parents=True)
+    (tmp_path / ".codex" / rollout).write_text("{}\n")
+    directory = tmp_path / "session"
+    directory.mkdir()
+    (directory / "events.jsonl").write_text(json.dumps({"type": "thread", "id": thread}) + "\n")
+    codex = harnesses.Harness(
+        "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
+    )
+    for _ in range(2):
+        _, environment, _ = harnesses.start(codex, "gpt-6-luna", None, directory)
+    assert (Path(environment["CODEX_HOME"]) / rollout).samefile(tmp_path / ".codex" / rollout)
 
 
 def test_a_labs_home_shows_its_persons_but_their_shells_files(tmp_path, monkeypatch):

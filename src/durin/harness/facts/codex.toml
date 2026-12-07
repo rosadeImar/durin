@@ -1,4 +1,6 @@
-# Codex, through the ACP project's adapter, on its person's own folder, in its mode with no approvals and no sandbox.
+# Codex, through the ACP project's adapter, in its mode with no approvals and no sandbox, on a folder of the session's own
+# that links its person's login alone (`own`): none of their settings, instructions, hooks, rules, skills or memories
+# reach a lab, and none of its threads joins theirs.
 word = "codex"
 names = ["@agentclientprotocol/codex-acp"]
 ids = ["codex-acp"]
@@ -16,11 +18,8 @@ fails = 'exceeded retry limit, last status: (?:429|5\d\d)\b'
 sessionUpdate = "session_info_update"
 _meta.codex.threadStatus.type = "systemError"
 
-[env]
-CODEX_HOME = "~/.codex"
-
-# A session it goes on with must resume at the model and effort it began at. Its app server takes no switch that keeps its
-# person's own setup out, so each feature of it is off.
+# A session it goes on with must resume at the model and effort it began at. Its apps and plugins are off: its person's
+# account may bring them whatever its folder holds.
 [env.CODEX_CONFIG]
 model = "{model}"
 model_reasoning_effort = "{effort}"
@@ -30,11 +29,11 @@ apps = false
 plugins = false
 remote_plugin = false
 
-# Each MCP server its person set up, off by its name: what it is given is added to what their file holds.
-[off]
-file = "~/.codex/config.toml"
-table = "mcp_servers"
-into = "CODEX_CONFIG"
+# Codex writes its login by a rename where the link leads, so a token it refreshes is its person's too.
+[own]
+variable = "CODEX_HOME"
+from = "~/.codex"
+link = ["auth.json"]
 
 [runs]
 CODEX_PATH = "codex"
