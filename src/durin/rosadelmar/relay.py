@@ -46,15 +46,23 @@ of one run, ``Computer.relay``), each message naming its run, and the relay pace
 across its runs. The frames a session's two ends say to each other are the same either way.
 
 A computer says what setups it offers beside its presence (``durin.computer.setups.word``), one
-message, ``{"setups": [ROW, ...], "unready": {NAME: WHY}, "room": BOOL, "size": {"cores": N,
-"memory_bytes": N}}``: the rows it offers, of those each it cannot run a lab on now with why,
-whether it holds its labs in a room of ours, and, a person's, its logical CPUs and memory. It says
+message, ``{"setups": [ROW, ...], "unready": {NAME: WHY}, "room": BOOL, "wire": [OLDEST, NEWEST],
+"size": {"cores": N, "memory_bytes": N}}``: the rows it offers, of those each it cannot run a lab
+on now with why, whether it holds its labs in a room of ours, the wires whose labs its host serves
+(``LABS`` to ``WIRE``), and, a person's, its logical CPUs and memory. It says
 it as each connection opens and again as it changes (``say``): on wire 1 on each run's connection,
 and on wire 2 once, up its one connection. The relay keeps its newest word while the computer holds
 a run and tells our end each of its keys beside where the computer stands, by its person, which our
-end reads in ``offered``, ``unready``, ``room`` and ``size``: a computer that has said none of a
-key, a host before it, has no entry there, nor does any computer where the relay passes none of
-it, as one before ``size`` does.
+end reads in ``offered``, ``unready``, ``room``, ``wire`` and ``size``: a computer that has said
+none of a key, a host before it, has no entry there, nor does any computer where the relay passes
+none of it, as one before ``size`` does.
+
+A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with neither a
+receipt nor any byte of what this end sent leaving it meanwhile, closes its connection, which dials
+again and sends again what it keeps: a socket the relay no longer has, left open at this end, is
+mended so, and one on a slow link that is still moving what it holds is left alone. A message of
+the relay's that this end does not know, as a newer relay's may be, is written on stderr with how
+many there have been, and passed over.
 
 A computer beats on its one connection (``BEAT``), as it opens and every ``BEAT_SECONDS`` after:
 a computer asleep closes nothing, so the relay learns it went by its silence alone, and takes one
@@ -67,12 +75,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import struct
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import AsyncIterator, Iterator, Mapping
+from socket import SOL_SOCKET
 from typing import Any
 from urllib.parse import quote
 
@@ -98,7 +108,13 @@ COMPUTER = "computer"
 # every other session, which none of these changed, so that a host of 2 serves those.
 WIRE = 4
 # The oldest number whose labs a host serves: a lab of 3 is started as one of 4 is, and its end
-# never sends a switch.
+# never sends a switch. A host says both in its word (`durin.computer.setups.word`), so that our end
+# opens each lab at the newest its computer serves. A change of the wire is ordered by its
+# direction: for what comes up, or how a lab starts, the release that serves both numbers is pinned
+# by our end first, and the host speaks the new one in a later release; for what goes down that an
+# older host cannot pass over, the host serves the new number first, named to people's computers
+# before our end is pinned to it. A release that raises `LABS` past a number is named to no one
+# while a run that speaks that number lives.
 LABS = 3
 # The number our end says of every session but a lab, which no number since 2 changed.
 OTHERS = 2
@@ -139,6 +155,13 @@ BEAT_SECONDS = 30.0
 # A wait of a frame's way past which it is written on stderr, what waited and for how long, so that
 # a slow answer to a person's computer is placed at this end or this end ruled out.
 SLOW_SECONDS = 5.0
+# How long a frame sent waits for the relay's receipt, with none coming and none of what this end
+# sent leaving it, before its connection is closed and dialled again: well within the websockets
+# library's keepalive, the one other thing that would notice a socket the relay no longer has.
+RECEIPT_SECONDS = 20.0
+# The kernel's count of what a socket holds unsent or unacknowledged, by its system's name for it:
+# Linux's TIOCOUTQ (SIOCOUTQ) and a Mac's SO_NWRITE.
+_SO_NWRITE = 0x1024
 
 
 @contextlib.contextmanager
@@ -213,6 +236,54 @@ class _Dial(connect):
         return exc
 
 
+def _queued(socket: ClientConnection) -> int:
+    """The bytes written to ``socket`` that have not yet left this computer and been taken at the
+    relay's end: its transport's buffer and, where its system says it, the kernel's queue of what
+    is unsent or unacknowledged."""
+    transport = socket.transport
+    queued = transport.get_write_buffer_size()
+    with contextlib.suppress(OSError, AttributeError, ValueError, struct.error):
+        raw = transport.get_extra_info("socket")
+        if sys.platform == "darwin":
+            queued += raw.getsockopt(SOL_SOCKET, _SO_NWRITE)
+        else:
+            import fcntl
+            import termios
+
+            count = fcntl.ioctl(raw.fileno(), termios.TIOCOUTQ, bytes(4))
+            queued += struct.unpack("i", count)[0]
+    return queued
+
+
+async def _watched(socket: ClientConnection, overdue: Any, progressed: Any) -> None:
+    """``socket`` closed at once, to be dialled again, once ``overdue()``: checked a few times
+    each ``RECEIPT_SECONDS``. Each time more of what was written to it has left this computer than
+    before (``_queued``), ``progressed()`` counts its wait from then, so that a slow link that is
+    moving a long frame is not cut. A socket the relay no longer has would not finish a close."""
+    transport, written = socket.transport, [0]
+    write = transport.write
+
+    def counted(data: Any) -> None:
+        written[0] += len(data)
+        write(data)
+
+    transport.write = counted
+    gone = -_queued(socket)
+    while True:
+        await asyncio.sleep(RECEIPT_SECONDS / 4)
+        if (left := written[0] - _queued(socket)) > gone:
+            gone = left
+            progressed()
+        if overdue():
+            break
+    print(
+        f"durin relay: no receipt for {RECEIPT_SECONDS:.0f}s: dialling again",
+        file=sys.stderr,
+        flush=True,
+    )
+    socket.transport.abort()
+
+
 def refusal(response: Any) -> str:
     """Why the relay turned a connection away, its status and its own words."""
     said = response.body.decode(errors="replace")
@@ -277,13 +348,15 @@ class _Run:
         self._run = run
         # At our end, where each computer that has held the run stands, by its person; and, of each
         # that has said them, as it last said them, the setups it offers, which of those it cannot
-        # run a lab on now with why, whether it holds its labs in a room of ours, and its size.
+        # run a lab on now with why, whether it holds its labs in a room of ours, the oldest and
+        # newest wire whose labs its host serves, and its size.
         self.computers: dict[str, str] = {}
         # Of each away by its silence, when it last beat, in milliseconds since the epoch.
         self.since: dict[str, int] = {}
         self.offered: dict[str, list[dict[str, Any]]] = {}
         self.unready: dict[str, dict[str, str]] = {}
         self.room: dict[str, bool] = {}
+        self.wire: dict[str, list[int]] = {}
         self.size: dict[str, dict[str, int]] = {}
         # Why the relay last turned this connection away while it dials again by itself, as it does
         # a computer whose run's machine has not dialled yet (503); None once it is connected.
@@ -315,6 +388,10 @@ class _Run:
         self._based: dict[str, asyncio.Event] = {}
         self._came = False
         self._asked: set[str] = set()
+        # Since when a frame sent on this connection has waited for the relay's receipt with none
+        # coming; None while it keeps nothing. And how many messages of the relay's it did not know.
+        self._waited: float | None = None
+        self._unknown = 0
 
     def session(self, name: str, end: str | None = None, *, person: str | None = None) -> _Session:
         """Our end's frames of its session ``name`` on the computer of ``person``, or, at the
@@ -333,6 +410,19 @@ class _Run:
     def connected(self) -> bool:
         """Whether its connection to the relay is open."""
         return self._socket is not None
+
+    def _overdue(self) -> bool:
+        """Whether a frame sent on its open connection has waited for a receipt past
+        ``RECEIPT_SECONDS``."""
+        return (
+            self._socket is not None
+            and self._waited is not None
+            and time.monotonic() - self._waited > RECEIPT_SECONDS
+        )
+
+    def _waiting_from_now(self) -> None:
+        """The wait for a receipt counted from now, while it keeps anything."""
+        self._waited = time.monotonic() if any(self._unsent.values()) else None
 
     async def sessions(self) -> AsyncIterator[_Session]:
         """At the computer, each session our run's end opens, as its ``open`` comes."""
@@ -361,6 +451,7 @@ class _Run:
                 for end, have in self._have.items():
                     await socket.send(self._said({"have": have, "end": end}))
                 self._socket, self.waiting = socket, None
+                self._waiting_from_now()
 
     async def _send(
         self, end: str, session: str, frame: Mapping[str, Any], person: str | None = None
@@ -406,6 +497,8 @@ class _Run:
         count = self._sent[end] = self._sent.get(end, 0) + 1
         sent = self._said({"id": count, "end": end, **body})
         self._unsent.setdefault(end, {})[count] = sent
+        if self._socket is not None and self._waited is None:
+            self._waited = time.monotonic()
         await self._out(sent)
 
     def _base(self, end: str) -> asyncio.Event:
@@ -443,7 +536,16 @@ class _Run:
             self.offered = dict(said.get("setups", {}))
             self.unready = dict(said.get("unready", {}))
             self.room = dict(said.get("room", {}))
+            self.wire = dict(said.get("wire", {}))
             self.size = dict(said.get("size", {}))
+            return
+        if "end" not in said or ("id" not in said and "have" not in said):
+            self._unknown += 1
+            print(
+                f"durin relay: a message it does not know ({self._unknown} so far): {sorted(said)}",
+                file=sys.stderr,
+                flush=True,
+            )
             return
         end = said["end"]
         if "id" not in said:
@@ -452,6 +554,7 @@ class _Run:
             for count in [count for count in kept if count <= said["have"]]:
                 del kept[count]
             self._sent[end] = max(self._sent.get(end, 0), said["have"])
+            self._waiting_from_now()
             self._base(end).set()
             self._receipted.set()
             return
@@ -570,13 +673,18 @@ class Relay(_Run):
         self._thread.join()
 
     async def run(self) -> None:
-        """The connection, opened again whenever it drops, until the relay refuses it."""
+        """The connection, opened again whenever it drops: at our end, whatever the relay answers
+        its dial, since nothing else would dial it again; at a computer, until the relay refuses
+        it, its host listing its runs again."""
         headers = {"Authorization": f"Bearer {self._token}"}
 
         def retried(failed: Exception) -> Exception | None:
-            # Dialled again as websockets would (a network failure, the relay's 5xx), its why kept.
+            # Dialled again as websockets would (a network failure, the relay's 5xx), and at our
+            # end on any status, its why kept.
             if isinstance(failed, InvalidStatus):
                 self.waiting = refusal(failed.response)
+                if self.end is not None:
+                    return None
             return process_exception(failed)
 
         connections = _Dial(
@@ -590,6 +698,9 @@ class Relay(_Run):
         # the loop's own closing, which finds it still closing and fails (`aclose()`).
         async with contextlib.aclosing(aiter(connections)) as sockets:
             async for socket in sockets:
+                watching = asyncio.ensure_future(
+                    _watched(socket, self._overdue, self._waiting_from_now)
+                )
                 try:
                     if self.end is not None:
                         await self._take(await socket.recv())
@@ -604,6 +715,7 @@ class Relay(_Run):
                         flush=True,
                     )
                 finally:
+                    watching.cancel()
                     self._socket = None
 
 
@@ -688,6 +800,13 @@ class Computer:
         async with contextlib.aclosing(aiter(connections)) as sockets:
             async for socket in sockets:
                 beating = asyncio.ensure_future(self._beat(socket))
+                watching = asyncio.ensure_future(
+                    _watched(
+                        socket,
+                        lambda: any(held._overdue() for held in self._runs.values()),
+                        lambda: [held._waiting_from_now() for held in self._runs.values()],
+                    )
+                )
                 try:
                     self._socket, self.waiting = socket, None
                     print(
@@ -712,6 +831,7 @@ class Computer:
                     )
                 finally:
                     beating.cancel()
+                    watching.cancel()
                     self._socket = None
                     for held in self._runs.values():
                         held._socket = None

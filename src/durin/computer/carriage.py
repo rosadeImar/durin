@@ -20,8 +20,8 @@ is acted on and dropped.
 The machine is a computer as a person's is, and says what setups it offers as one does
 (``durin.computer.setups.word``): our end is given the machine's rows and writes them in its folder
 for its host (``--setups``), and the host says them as it connects, ``{"setups": [ROW, ...],
-"unready": {NAME: WHY}, "room": true}``, which our end keeps in ``offered``, ``unready`` and
-``room``.
+"unready": {NAME: WHY}, "room": true, "wire": [OLDEST, NEWEST]}``, which our end keeps in
+``offered``, ``unready``, ``room`` and ``wire`` (``durin.computer.setups.word``).
 
 Our end's sessions run on event loops of their own, as its labs do: it serves on a loop and
 thread of its own (``start``), and each session's frames cross to it, as
@@ -96,8 +96,9 @@ class Ours:
     own and inherits no session of the last one's. One that is not ``hosted`` starts none: its
     caller dials it (``Theirs(path)``), as the adapter kit does with a host in its own process. Its
     host offers the ``setups`` it is given, the machine's: ``offered`` is what it said of them,
-    ``unready`` those it said it cannot run now with why, and ``room`` whether it holds its labs in
-    a room of ours, each None until it has said them (``said``)."""
+    ``unready`` those it said it cannot run now with why, ``room`` whether it holds its labs in
+    a room of ours, and ``wire`` the oldest and newest wire whose labs it serves, each None until it
+    has said them (``said``; a host older than ``wire`` never says it)."""
 
     def __init__(
         self,
@@ -111,6 +112,7 @@ class Ours:
         self.offered: list[dict[str, Any]] | None = None
         self.unready: dict[str, str] | None = None
         self.room: bool | None = None
+        self.wire: list[int] | None = None
         self._folder: Path | None = None
         self.path: Path | None = None
         self.root: Path | None = None
@@ -259,7 +261,7 @@ class Ours:
                     self._kept.pop(said["acted"], None)
                 elif "setups" in said:
                     self.unready, self.room = dict(said["unready"]), said["room"]
-                    self.offered = list(said["setups"])
+                    self.offered, self.wire = list(said["setups"]), said.get("wire")
                 elif (session := self._sessions.get(said["session"])) is not None:
                     session.inbox.put_nowait(said["frame"])
         except ConnectionError:

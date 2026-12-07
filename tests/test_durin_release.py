@@ -226,3 +226,57 @@ def test_the_service_says_whether_it_serves_through_the_releases_launcher(tmp_pa
     assert service.status() == {"on": True, "active": True, "launched": False}
     unit.write_text(service.unit([str(release.ROOT / release.LAUNCHER)]))
     assert service.status() == {"on": True, "active": True, "launched": True}
+
+
+def _launched(root: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(root / release.LAUNCHER), "ROOT"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+
+
+def _served(root: Path, versions: tuple[str, ...]) -> None:
+    for version in versions:
+        tree = _tree(root, version)
+        (tree / "bin/durin").write_text(f'#!/bin/sh\necho "{version} $*"\n')
+        (tree / "bin/durin").chmod(0o755)
+        release.lay(tree, version, root)
+    release.launcher(root)
+
+
+def test_the_service_launcher_serves_the_version_in_use_past_a_trial_it_cannot_read(tmp_path):
+    """A `trying` that names no version, as a file emptied by a crash as it was written leaves
+    it, is no trial: the launcher serves the version in use at that start and every start
+    after, and sets nothing aside."""
+    root, bin = tmp_path / "share/durin", tmp_path / "bin"
+    _served(root, ("0.3.0", "0.3.1"))
+    release.use("0.3.0", root, bin)
+    (root / release.TRYING).write_text("")
+    for _ in range(3):
+        started = _launched(root)
+        assert (started.returncode, started.stdout) == (0, "0.3.0 service serve ROOT\n")
+    assert release.trial(root) is None and release.aside(root) == set()
+
+
+def test_the_service_launcher_with_no_current_serves_the_version_last_used(tmp_path):
+    """With no `current`, the launcher serves the version last used and names it `current` again,
+    rather than ending at every start; never one laid that waits to be tried, which would serve
+    untried with no version to fall back to; and where it knows none used, the oldest laid that
+    was not set aside."""
+    root, bin = tmp_path / "share/durin", tmp_path / "bin"
+    _served(root, ("0.3.0", "0.3.1", "0.10.0", "0.11.0"))
+    release.use("0.3.1", root, bin)
+    (root / release.ASIDE).mkdir()
+    (root / release.ASIDE / "0.11.0").touch()
+    (root / release.CURRENT).unlink()
+    for _ in range(2):
+        started = _launched(root)
+        assert (started.returncode, started.stdout) == (0, "0.3.1 service serve ROOT\n")
+    assert (root / release.CURRENT).resolve() == root / "0.3.1"
+    (root / release.CURRENT).unlink()
+    (root / release.USED).unlink()
+    (root / release.ASIDE / "0.3.0").touch()
+    started = _launched(root)
+    assert (started.returncode, started.stdout) == (0, "0.3.1 service serve ROOT\n")

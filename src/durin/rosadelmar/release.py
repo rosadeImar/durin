@@ -21,10 +21,15 @@ Beside them lies the service's launcher (``LAUNCHER``), which serves with the ve
 names, but for a version on trial (``TRYING``, ``begin``): that one it serves once, marking it tried
 (``TRIED``), and a version that ended before it kept itself (``keep``, which uses it) it sets aside
 (``ASIDE``), serving ``current`` again. So a version that cannot even start costs one start of the
-service. Laying is additive: only a version that keeps itself removes what it leaves behind, every
-version but itself and the one before it (``keep``). The launcher is outside every version, so no
-version that keeps itself writes it: ``--lay`` alone does (``launcher``), which a person runs as
-they install.
+service. A ``TRYING`` that names no version is no trial, and with no ``current`` the launcher names
+``current`` again the version last used (``USED``, which ``use`` writes), else the oldest laid and
+not set aside, so that neither ends the service at every start, and never one laid that was never
+tried, which waits newer than any in use. A version whose trial ended as the relay stayed out of
+reach says so beside its mark (``UNREACHED``, ``unreached``), and is taken again a day after
+(``durin.rosadelmar.update``). Laying is additive: only a version that keeps itself removes what
+it leaves behind, every version but itself and the one before it (``keep``). The launcher is
+outside every version, so no version that keeps itself writes it: ``--lay`` alone does
+(``launcher``), which a person runs as they install.
 
 It imports the standard library alone as it loads, since the builder reads its ``PLATFORMS``.
 """
@@ -65,8 +70,11 @@ CURRENT = "current"
 BIN = Path.home() / ".local/bin"
 SERVICES = frozenset({"durin"})
 # Beside the releases: the service's launcher; the version on trial and how far the doctor got
-# before it, one line; the mark that the launcher served it; and the versions set aside.
-LAUNCHER, TRYING, TRIED, ASIDE = "durin", "trying", "tried", "aside"
+# before it, one line; the mark that the launcher served it; the versions set aside; and of those,
+# the ones whose trial never reached the relay.
+LAUNCHER, TRYING, TRIED, ASIDE, UNREACHED = "durin", "trying", "tried", "aside", "unreached"
+# The version last used, one line, which ``current`` names but which outlasts it.
+USED = "used"
 # What the launcher names the folder of the releases it serves from, to the durin it starts
 # (`durin.rosadelmar.update`): a durin started otherwise updates nothing.
 RELEASES = "DURIN_RELEASES"
@@ -76,13 +84,32 @@ root=$(dirname "$0")
 export {RELEASES}="$root"
 if [ -f "$root/{TRYING}" ]; then
   read -r version before < "$root/{TRYING}"
-  if [ -e "$root/{TRIED}" ]; then
-    mkdir -p "$root/{ASIDE}" && : > "$root/{ASIDE}/$version"
-    rm -f "$root/{TRIED}" "$root/{TRYING}"
-  else
-    : > "$root/{TRIED}"
-    exec "$root/$version/bin/durin" service serve "$@"
+  case "$version" in
+  ''|*[!0-9.]*)
+    # A trial that names no version, as a crash as it was written leaves it, is none.
+    rm -f "$root/{TRIED}" "$root/{TRYING}" ;;
+  *)
+    if [ -e "$root/{TRIED}" ]; then
+      mkdir -p "$root/{ASIDE}" && : > "$root/{ASIDE}/$version"
+      rm -f "$root/{TRIED}" "$root/{TRYING}"
+    else
+      : > "$root/{TRIED}"
+      exec "$root/$version/bin/durin" service serve "$@"
+    fi ;;
+  esac
+fi
+if [ ! -x "$root/{CURRENT}/bin/durin" ]; then
+  # No version in use: the one last used, else the oldest laid and not set aside, never one laid
+  # that waits to be tried, which is newer than any used.
+  used=$(cat "$root/{USED}" 2>/dev/null)
+  case "$used" in ''|*[!0-9.]*) used='' ;; esac
+  if [ -z "$used" ] || [ ! -x "$root/$used/bin/durin" ] || [ -e "$root/{ASIDE}/$used" ]; then
+    used=$(ls "$root" | grep -E '^[0-9]+(\\.[0-9]+){{0,3}}$' |
+      sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | while read -r laid; do
+        if [ -x "$root/$laid/bin/durin" ] && [ ! -e "$root/{ASIDE}/$laid" ]; then echo "$laid"; fi
+      done | head -n 1)
   fi
+  if [ -n "$used" ]; then ln -sfn "$used" "$root/{CURRENT}"; fi
 fi
 exec "$root/{CURRENT}/bin/durin" service serve "$@"
 """
@@ -202,9 +229,11 @@ def use(version: str, root: Path = ROOT, bin: Path = BIN) -> list[str]:
     """The person's launchers to run ``version``: ``current`` linked to its folder, by a rename, and
     each of its launchers linked from ``bin`` through ``current``, a link of ours to a launcher it
     lacks, which a version before it had, removed, and none to one its service alone runs
-    (``SERVICES``). What is the person's own at a launcher's name, a file or a link to anywhere but
+    (``SERVICES``); and ``version`` written as the one last used (``USED``). What is the person's
+    own at a launcher's name, a file or a link to anywhere but
     ``root``, is left as it is, and their names are returned."""
     _link(root / CURRENT, version)
+    (root / USED).write_text(f"{version}\n")
     bin.mkdir(parents=True, exist_ok=True)
     left = []
     for launcher in sorted((root / version / "bin").iterdir()):
@@ -243,7 +272,15 @@ def begin(version: str, before: int, root: Path = ROOT) -> None:
     more."""
     (root / TRIED).unlink(missing_ok=True)
     (root / ASIDE / version).unlink(missing_ok=True)
+    (root / UNREACHED / version).unlink(missing_ok=True)
     _written(root / TRYING, f"{version} {before}\n", 0o644)
+
+
+def unreached(version: str, root: Path = ROOT) -> None:
+    """``version``, on trial, ends as the relay stayed out of reach: said beside the mark the
+    launcher sets it aside with."""
+    (root / UNREACHED).mkdir(exist_ok=True)
+    (root / UNREACHED / version).touch()
 
 
 def trial(root: Path = ROOT) -> tuple[str, int] | None:
@@ -298,6 +335,7 @@ def _pruned(kept: str, before: str | None, root: Path) -> None:
     for version in set_aside:
         if not newer(version, kept):
             (root / ASIDE / version).unlink()
+            (root / UNREACHED / version).unlink(missing_ok=True)
 
 
 def _removing(folder: Path) -> Path:
@@ -366,6 +404,7 @@ def main(argv: list[str] | None = None) -> None:
         if newer(version, __version__):
             (ROOT / ASIDE).mkdir(exist_ok=True)
             (ROOT / ASIDE / version).touch()
+            (ROOT / UNREACHED / version).unlink(missing_ok=True)
     for name in use(__version__):
         print(f"rosadelmar: {BIN / name} is a file of yours, left as it is", file=sys.stderr)
     print(f"rosadelmar {__version__} is laid at {laid} and is the one this computer runs")
@@ -388,6 +427,8 @@ __all__ = [
     "SERVICES",
     "TRIED",
     "TRYING",
+    "UNREACHED",
+    "USED",
     "aside",
     "begin",
     "keep",
@@ -399,6 +440,7 @@ __all__ = [
     "signed",
     "statement",
     "trial",
+    "unreached",
     "use",
     "versions",
 ]

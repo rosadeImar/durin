@@ -345,6 +345,7 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
     )
     arguments = _arguments(tmp_path)
     argv = [str(arguments.root), "--token-file", str(arguments.token_file)]
+    monkeypatch.setattr(host, "FLOOR_SECONDS", 0.0)
     done = []
     monkeypatch.setattr(host, "_trial", lambda arguments, before: done.append(("trial", before)))
 
@@ -379,10 +380,12 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
     monkeypatch.setattr(update, "lay", lambda entry, root: laid.append(entry) or root / NEWER)
     read = []
     monkeypatch.setattr(doctor, "check", lambda key, service: read.append(key) or _report(None))
-    # Set aside just now, it is not fetched and tried at each start of the service: outdated.
+    # Set aside just now, it is not fetched and tried at each start of the service: outdated, it
+    # says it waits, holding nothing, until it starts again.
     with pytest.raises(SystemExit) as end:
         host.main(argv)
     assert end.value.code == host.OUTDATED and laid == [] and release.trial(root) is None
+    assert host.floored(arguments.root)
     # Set aside longer ago than a host waits between its own updates, it is tried again.
     long_ago = time.time() - update.SECONDS - 1
     os.utime(mark, (long_ago, long_ago))
@@ -390,6 +393,7 @@ def test_a_host_the_launcher_starts_tries_its_own_version_alone_and_updates_befo
         host.main(argv)
     assert end.value.code == host.UPDATING and release.trial(root) == (NEWER, len(doctor.CHECKS))
     assert len(laid) == 1 and set(read) == {arguments.token_file}
+    assert not host.floored(arguments.root)
 
 
 def _computer(monkeypatch, tmp_path, *, serving: bool, offered) -> list:
@@ -443,3 +447,84 @@ def test_with_no_service_an_update_is_kept_at_once_and_said_once_a_day(monkeypat
     # A key the relay refuses says nothing here, and fails no command: the doctor says it.
     _computer(monkeypatch, tmp_path / "refused", serving=False, offered=refused)
     assert cli.notice() is None
+
+
+def test_a_version_on_trial_that_never_lists_its_runs_is_set_aside_within_its_bound(
+    tmp_path, monkeypatch
+):
+    """A version whose doctor passed but whose serving lists no runs within ``TRIAL_SECONDS``
+    ends ``TRIED``, for the launcher to set it aside, rather than waiting on trial for ever."""
+    root = tmp_path / "share/durin"
+    (root / __version__).mkdir(parents=True)
+    release.begin(__version__, 5, root)
+    monkeypatch.setattr(host, "LIST_SECONDS", 0.01)
+    monkeypatch.setattr(update, "TRIAL_SECONDS", 0.2)
+    monkeypatch.setattr(host.awake, "Awake", _Awake)
+
+    def listed(url, token):
+        raise OSError("the relay is out of reach")
+
+    monkeypatch.setattr(host, "runs", listed)
+
+    async def served():
+        await asyncio.wait_for(host._serving(_arguments(tmp_path), root), 5)
+
+    with pytest.raises(SystemExit) as end:
+        asyncio.run(served())
+    assert end.value.code == host.TRIED
+    assert release.trial(root) == (__version__, 5)
+    # The relay out of reach says nothing of the version: it is tried again a day after.
+    assert (root / release.UNREACHED / __version__).exists()
+
+
+def test_a_version_set_aside_as_its_trial_never_reached_the_relay_waits_again_a_day_after(
+    tmp_path, monkeypatch
+):
+    """A version whose trial ended as the relay stayed out of reach says so as it ends, and is
+    tried again a day after the launcher set it aside, where one set aside otherwise is not."""
+    root = tmp_path / "share/durin"
+    for version in (NEWER, "100.0.0"):
+        (root / version).mkdir(parents=True)
+    monkeypatch.setenv(release.RELEASES, str(root))
+    monkeypatch.setattr(host, "LIST_SECONDS", 0.0)
+    monkeypatch.setattr(update, "TRIAL_SECONDS", 0.0)
+    monkeypatch.setattr(host, "__version__", NEWER)
+    monkeypatch.setattr(doctor, "check", lambda key, service: _report("held", doctor.UNREACHED))
+    arguments = SimpleNamespace(token_file=tmp_path / "key", home=tmp_path / "home")
+    with pytest.raises(SystemExit) as end:
+        host._trial(arguments, 5)
+    assert end.value.code == host.TRIED
+    # The launcher sets both aside as it starts again: the newer one ended otherwise.
+    (root / release.ASIDE).mkdir(exist_ok=True)
+    for version in (NEWER, "100.0.0"):
+        (root / release.ASIDE / version).touch()
+    assert update.waiting(root) is None
+    a_day_ago = time.time() - update.AGAIN_SECONDS - 60
+    for mark in (root / release.ASIDE).iterdir():
+        os.utime(mark, (a_day_ago, a_day_ago))
+    assert update.waiting(root) == NEWER
+    # Put on trial again, it is set aside afresh, and its mark of the relay goes.
+    release.begin(NEWER, 5, root)
+    (root / release.ASIDE / NEWER).touch()
+    os.utime(root / release.ASIDE / NEWER, (a_day_ago, a_day_ago))
+    assert update.waiting(root) is None
+
+
+def test_a_version_on_trial_whose_doctor_fails_itself_is_not_tried_again(tmp_path, monkeypatch):
+    """A doctor that raises measures nothing, as the relay out of reach does, but says something of
+    the version: its trial ends ``TRIED`` with no mark of the relay, so it is never taken again,
+    where one marked would be held and set aside again every day."""
+    root = tmp_path / "share/durin"
+    monkeypatch.setenv(release.RELEASES, str(root))
+    monkeypatch.setattr(host, "LIST_SECONDS", 0.0)
+    monkeypatch.setattr(update, "TRIAL_SECONDS", 0.0)
+
+    def failed(key, service):
+        raise RuntimeError("the doctor failed itself")
+
+    monkeypatch.setattr(doctor, "check", failed)
+    arguments = SimpleNamespace(token_file=tmp_path / "key", home=tmp_path / "home")
+    with pytest.raises(SystemExit) as end:
+        host._trial(arguments, 5)
+    assert end.value.code == host.TRIED
+    assert not (root / release.UNREACHED / __version__).exists()

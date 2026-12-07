@@ -6,7 +6,9 @@ code, so that an agent reads what to do next from the code alone:
 - 11 ``addresses``: the website's document names this durin outdated (``durin.rosadelmar.site``), or
   ``held``: the relay refuses it as outdated: update it (``host.UPDATE``, ``durin update``),
   and where that says it cannot, reinstall the newest by the website's one line that keeps the
-  computer's key (``host.updated_by``, ``site.reinstall``), never pair it again;
+  computer's key (``host.updated_by``, ``site.reinstall``), never pair it again; where its person
+  turned its updates off (``durin.rosadelmar.update.off``), it says so, since its host then waits
+  for that update and serves nothing meanwhile;
 - 12 ``key``: the computer has no key (``durin.rosadelmar.pair``);
 - 13 ``held``: the relay refuses the key, with its reason (``durin.computer.host.why``): pair again;
 - 15 ``service``: no service of the person's serves (``durin.computer.service``: systemd's on Linux,
@@ -43,7 +45,7 @@ from durin import __version__
 from durin import _json as json
 from durin.computer import awake, host
 from durin.harness import harnesses
-from durin.rosadelmar import site
+from durin.rosadelmar import site, update
 from durin.rosadelmar.pair import KEY
 from durin.rosadelmar.relay import Unpaired, runs
 
@@ -104,7 +106,7 @@ def check(key: Path, service: bool = False) -> Report:
         report.fail(
             "addresses",
             ADDRESSES,
-            f"update rosadelmar: {host.updated_by(document.site)}",
+            _updating(key, document.site),
             f"rosadelmar {__version__} is older than {document.min_version}, the oldest it serves",
         )
         return report
@@ -125,7 +127,7 @@ def check(key: Path, service: bool = False) -> Report:
             report.fail(
                 "held",
                 ADDRESSES,
-                f"update rosadelmar: {host.updated_by(document.site)}",
+                _updating(key, document.site),
                 host.why(str(refused)),
             )
         else:
@@ -220,16 +222,36 @@ def stood(harness: harnesses.Harness, said: harnesses.Checked) -> str:
     return f"works: {name}\nmodels: {models}"
 
 
+def _updating(key: Path, page: str) -> str:
+    """What an outdated durin does next (``host.updated_by``), and, where its person turned its
+    updates off, that its service will not do it alone."""
+    action = f"update rosadelmar: {host.updated_by(page)}"
+    if update.off(key):
+        action += (
+            "; this computer's updates are off (`rosadelmar update on`), so its service waits "
+            "for that and serves nothing meanwhile"
+        )
+    return action
+
+
 def measured(key: Path) -> int | None:
     """How far this computer stands as its service (``Report.reach``), which a version on trial
     reaches again (``durin.rosadelmar.update``); none while the relay is out of reach, or where the
     doctor itself failed, which says nothing of a version."""
+    return reading(key)[0]
+
+
+def reading(key: Path) -> tuple[int | None, bool]:
+    """How far this computer stands as its service (``measured``), and whether that is none because
+    the relay was out of reach, as against a doctor that itself failed, which a version on trial
+    is set aside for as for any failure (``durin.rosadelmar.release.unreached``)."""
     try:
         report = check(key, True)
     except Exception:  # noqa: BLE001 - a doctor that fails measures nothing, and stops nothing
         traceback.print_exc()
-        return None
-    return None if report.code == UNREACHED else report.reach
+        return None, False
+    unreached = report.code == UNREACHED
+    return (None if unreached else report.reach), unreached
 
 
 def printed(report: Report) -> None:
@@ -260,7 +282,17 @@ def main(argv: list[str] | None = None) -> None:
     sys.exit(report.code)
 
 
-__all__ = ["CHECKS", "CONNECTED", "Report", "check", "main", "measured", "printed", "stood"]
+__all__ = [
+    "CHECKS",
+    "CONNECTED",
+    "Report",
+    "check",
+    "main",
+    "measured",
+    "printed",
+    "reading",
+    "stood",
+]
 
 
 if __name__ == "__main__":

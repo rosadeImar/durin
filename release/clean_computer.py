@@ -41,7 +41,9 @@ and site with a key no one paired (``serving``, ``doctor``, ``by_code`` and ``by
   (``uninstalled``), last, since it removes the interpreter the check runs on.
 
 A Durin updating itself into a release is not shown here, since its host lays only what a key of
-its own ``release.KEYS`` signed, which no runner holds: ``tests/test_durin_update.py`` tests it.
+its own ``release.KEYS`` signed, which no runner holds: ``tests/test_durin_update.py`` tests that,
+and a release's ``release/updated_computer.py`` lays the build by everyone's update, its entry
+alone, and holds that it keeps itself.
 
 Each step is a line of JSON on stdout and in the job's summary (``GITHUB_STEP_SUMMARY``).
 """

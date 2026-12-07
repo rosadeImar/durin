@@ -5,8 +5,9 @@ reason), 15 turn serving on, 18 add a harness that works; and how each harness s
 the computer is kept awake while it holds a session, are said, but stop nothing and set no code. And
 serving is the person's own
 service (``durin.computer.service``), a systemd user unit on Linux and a LaunchAgent on a Mac, which
-starts again after an end in error but not after a refused key or an outdated durin, which ask
-the person for something. The website, the relay, the logins and the Keychain are stand-ins."""
+starts again after an end in error, an outdated durin's among them, but not after a refused key,
+which asks the person to pair again. The website, the relay, the logins and the Keychain are
+stand-ins."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import pytest
 from durin import _json as json
 from durin.computer import awake, cli, doctor, host, service
 from durin.harness import harnesses
-from durin.rosadelmar import site
+from durin.rosadelmar import site, update
 from durin.rosadelmar.relay import Unpaired
 
 KEY = "rdmc_" + "k" * 43
@@ -151,6 +152,24 @@ def test_an_outdated_durin_is_told_to_update_first(computer, monkeypatch):
     assert "pair" not in report.failed["action"]
 
 
+def test_an_outdated_durin_whose_updates_are_off_is_told_its_service_waits_for_its_person(
+    computer, monkeypatch
+):
+    """A floor raised over a computer whose updates are off ended its host for good, and nothing
+    said why it stayed down."""
+    key = computer
+    monkeypatch.setattr(
+        site,
+        "fetch",
+        lambda origin, **_: site.Document("https://app.test", "wss://relay.test", "999.0.0"),
+    )
+    assert "updates are off" not in doctor.check(key).failed["action"]
+    update.turn(key, False)
+    report = doctor.check(key)
+    assert report.code == doctor.ADDRESSES and host.UPDATE in report.failed["action"]
+    assert "updates are off (`rosadelmar update on`)" in report.failed["action"]
+
+
 def test_a_computer_with_no_key_is_told_to_pair(computer):
     key = computer
     key.unlink()
@@ -221,7 +240,7 @@ def test_on_linux_a_computer_whose_serving_is_no_service_is_told_to_turn_it_on(
     assert doctor.check(key, service=True).code == 0
 
 
-def test_the_unit_runs_this_durins_host_and_does_not_restart_on_what_asks_the_person(
+def test_the_unit_runs_this_durins_host_and_does_not_restart_on_a_refused_key(
     monkeypatch,
 ):
     """A durin laid among the releases serves through their launcher, which serves a version on
@@ -230,7 +249,7 @@ def test_the_unit_runs_this_durins_host_and_does_not_restart_on_what_asks_the_pe
     monkeypatch.setattr(service.release, "laid", lambda: False)
     text = service.unit(service.program())
     assert f"ExecStart={sys.executable} -m durin.computer.host $DURIN_ARGUMENTS" in text
-    assert f"RestartPreventExitStatus={host.UNPAIRED} {host.OUTDATED}" in text
+    assert f"RestartPreventExitStatus={host.UNPAIRED}\n" in text
     assert "Restart=on-failure" in text and "WantedBy=default.target" in text
     monkeypatch.setattr(service.release, "laid", lambda: True)
     launcher = service.release.ROOT / service.release.LAUNCHER
@@ -260,14 +279,15 @@ def test_an_update_writes_the_unit_an_older_durin_wrote_as_it_is_now(tmp_path, m
 
 
 @pytest.mark.parametrize(
-    ("ended", "agent_ended"), [(0, 0), (1, 1), (host.UNPAIRED, 0), (host.OUTDATED, 0)]
+    ("ended", "agent_ended"), [(0, 0), (1, 1), (host.UNPAIRED, 0), (host.OUTDATED, host.OUTDATED)]
 )
 def test_a_macs_agent_ends_in_error_only_where_its_host_did_not_ask_its_person(
     monkeypatch, ended, agent_ended
 ):
     """launchd starts a Mac's agent again after any end in error and cannot be told which: so it
     serves through ``durin service serve``, which ends with 0 where the host ended asking its
-    person for something (a refused key, an outdated durin), and otherwise as the host ended.
+    person to pair again (a refused key), and otherwise as the host ended: an outdated durin, which
+    a floor ended with its updates off, is started again, to read the floor again.
     Its program is the package's ``durin``, the name macOS lists it by in Login Items."""
     monkeypatch.setattr(service, "MAC", True)
     monkeypatch.setattr(service.release, "laid", lambda: False)
@@ -505,6 +525,23 @@ def test_update_by_hand_tries_the_release_the_computer_takes_or_says_how_else_to
     active.append(False)
     assert update() == 0 and "mid-turn here" not in capsys.readouterr().out
     assert again == [True, True] and cli.release.trial(root)[0] == "99.0.0"
+    # A host the floor rose over that still serves holds its turns, as any running host does: the
+    # website's document says nothing of whether it serves.
+    (root / cli.release.TRYING).unlink()
+    active.append(True)
+    monkeypatch.setattr(
+        site,
+        "fetch",
+        lambda origin, **_: site.Document("https://app.test", "wss://relay.test", "999.0.0"),
+    )
+    assert update() == 0 and "once no agent is mid-turn" in capsys.readouterr().out
+    assert again == [True, True] and cli.release.trial(root) is None
+    # A host the floor ended waits for its service to start it again, active and holding nothing,
+    # and says so: the release is tried at once, and no turn is said cut.
+    (runs / host.FLOORED).touch()
+    assert host.floored(runs)
+    assert update() == 0 and "mid-turn" not in capsys.readouterr().out
+    assert again == [True, True, True] and cli.release.trial(root) == ("99.0.0", 0)
     # The relay out of reach: nothing is put on trial against a reading of it.
     monkeypatch.setattr(cli.doctor, "measured", lambda key: None)
     (root / cli.release.TRYING).unlink()
