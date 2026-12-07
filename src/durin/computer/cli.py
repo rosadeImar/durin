@@ -27,6 +27,9 @@ Mac and on Linux:
   the relay whose newest release is signed by no key it carries; ``on``
   and ``off`` turn the host's own updates on and off: off, its host neither asks for one nor tries
   one this command laid, which ``--now`` and a version on trial do whatever they say;
+- ``durin sandbox [on|off]``: where each harness's agents run here (``durin.computer.sandbox``),
+  in the sandbox or outside it, and why; ``on`` and ``off`` turn the sandbox on and off, from each
+  agent's next turn and job;
 - ``durin doctor``, ``durin pair``, ``durin service on|off|status`` and ``durin host ARGS...``:
   each its module's (``durin.computer.doctor``, ``durin.rosadelmar.pair``,
   ``durin.computer.service``, ``durin.computer.host``), with its words: the last is how a run's
@@ -48,7 +51,7 @@ import time
 from pathlib import Path
 
 from durin import _json as json
-from durin.computer import doctor, host, service
+from durin.computer import doctor, host, sandbox, service
 from durin.harness import harnesses
 from durin.rosadelmar import pair, release, site, update
 from durin.rosadelmar.relay import Unpaired
@@ -159,7 +162,7 @@ def harness(arguments: argparse.Namespace) -> int:
         added, said = harnesses.add(arguments.word, command, yes=arguments.yes)
         print(f"rosadelmar: {added.word} is added\n{doctor.stood(added, said)}", flush=True)
         return 0 if said.why is None else doctor.UNRUNNABLE
-    here = [(each, harnesses.check(each)) for each in harnesses.added()]
+    here = [(each, harnesses.check(each, sandbox.fence(each))) for each in harnesses.added()]
     if arguments.json:
         for each, said in here:
             row = {"word": each.word, "works": said.why is None, "why": said.why}
@@ -178,6 +181,18 @@ def status(arguments: argparse.Namespace) -> int:
     report = doctor.check(pair.KEY.expanduser(), True)
     _said(report, arguments.json, service=service.status())
     return report.code
+
+
+def sandboxed(arguments: argparse.Namespace) -> int:
+    """This computer's sandbox turned on or off, then where each harness's agents run here."""
+    if arguments.switch is not None:
+        sandbox.turn(arguments.switch == "on")
+        print(
+            f"rosadelmar: this computer's sandbox: {arguments.switch}, from each agent's next turn"
+        )
+    for each in harnesses.added():
+        print(f"{each.word}: its agents run {sandbox.said(each)}")
+    return 0
 
 
 def updated(arguments: argparse.Namespace) -> int:
@@ -342,6 +357,16 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         help="try it now, cutting every turn under way, whose agent is told so",
     )
     updating.set_defaults(json=False)
+    fencing = verbs.add_parser(
+        "sandbox",
+        help="where your agents run here, in the sandbox or not, or turn it on|off",
+        description="Where your agents run here: in the sandbox, which lets an agent and its work "
+        "read nothing of your home but its run's folders, its harness and its login, or outside "
+        f"it. on|off turns the sandbox on or off. To let them read a folder more, put it on a line "
+        f"of {pair.KEY.parent / sandbox.READS}.",
+    )
+    fencing.add_argument("switch", nargs="?", choices=["on", "off"])
+    fencing.set_defaults(json=False)
     has = verbs.add_parser(
         "harness",
         help="the programs your agents run on here: list them, add WORD, remove WORD",
@@ -363,7 +388,13 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
     arguments = parser.parse_args(given)
     if arguments.verb == "harness" and arguments.act and not arguments.word:
         parser.error("give its word: claude, codex, cursor, opencode, any other")
-    run = {"setup": setup, "status": status, "update": updated, "harness": harness}[arguments.verb]
+    run = {
+        "setup": setup,
+        "status": status,
+        "update": updated,
+        "harness": harness,
+        "sandbox": sandboxed,
+    }[arguments.verb]
     try:
         code = run(arguments)
     except (pair.Ended, Unpaired, OSError, ValueError, subprocess.CalledProcessError) as error:
@@ -378,7 +409,7 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
     sys.exit(code)
 
 
-__all__ = ["harness", "main", "notice", "paired", "setup", "status", "updated"]
+__all__ = ["harness", "main", "notice", "paired", "sandboxed", "setup", "status", "updated"]
 
 
 if __name__ == "__main__":

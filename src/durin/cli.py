@@ -29,6 +29,9 @@
         where this computer stands, and its service's own verbs, as `--help` of each says
     rosadelmar computer harness [add WORD [-- COMMAND...] | remove WORD]
         the programs this computer's agents run on, each with its models, one added or removed
+    rosadelmar computer sandbox [on|off]
+        where each program's agents run here, in the sandbox that keeps them to their run's
+        folders of your home or outside it, and the sandbox turned on or off
     rosadelmar computer list | pair --user-code CODE | revoke --id ID
         the site's `computer` tool, as any tool
     rosadelmar update [--now] [on|off]
@@ -819,7 +822,7 @@ class Relay:
 # other `computer` call is the site's `computer` tool (`computer list`, `pair --user-code CODE`,
 # `revoke --id ID`). durin's own `pair` is no verb here: `computer pair` is the tool's, and
 # `computer setup` pairs wherever this computer keeps no key.
-DURIN_VERBS = ("setup", "status", "doctor", "service", "harness")
+DURIN_VERBS = ("setup", "status", "doctor", "service", "harness", "sandbox")
 
 
 def computer(argv: list[str]) -> int:
@@ -1136,8 +1139,8 @@ def main(argv: list[str]) -> int:
         return uninstall(argv[1:])
     if argv[0] == "upload":
         return upload(argv[1:])
-    # `computer setup|status|doctor|service|harness` are durin's; `computer NAME=VALUE…` is the
-    # tool's, as any tool.
+    # `computer setup|status|doctor|service|harness|sandbox` are durin's; `computer NAME=VALUE…`
+    # is the tool's, as any tool.
     if argv[0] == "computer" and argv[1:2] and argv[1] in DURIN_VERBS:
         return computer(argv[1:])
     tools = {tool["name"]: tool for tool in mcp("tools/list", {})["tools"]}

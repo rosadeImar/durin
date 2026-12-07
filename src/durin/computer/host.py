@@ -151,7 +151,7 @@ from websockets.exceptions import InvalidStatus
 
 from durin import __version__
 from durin import _json as json
-from durin.computer import awake, carriage, erofs, setups
+from durin.computer import awake, carriage, erofs, sandbox, setups
 from durin.harness import harnesses
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
@@ -166,7 +166,7 @@ from durin.rosadelmar.relay import (
     runs,
     timed,
 )
-from durin.session import jobs, lab_cli, mask, session_mcp, session_program
+from durin.session import isolation, jobs, lab_cli, mask, session_mcp, session_program
 from durin.session.clone import ENVIRONMENT
 from durin.session.frames import BEFORE_UP, Frames, decoded, encoded, lab_git, up_files
 from durin.session.session_program import SENT, Message, Provider, Session, below, system_path
@@ -800,6 +800,19 @@ def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | 
     return None
 
 
+def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None:
+    """What a lab that is not walled reaches of its person's home here (``sandbox``): its run's
+    folder, which it writes, and the cache, beside what every agent of its harness reaches; None
+    where it runs in no sandbox."""
+    lab = session.lab
+    if lab is None or lab.walled or session.harness is None:
+        return None
+    harness = harnesses.named(session.harness)
+    if harness is None:
+        return None
+    return sandbox.fence(harness, writable=(root,), readable=(store.root,))
+
+
 def _unready(named: str | None, row: setups.Setup | None) -> str | None:
     """Why a lab cannot start here that its first turn would not say, or None: the setup it names
     not among this computer's, or its harness not starting as it was last started (``Setup.why``),
@@ -809,7 +822,7 @@ def _unready(named: str | None, row: setups.Setup | None) -> str | None:
     if row is None or row.why is None:
         return None
     harness = harnesses.named(row.harness)
-    why = row.why if harness is None else harnesses.check(harness).why
+    why = row.why if harness is None else harnesses.check(harness, sandbox.fence(harness)).why
     # `rosadelmar computer harness` on its computer says the same, and what to do.
     return None if why is None else f"{row.name}: {why}."
 
@@ -1530,11 +1543,17 @@ async def _serve(
     sender = _Sender(session, root, opened.get("held"), opened.get("up", BEFORE_UP))
     sending = asyncio.Lock()
     over = asyncio.Event()
+
     # A lab's work that runs here (`durin.session.jobs`): its jobs, whose large files' bytes are
     # found in its cache too, and fetched into it where its run sends them, and what it kept of
     # them when this computer last stopped, which goes up again.
+    def fence() -> isolation.Fence | None:
+        return _fence(session, root, store)
+
     runs = (
-        None if session.lab is None else jobs.Runs(session, root, frames.send, sender.mask, store)
+        None
+        if session.lab is None
+        else jobs.Runs(session, root, frames.send, sender.mask, store, fence)
     )
     if runs is not None and not fresh:
         await runs.resume()
@@ -1680,6 +1699,7 @@ async def _serve(
                 wake=wake if opened["wakes"] else None,
                 again=again,
                 wall=wall,
+                fence=fence,
             )
         except Exception as error:
             why = f"{type(error).__name__}: {error}"
@@ -2057,7 +2077,9 @@ async def _listing(arguments: argparse.Namespace) -> None:
 
 
 def _checked() -> tuple[tuple[setups.Setup, ...], list[dict[str, Any]]]:
-    return setups.persons([(each, harnesses.check(each)) for each in harnesses.added()])
+    return setups.persons(
+        [(each, harnesses.check(each, sandbox.fence(each))) for each in harnesses.added()]
+    )
 
 
 async def _listed(

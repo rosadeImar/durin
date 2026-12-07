@@ -23,7 +23,7 @@ from support import scripted_harness
 from support import scripted_messages_server as messages
 
 from durin.harness import adapter, harnesses
-from durin.session import session_program
+from durin.session import isolation, session_program
 
 AGENTS = [
     {"id": "claude-acp", "name": "Claude Agent", "version": "1", "distribution": {}},
@@ -128,16 +128,37 @@ def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(script
     assert mine.program.command == "mine" and said.models == ("one",)
 
 
+def test_the_doctor_starts_a_harness_in_a_home_like_its_labs(
+    scripted, tmp_path, monkeypatch, sandbox
+):
+    """The doctor starts a harness in a home of its own that shows of its person's only what its
+    fence lets it reach, as a lab's turn has, so that it meets what a lab meets: started in its
+    person's own home, Claude Code in a Mac's sandbox was refused a cache there that no lab's turn
+    asks for (7 December 2026)."""
+    person = tmp_path / "person"
+    for name in ("login", "papers"):
+        (person / name).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(person))
+    seen = tmp_path / "seen"
+    start = ("/bin/sh", "-c", f'ls -A "$HOME" > {seen}; exec {scripted}')
+    harness = harnesses.Harness("mine", "mine", "1", None, start, os.environ["PATH"])
+    fence = isolation.Fence(home=person, readable=(), writable=(person / "login",))
+    said = harnesses.check(harness, fence)
+    assert said.why is None, said
+    assert seen.read_text().split() == ["login"]
+
+
 def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
     out = harnesses.Checked("it is not signed in", "x", "1", (("web", "Browser"),), signed_out=True)
-    monkeypatch.setattr(harnesses, "check", lambda harness: out)
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: out)
     _, said = harnesses.add("mine", (sys.executable,), yes=True)
     assert said.sign_in == (("web", "Browser"),) and len(harnesses.added()) == 1
 
 
 def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_path, monkeypatch):
     """An agent is granted everything it asks, so Claude Code is opened with none of its person's
-    settings and no server but those its client gives it, and Codex on a folder of its own that
+    settings and no server but those its client gives it, on a folder of its own that holds nothing
+    of theirs, its login found where its person signed in, and Codex on a folder of its own that
     holds its person's login alone, at the model and effort it runs at; found by the name a harness
     says of itself. Hermes, whose sessions of one folder share one program, has a folder of its own
     that links its person's."""
@@ -154,7 +175,9 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     meta = json.loads(command[command.index("--meta") + 1])
     assert meta["claudeCode"]["options"] == {"settingSources": [], "strictMcpConfig": True}
     assert command[command.index("--model") + 1] == "claude-haiku-5-5"
-    assert environment["CLAUDE_CONFIG_DIR"] == str(tmp_path / ".claude")
+    own = Path(environment["CLAUDE_CONFIG_DIR"])
+    assert own.is_relative_to(tmp_path / "a") and not any(own.iterdir())
+    assert environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == ""
     codex = harnesses.Harness(
         "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
     )
@@ -185,7 +208,7 @@ def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path
     is told only that it is signed out."""
     monkeypatch.setenv("HOME", str(tmp_path))
     out = harnesses.Checked("it refuses: Authentication required", signed_out=True)
-    monkeypatch.setattr(harnesses, "_started", lambda harness: out)
+    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None: out)
     codex = harnesses.Harness(
         "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
     )
@@ -196,23 +219,45 @@ def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path
     assert harnesses.check(codex) == out
 
 
-def test_a_codex_lab_begun_in_its_persons_folder_goes_on_with_its_thread(tmp_path, monkeypatch):
-    """A lab whose thread Codex began in its person's folder, before its session had one of its
-    own, goes on with it from its own: its harness finds it there, and it is still theirs."""
+THREAD = "019af0aa-0000-7000-8000-000000000001"
+
+
+@pytest.mark.parametrize(
+    ("word", "package", "model", "theirs", "thread"),
+    [
+        (
+            "codex",
+            "@agentclientprotocol/codex-acp",
+            "gpt-6-luna",
+            ".codex",
+            f"sessions/2026/12/03/rollout-2026-12-03T10-00-00-{THREAD}.jsonl",
+        ),
+        (
+            "claude",
+            "@agentclientprotocol/claude-agent-acp",
+            "claude-haiku-5-5",
+            ".claude",
+            f"projects/-home-person-durin-runs-r-lab/{THREAD}.jsonl",
+        ),
+    ],
+    ids=["codex", "claude"],
+)
+def test_a_lab_begun_in_its_persons_folder_goes_on_with_its_thread(
+    tmp_path, monkeypatch, word, package, model, theirs, thread
+):
+    """A lab whose thread its harness began in its person's folder, before its session had one of
+    its own, goes on with it from its own: its harness finds it there, and it is still theirs."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    thread = "019af0aa-0000-7000-8000-000000000001"
-    rollout = Path("sessions/2026/12/03") / f"rollout-2026-12-03T10-00-00-{thread}.jsonl"
-    (tmp_path / ".codex" / rollout).parent.mkdir(parents=True)
-    (tmp_path / ".codex" / rollout).write_text("{}\n")
+    (tmp_path / theirs / thread).parent.mkdir(parents=True)
+    (tmp_path / theirs / thread).write_text("{}\n")
     directory = tmp_path / "session"
     directory.mkdir()
-    (directory / "events.jsonl").write_text(json.dumps({"type": "thread", "id": thread}) + "\n")
-    codex = harnesses.Harness(
-        "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
-    )
+    (directory / "events.jsonl").write_text(json.dumps({"type": "thread", "id": THREAD}) + "\n")
+    harness = harnesses.Harness(word, package, "1", f"{word}-acp", ("/x",), "/bin")
     for _ in range(2):
-        _, environment, _ = harnesses.start(codex, "gpt-6-luna", None, directory)
-    assert (Path(environment["CODEX_HOME"]) / rollout).samefile(tmp_path / ".codex" / rollout)
+        _, environment, _ = harnesses.start(harness, model, None, directory)
+    own = Path(environment[harnesses.facts(word).own["variable"]])
+    assert (own / thread).samefile(tmp_path / theirs / thread)
 
 
 def test_a_labs_home_shows_its_persons_but_their_shells_files(tmp_path, monkeypatch):
@@ -237,15 +282,12 @@ def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
     assert harnesses.chat({"PATH": "/bin"}) is None
 
 
-@pytest.mark.parametrize("model", ["mine:one", "mine:"], ids=["a model", "its own default"])
-def test_a_lab_on_an_added_harness_runs_and_goes_on_with_its_thread(
-    scripted, tmp_path, monkeypatch, model
-):
-    """A lab on a person's computer runs the harness they added by its word, one no release of ours
-    knows: at the model its run names, or its own default, its wake goes on with its thread, and
-    every reader reads its record by the word its command says."""
+def _added(scripted, tmp_path, monkeypatch, model, fence=None):
+    """A lab of two turns on a harness its person added by its word, one no release of ours
+    knows, its turns within ``fence`` where one is given: its record, what its model was asked,
+    and its session's folder."""
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
-    (tmp_path / "person").mkdir()
+    (tmp_path / "person").mkdir(exist_ok=True)
     mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True)
     directory = tmp_path / "session"
     for name in ("lab", "client"):
@@ -277,15 +319,48 @@ def test_a_lab_on_an_added_harness_runs_and_goes_on_with_its_thread(
             return next(wakes)
 
         session_program.write_texts(session)
-        record = session_program.record(
-            session, asyncio.run(session_program.turns(session, wake=wake))
+        ended = asyncio.run(
+            session_program.turns(
+                session, wake=wake, fence=None if fence is None else lambda: fence
+            )
         )
+        return session_program.record(session, ended), server.requests, directory
+
+
+@pytest.mark.parametrize("model", ["mine:one", "mine:"], ids=["a model", "its own default"])
+def test_a_lab_on_an_added_harness_runs_and_goes_on_with_its_thread(
+    scripted, tmp_path, monkeypatch, model
+):
+    """A lab on a person's computer runs the harness they added by its word: at the model its run
+    names, or its own default, its wake goes on with its thread, and every reader reads its record
+    by the word its command says."""
+    record, requests, directory = _added(scripted, tmp_path, monkeypatch, model)
     assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
     assert record.text.count("Rested.") == 2
-    assert len(server.requests) == 2
+    assert len(requests) == 2
     program = adapter.at(directory)
     assert program is adapter.harness("mine") and program.thread_of(directory)
     assert len(program.rollouts(directory)) == 1
+
+
+def test_a_labs_turns_run_within_its_fence_in_a_home_of_only_what_it_reaches(
+    scripted, tmp_path, monkeypatch, sandbox
+):
+    """Each turn of a lab on its person's computer runs within the fence its host gives it as the
+    turn starts (`durin.computer.sandbox`), in a home that shows of its person's only what the fence
+    lets it reach, so that its harness finds its login and nothing else of theirs is there."""
+    person = tmp_path / "person"
+    for name in ("login", "papers"):
+        (person / name).mkdir(parents=True)
+    fence = isolation.Fence(
+        home=person, readable=(Path(sys.executable).parent,), writable=(person / "login",)
+    )
+    record, requests, directory = _added(scripted, tmp_path, monkeypatch, "mine:one", fence)
+    assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
+    assert len(requests) == 2
+    assert len(list(sandbox.iterdir())) == 2
+    home = directory / "tmp" / "home"
+    assert sorted(entry.name for entry in home.iterdir() if entry.is_symlink()) == ["login"]
 
 
 def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_path, monkeypatch):

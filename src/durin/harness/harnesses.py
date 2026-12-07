@@ -48,6 +48,7 @@ from typing import Any
 from durin import __version__
 from durin import _json as json
 from durin.harness import acp, acp_client, adapter
+from durin.session import isolation
 
 ROOT = Path("~/.local/share/durin/harnesses")
 REGISTRY = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
@@ -94,7 +95,8 @@ class Facts:
     where the session names none, ``{session}``, the session's own folder, or ``~``, and a table is
     given as JSON); a program of the person's own a variable names to it (``runs``); a folder of
     the session's own a variable names, which links the person's (``own``: ``_own``), and what it
-    says, signed out, where they lack an entry it links (its ``lacking``: ``check``);
+    says, signed out, where they lack an entry it links (its ``lacking``: ``check``); what of its
+    person's home its login is, which a sandbox lets it read and write (``login``: ``reach``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); and whether the models
     it lists are all it takes (``whole``)."""
@@ -110,6 +112,7 @@ class Facts:
     env: Mapping[str, Any] = field(default_factory=dict)
     runs: Mapping[str, str] = field(default_factory=dict)
     own: Mapping[str, Any] | None = None
+    login: tuple[str, ...] | None = None
     fails: str | None = None
     failing: Mapping[str, Any] | None = None
     whole: bool = True
@@ -121,7 +124,9 @@ def known() -> tuple[Facts, ...]:
     found = []
     for path in sorted(Path(str(resources.files("durin.harness") / "facts")).glob("*.toml")):
         table = tomllib.loads(path.read_text(encoding="utf-8"))
-        lists = {name: tuple(table[name]) for name in ("names", "ids", "serve") if name in table}
+        lists = {
+            name: tuple(table[name]) for name in ("names", "ids", "serve", "login") if name in table
+        }
         found.append(Facts(**{**table, **lists}))
     return tuple(found)
 
@@ -231,11 +236,47 @@ def _path(harness: Harness) -> str:
     return os.pathsep.join((harness.path, str(Path.home() / ".local/bin")))
 
 
-def check(harness: Harness) -> Checked:
-    """Start ``harness`` in an empty folder, as a lab of it starts, and open a session, with no
+def reach(harness: Harness) -> tuple[tuple[Path, ...], tuple[Path, ...]] | None:
+    """What of its person's home an agent of ``harness`` reaches in a sandbox
+    (``isolation.Fence``): to read, the folder of Durin's own harnesses and their Node (``ROOT``'s),
+    the installation of each program its start and its facts name, and each folder of its PATH;
+    to read and write, its login. None where its facts do not say what its login is: it runs in no
+    sandbox, which would keep its login from it."""
+    held, home = harness.facts, Path.home()
+    if held is None or held.login is None:
+        return None
+    runs = (shutil.which(command, path=_path(harness)) for command in held.runs.values())
+    programs = [Path(word) for word in (*harness.start, *runs) if word and os.path.isabs(word)]
+    readable = (
+        ROOT.expanduser().parent,
+        *(_installation(program) for program in programs if program.exists()),
+        *(
+            Path(folder)
+            for folder in _path(harness).split(os.pathsep)
+            if folder and Path(folder).is_relative_to(home)
+        ),
+    )
+    return tuple(dict.fromkeys(readable)), tuple(Path(path).expanduser() for path in held.login)
+
+
+def _installation(program: Path) -> Path:
+    """Where a program is installed, links resolved: the nearest folder above it that is a Node
+    package (its ``package.json``), whose files it loads, else its own folder; the program alone
+    where that would be its person's home or a folder above it."""
+    resolved, home = program.resolve(), Path.home().resolve()
+    folder = next(
+        (above for above in resolved.parents if (above / "package.json").is_file()),
+        resolved.parent,
+    )
+    return resolved if home.is_relative_to(folder) else folder
+
+
+def check(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
+    """Start ``harness`` in an empty folder and a home of its own, as a lab of it starts, within
+    ``fence`` where given, so that it meets what a lab of it meets, and open a session, with no
     model call: signed out where its person lacks an entry its own folder links, saying what its
     facts say of that (``own``'s ``lacking``), which its sign-in alone may not mend."""
-    said, held = _started(harness), harness.facts
+    said, held = _started(harness, fence), harness.facts
     if not said.signed_out or held is None or held.own is None or "lacking" not in held.own:
         return said
     theirs = Path(held.own["from"]).expanduser()
@@ -244,23 +285,27 @@ def check(harness: Harness) -> Checked:
     return dataclasses.replace(said, why=f"{said.why}; {held.own['lacking']}")
 
 
-def _started(harness: Harness) -> Checked:
-    """``harness`` started in an empty folder, as a lab of it starts, a session opened."""
+def _started(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
+    """``harness`` started in an empty folder and a home of its own, as a lab of it starts, a
+    session opened."""
     held = harness.facts
     with tempfile.TemporaryDirectory(prefix="durin-harness-") as folder:
-        empty = Path(folder) / "empty"
+        empty, own_home = Path(folder) / "empty", Path(folder) / "home"
         empty.mkdir()
+        own_home.mkdir()
+        home(own_home, fence)
         environment = {
             **os.environ,
             "PATH": _path(harness),
-            # A temporary folder of its own, as a lab has (``session_program.shell``).
+            # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
             **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
+            "HOME": str(own_home),
             **_environment(harness, held, session=folder),
             **_own(held, Path(folder) / "own"),
         }
         try:
             process = subprocess.Popen(
-                harness.start,
+                isolation.fenced(harness.start, fence),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -616,16 +661,20 @@ def chat(environ: Mapping[str, str]) -> str | None:
 # A lab's one launch.
 
 
-def home(directory: Path) -> None:
+def home(directory: Path, fence: isolation.Fence | None = None) -> None:
     """The lab's home at ``directory`` shows its person's: a link to each entry of theirs it does
     not hold itself, but their shell's startup files, so that a harness finds its login where its
-    person signed in. On a Mac, its ``Library`` is a folder whose entries are links, since the
-    keychains are one already (``session_program.keychains``)."""
+    person signed in; within a ``fence``, only each that holds what it lets the lab reach, so that
+    nothing else of theirs is there to be refused. On a Mac, its ``Library`` is a folder whose
+    entries are links, since the keychains are one already (``session_program.keychains``)."""
+    reached = None if fence is None else (*fence.readable, *fence.writable)
 
     def shown(theirs: Path, ours: Path) -> None:
         for entry in theirs.iterdir():
             here = ours / entry.name
             if entry.name in STARTUP and theirs == Path.home():
+                continue
+            if reached is not None and not any(path.is_relative_to(entry) for path in reached):
                 continue
             if entry.name == "Library" and sys.platform == "darwin" and theirs == Path.home():
                 here.mkdir(exist_ok=True)

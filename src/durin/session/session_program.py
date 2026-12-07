@@ -36,7 +36,15 @@ import durin
 from durin import _json as json
 from durin.harness import adapter
 from durin.session import lab_cli
-from durin.session.isolation import FIRST, GRACE_SECONDS, SCORE, launch_process, stop_process
+from durin.session.isolation import (
+    FIRST,
+    GRACE_SECONDS,
+    SCORE,
+    Fence,
+    fenced,
+    launch_process,
+    stop_process,
+)
 from durin.session.reading import jsonl_gained, jsonl_records
 
 if TYPE_CHECKING:
@@ -671,7 +679,9 @@ def proxy_environment() -> dict[str, str]:
     }
 
 
-def one_launch(session: Session, program: adapter.Adapter) -> tuple[list[str], dict[str, str]]:
+def one_launch(
+    session: Session, program: adapter.Adapter, fence: Fence | None = None
+) -> tuple[list[str], dict[str, str]]:
     """The one launch of a lab's ``program``: the command its record starts it with, headless and
     with no approval prompts, at the model and effort its session names where it names them, the
     harness this computer has (``adapter.found``) where its command stands in it, its first word
@@ -679,7 +689,8 @@ def one_launch(session: Session, program: adapter.Adapter) -> tuple[list[str], d
     with, its lab's shell's (``shell``: its commands on its PATH, its task's variables, the
     home whose profile keeps them), its setup's folder named by the harness's own variable
     (``Login.named``), and the variables its start sets; on a person's computer, the harness its
-    person added there (``_persons_launch``). Its working folder is its
+    person added there (``_persons_launch``), its home showing what its ``fence`` lets it reach of
+    theirs. Its working folder is its
     lab's folder (``_turn``) and its charter and brief are its first message (``turns``): nothing
     else of ours. A setup that names no folder runs on a folder of the session's own that its
     record lays to call the provider this process's environment names (``provided``), as a
@@ -690,7 +701,7 @@ def one_launch(session: Session, program: adapter.Adapter) -> tuple[list[str], d
         from durin.harness import harnesses
 
         if (harness := harnesses.named(session.harness)) is not None:
-            return _persons_launch(session, lab, harness)
+            return _persons_launch(session, lab, harness, fence)
     found = adapter.found(program)
     if found is None:
         raise RuntimeError(f"{program.name} ({program.command}) is not on this computer")
@@ -716,11 +727,11 @@ def one_launch(session: Session, program: adapter.Adapter) -> tuple[list[str], d
 
 
 def _persons_launch(
-    session: Session, lab: Lab, harness: harnesses.Harness
+    session: Session, lab: Lab, harness: harnesses.Harness, fence: Fence | None
 ) -> tuple[list[str], dict[str, str]]:
     """A lab's one launch on a person's computer: the ``harness`` its person added there
-    (``durin.harness.harnesses``), with its facts, in a home that shows its person's, its programs'
-    folders last on the lab's PATH."""
+    (``durin.harness.harnesses``), with its facts, in a home that shows its person's, or what its
+    ``fence`` lets it reach of theirs, its programs' folders last on the lab's PATH."""
     from durin.harness import harnesses
 
     command, own, path = harnesses.start(harness, session.model, session.effort, session.directory)
@@ -728,7 +739,7 @@ def _persons_launch(
         json.dumps(command, indent=2) + "\n", encoding="utf-8"
     )
     environment = {**shell(lab, session.directory), **own}
-    harnesses.home(Path(environment["HOME"]))
+    harnesses.home(Path(environment["HOME"]), fence)
     return command, {**environment, "PATH": f"{environment['PATH']}:{path}"}
 
 
@@ -739,6 +750,7 @@ async def turns(
     wake: Callable[[str | None], Awaitable[Message | None]] | None = None,
     again: Message | None = None,
     wall: Sequence[str] | None = None,
+    fence: Callable[[], Fence | None] | None = None,
 ) -> Ended:
     """Run one session's turns to their end or its deadline, and say how they ended. Its texts are
     in its folder (``write_texts``), and what it left is read by whoever runs it (``record``).
@@ -747,9 +759,10 @@ async def turns(
     walled lab's in the ``wall`` its host was given (``walled``). A
     turn's end ends the session, unless ``wake`` is given: it waits, with no model call, for what
     wakes the lab and returns the message that resumes the thread, or None when the session is
-    over. The session's clock bounds the wait. A turn ends at once once ``cut()`` returns, and
-    counts as one that exited, its partial items kept in the thread. With ``wake`` given, no
-    failed turn ends a lab. One that
+    over. A lab that is not walled runs each turn within the fence ``fence()`` gives as it starts,
+    where it gives one (``isolation``). The session's clock bounds the wait. A turn ends at once
+    once ``cut()`` returns, and counts as one that exited, its partial items kept in the thread.
+    With ``wake`` given, no failed turn ends a lab. One that
     stopped on the provider's momentary refusal, a 429 or a 5xx, goes on after a pause with the
     session's ``retry`` (or, before its thread is named, from its start), each pause in
     ``lab-retries.jsonl``. Any other failed turn is given to ``wake`` as why it failed, in its
@@ -779,7 +792,11 @@ async def turns(
     def launch(session: Session, thread: str | None) -> tuple[list[str], dict[str, str]]:
         """The command its turns run, at its session's model and effort, on ``thread`` where its
         program has named one: the same command resumes it, its prompt on stdin."""
-        command, environment = one_launch(session, program) if one else program.launch(session)
+        command, environment = (
+            one_launch(session, program, None if fence is None else fence())
+            if one
+            else program.launch(session)
+        )
         return (command if thread is None else program.resume(command, thread)), environment
 
     directory = session.directory
@@ -822,7 +839,7 @@ async def turns(
             prompt = session.prompt
         try:
             ended, outcome, unstarted = await _turn(
-                session, program, command, environment, prompt, report, cut, wall
+                session, program, command, environment, prompt, report, cut, wall, fence
             )
         finally:
             if session.lab is not None:
@@ -1012,18 +1029,18 @@ async def _turn(
     report: Path,
     cut: Callable[[], Awaitable[object]] | None,
     wall: Sequence[str] | None,
+    fence: Callable[[], Fence | None] | None = None,
 ) -> tuple[str, int, str | None]:
     """One process of the session's program from its launch to its end: how it ended, its exit
     code, and for a lab's wall that never started its program, what it said of why (``UNSTARTED``)
     with what the turn printed on its stderr. What it prints is added to the session's events and
     stderr. It runs under a tether that ends it with this process, a host killed alone too
-    (``isolation``): a lab's in the lab's
-    folder, with the session's environment alone, which on a person's computer (``Lab.walled``
-    false) is the person's own process with nothing of ours around it, so that it spends nothing of
-    its person's plan once our end counts its computer away, and on our machines is the ``wall``
-    around it (``walled``), whose room reports its use to ``report`` and is named in ``SCOPE``. A
-    turn that ``cut()`` ends, once it returns, is stopped as an expired one is, and exited, with
-    0."""
+    (``isolation``): a lab's in the lab's folder, with the session's environment alone, which on a
+    person's computer (``Lab.walled`` false) is the person's own process, within the fence
+    ``fence()`` gives where it gives one, so that it spends nothing of its person's plan once our
+    end counts its computer away, and on our machines is the ``wall`` around it (``walled``), whose
+    room reports its use to ``report`` and is named in ``SCOPE``. A turn that ``cut()`` ends, once
+    it returns, is stopped as an expired one is, and exited, with 0."""
     directory = session.directory
     stderr = directory / "stderr.log"
     # Where this turn's own lines of its stderr begin.
@@ -1033,6 +1050,8 @@ async def _turn(
         assert wall is not None, "a host given no wall rests a walled lab (durin.computer.host)"
         walled(session, program, command, report)
         command = [*wall, str(directory), "--", *command]
+    else:
+        command = fenced(command, None if fence is None else fence())
     # In its own folder, which a program that names where it runs (Claude Code) names, as who it
     # runs as, as a lab's program is: on a Mac Claude Code finds its person's login in the Keychain
     # by their user name, and with none it answers "Not logged in".

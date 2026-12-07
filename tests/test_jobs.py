@@ -19,6 +19,7 @@ import pytest
 
 from durin.computer.host import Cache
 from durin.session import jobs, mask
+from durin.session.isolation import Fence
 from durin.session.jobs import Runs
 
 DATA = os.urandom(2**20 + 1)
@@ -67,9 +68,11 @@ def _job(held: list[str]) -> dict:
     }
 
 
-def _ran(computer, job: dict, links: Callable[[list[str]], dict | None]) -> list[dict]:
+def _ran(
+    computer, job: dict, links: Callable[[list[str]], dict | None], fence: Fence | None = None
+) -> list[dict]:
     """Every frame the computer sent up of ``job``, each ``lacks`` answered with ``links``, or
-    left unanswered where it gives None."""
+    left unanswered where it gives None, run within ``fence`` where one is given."""
     up: list[dict] = []
 
     async def run() -> None:
@@ -85,7 +88,9 @@ def _ran(computer, job: dict, links: Callable[[list[str]], dict | None]) -> list
         python = SimpleNamespace(python=(Path(sys.executable).parent,))
         session = SimpleNamespace(directory=computer.directory, lab=python)
         root = computer.directory.parents[1]
-        runs = Runs(session, root, send, mask.Mask(computer.directory), computer.cache)
+        runs = Runs(
+            session, root, send, mask.Mask(computer.directory), computer.cache, lambda: fence
+        )
         await runs.handle(job)
         await asyncio.wait_for(ended.wait(), 60)
 
@@ -130,6 +135,19 @@ def test_a_large_file_comes_from_its_folder_or_its_cache_and_only_else_from_its_
     # Asked for only where the computer held it nowhere, and then kept, for every later job.
     assert asked == ([[SHA]] if where == "run" else [])
     assert computer.cache.path(SHA).is_file() == (where != "folder")
+
+
+def test_a_job_runs_within_its_labs_fence(computer, sandbox):
+    """A job runs what its lab wrote, so on a computer that fences its lab's turns it runs within
+    the same fence, which it is given as it starts (`durin.computer.sandbox`)."""
+    (computer.directory / "lab" / "model.bin").write_bytes(DATA)
+    root = computer.directory.parents[1]
+    fence = Fence(home=computer.tmp, readable=(Path(sys.executable).parent,), writable=(root,))
+    up = _ran(computer, _job([SHA]), lambda lacks: None, fence)
+    (ended,) = [frame["ended"] for frame in up if "ended" in frame]
+    assert ended["status"]["state"] == "succeeded", ended
+    (profile,) = [path.read_text() for path in sandbox.iterdir()]
+    assert f'(allow file-write* (subpath "{root.resolve()}"))' in profile
 
 
 def test_a_large_file_held_nowhere_is_refused_unasked(computer):

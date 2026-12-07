@@ -72,7 +72,7 @@ from typing import Any, Protocol
 from durin import _json as json
 from durin.session import mask as masks
 from durin.session.frames import decoded, encoded
-from durin.session.isolation import FIRST, SCORE
+from durin.session.isolation import FIRST, SCORE, Fence, fenced
 from durin.session.session_program import Session, below
 
 KIND = "job"
@@ -412,7 +412,9 @@ class Runs:
     its large files' bytes found by their SHA-256 where this computer holds them, its ``cache``
     among them, and each file a job left here that our end asks for, sent (``handle``); those it
     kept when its computer last stopped, sent again (``resume``); and, as the session ends, each it
-    holds ended and sent (``close``)."""
+    holds ended and sent (``close``). Each runs within the fence its lab's turns run in, which
+    ``fence()`` gives as it starts, where it gives one (``isolation``), since it runs what its lab
+    wrote."""
 
     def __init__(
         self,
@@ -421,8 +423,9 @@ class Runs:
         send: Callable[[Mapping[str, Any]], Awaitable[None]],
         mask: masks.Mask,
         cache: Cache | None = None,
+        fence: Callable[[], Fence | None] | None = None,
     ) -> None:
-        self.directory, self.send, self.mask = session.directory, send, mask
+        self.directory, self.send, self.mask, self.fence = session.directory, send, mask, fence
         # This computer's cache, which keeps each file once by its SHA-256, checked as it landed:
         # where a large file's bytes are when its lab's folder holds only their pointer, and where
         # one its run sends by its link is kept. A computer given none finds them in its lab's
@@ -758,8 +761,8 @@ class Runs:
         interpreter its lab's shell runs, which the job body puts first on its command's PATH, so
         that the command's ``python`` is its shell's, with its task's libraries; with its
         ``environment`` and this computer's folders where a sandbox puts its own; the lab's own
-        inputs are where its command's variables name them. On Linux it and all it starts are
-        killed first as memory runs out (``isolation.FIRST``), before its lab."""
+        inputs are where its command's variables name them; within its lab's fence. On Linux it and
+        all it starts are killed first as memory runs out (``isolation.FIRST``), before its lab."""
         environment = {
             **frame["environment"],
             "PATH": os.environ.get("PATH", os.defpath),
@@ -773,7 +776,10 @@ class Runs:
         stdout, stderr = frame["logs"]
         with (folder / stdout).open("wb") as out, (folder / stderr).open("wb") as err:
             process = subprocess.Popen(
-                [str(self.python[0] / "python"), "-I", str(source / program), *words],
+                fenced(
+                    [str(self.python[0] / "python"), "-I", str(source / program), *words],
+                    None if self.fence is None else self.fence(),
+                ),
                 cwd=source,
                 env=environment,
                 stdin=subprocess.DEVNULL,

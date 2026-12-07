@@ -10,6 +10,9 @@ mode = "agent-full-access"
 # It ends a turn its provider refused for a moment as one its model answered, Codex's error its last words, which are asked
 # again as a refusal is: after a 429, which Codex does not retry, or a 5xx it kept getting.
 fails = 'exceeded retry limit, last status: (?:429|5\d\d)\b'
+# Its login, which it reads and writes in a sandbox: its file, its lock, and the files it renames over it, and not the rest
+# of its person's folder, whose settings their own Codex runs commands from.
+login = ["~/.codex/auth.json", "~/.codex/auth.json.lock", "~/.codex/.auth-*"]
 
 # And before every error of Codex's it says that its thread failed (codex-acp 2.13.0 on Codex 0.172, which ends a 400, 403, 404,
 # 500 and 503 so in words `fails` does not name), so that its words fail the turn whatever they are. Both go once codex-acp
