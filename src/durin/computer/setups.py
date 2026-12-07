@@ -20,7 +20,9 @@ effort alone, and one that names none, a person's, every model its harness runs 
 its run deals among (``serving``). Of the rows it offers, it can run an agent on one now where its
 harness opened a session as it was last started (``Setup.why``), and it says why not for each other
 (``Setup.unready``), in words its person acts on, with whether it holds its agents in a room of
-ours (``word``): the run's machine's does, a person's computer none.
+ours (``word``): the run's machine's does, a person's computer none; and the wires whose labs its
+host serves, oldest and newest (``durin.rosadelmar.relay.LABS``, ``WIRE``), so that our end opens
+each lab at a number its computer serves.
 
 A run's own machine is a computer too: our end writes its rows for the host it starts there
 (``durin.computer.carriage.Ours``), one for each model and effort the run's credential serves, each
@@ -39,6 +41,7 @@ from typing import Any
 
 from durin import _json as json
 from durin.harness import adapter, harnesses
+from durin.rosadelmar.relay import LABS, WIRE
 
 # The name of the file of rows our end writes for its run's machine.
 FILE = "setups.toml"
@@ -166,12 +169,14 @@ def word(
     whether it holds its labs in a ``room`` of ours; and, where it holds them in none, as a
     person's does, its logical CPUs and memory (``size``), which its labs share with its person and
     are told of, since no room of ours divides it among them, and what it says of each harness its
-    person added (``harnesses``, ``persons``)."""
+    person added (``harnesses``, ``persons``); and the oldest and newest wire whose labs its host
+    serves (``wire``)."""
     offering = offered(rows)
     return {
         "setups": [row.said for row in offering],
         "unready": {row.name: why for row in offering if (why := row.unready()) is not None},
         "room": room,
+        "wire": [LABS, WIRE],
         **({} if room else {"size": size(), "harnesses": list(harnesses)}),
     }
 

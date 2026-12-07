@@ -46,15 +46,16 @@ of one run, ``Computer.relay``), each message naming its run, and the relay pace
 across its runs. The frames a session's two ends say to each other are the same either way.
 
 A computer says what setups it offers beside its presence (``durin.computer.setups.word``), one
-message, ``{"setups": [ROW, ...], "unready": {NAME: WHY}, "room": BOOL, "size": {"cores": N,
-"memory_bytes": N}}``: the rows it offers, of those each it cannot run a lab on now with why,
-whether it holds its labs in a room of ours, and, a person's, its logical CPUs and memory. It says
+message, ``{"setups": [ROW, ...], "unready": {NAME: WHY}, "room": BOOL, "wire": [OLDEST, NEWEST],
+"size": {"cores": N, "memory_bytes": N}}``: the rows it offers, of those each it cannot run a lab
+on now with why, whether it holds its labs in a room of ours, the wires whose labs its host serves
+(``LABS`` to ``WIRE``), and, a person's, its logical CPUs and memory. It says
 it as each connection opens and again as it changes (``say``): on wire 1 on each run's connection,
 and on wire 2 once, up its one connection. The relay keeps its newest word while the computer holds
 a run and tells our end each of its keys beside where the computer stands, by its person, which our
-end reads in ``offered``, ``unready``, ``room`` and ``size``: a computer that has said none of a
-key, a host before it, has no entry there, nor does any computer where the relay passes none of
-it, as one before ``size`` does.
+end reads in ``offered``, ``unready``, ``room``, ``wire`` and ``size``: a computer that has said
+none of a key, a host before it, has no entry there, nor does any computer where the relay passes
+none of it, as one before ``size`` does.
 
 A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with no receipt
 coming meanwhile, closes its connection, which dials again and sends again what it keeps: a socket
@@ -104,7 +105,13 @@ COMPUTER = "computer"
 # every other session, which none of these changed, so that a host of 2 serves those.
 WIRE = 4
 # The oldest number whose labs a host serves: a lab of 3 is started as one of 4 is, and its end
-# never sends a switch.
+# never sends a switch. A host says both in its word (`durin.computer.setups.word`), so that our end
+# opens each lab at the newest its computer serves. A change of the wire is ordered by its
+# direction: for what comes up, or how a lab starts, the release that serves both numbers is pinned
+# by our end first, and the host speaks the new one in a later release; for what goes down that an
+# older host cannot pass over, the host serves the new number first, named to people's computers
+# before our end is pinned to it. A release that raises `LABS` past a number is named to no one
+# while a run that speaks that number lives.
 LABS = 3
 # The number our end says of every session but a lab, which no number since 2 changed.
 OTHERS = 2
@@ -300,13 +307,15 @@ class _Run:
         self._run = run
         # At our end, where each computer that has held the run stands, by its person; and, of each
         # that has said them, as it last said them, the setups it offers, which of those it cannot
-        # run a lab on now with why, whether it holds its labs in a room of ours, and its size.
+        # run a lab on now with why, whether it holds its labs in a room of ours, the oldest and
+        # newest wire whose labs its host serves, and its size.
         self.computers: dict[str, str] = {}
         # Of each away by its silence, when it last beat, in milliseconds since the epoch.
         self.since: dict[str, int] = {}
         self.offered: dict[str, list[dict[str, Any]]] = {}
         self.unready: dict[str, dict[str, str]] = {}
         self.room: dict[str, bool] = {}
+        self.wire: dict[str, list[int]] = {}
         self.size: dict[str, dict[str, int]] = {}
         # Why the relay last turned this connection away while it dials again by itself, as it does
         # a computer whose run's machine has not dialled yet (503); None once it is connected.
@@ -486,6 +495,7 @@ class _Run:
             self.offered = dict(said.get("setups", {}))
             self.unready = dict(said.get("unready", {}))
             self.room = dict(said.get("room", {}))
+            self.wire = dict(said.get("wire", {}))
             self.size = dict(said.get("size", {}))
             return
         if "end" not in said or ("id" not in said and "have" not in said):

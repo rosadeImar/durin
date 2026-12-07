@@ -295,6 +295,7 @@ def test_our_end_sends_each_session_to_its_persons_computer_and_takes_from_that_
                         "setups": {"sub_ada": [luna]},
                         "unready": {"sub_ada": unready},
                         "room": {"sub_ada": False},
+                        "wire": {"sub_ada": [relays.LABS, relays.WIRE]},
                     }
                 )
             )
@@ -316,7 +317,7 @@ def test_our_end_sends_each_session_to_its_persons_computer_and_takes_from_that_
         out = await asyncio.wait_for(sent.get(), 5)
         came = await asyncio.wait_for(frames.receive(), 5)
         there = relay.there(), frames.there, relay.session("lab-bo", person="sub_bo").there
-        there += (relay.offered, relay.unready, relay.room)
+        there += (relay.offered, relay.unready, relay.room, relay.wire)
         await frames.close()
         await asyncio.sleep(0.3)
         running.cancel()
@@ -333,6 +334,7 @@ def test_our_end_sends_each_session_to_its_persons_computer_and_takes_from_that_
         {"sub_ada": [luna]},
         {"sub_ada": unready},
         {"sub_ada": False},
+        {"sub_ada": [relays.LABS, relays.WIRE]},
     )
     assert receipts[-1] == {"have": 2, "end": "campaign"}
 
@@ -637,6 +639,36 @@ def test_a_host_serves_the_labs_of_every_wire_since_its_oldest():
     assert "update" in host._spoken({"wire": relays.WIRE + 1, "wakes": True})
     assert "start a new run" in host._spoken({"wire": relays.LABS - 1, "wakes": True})
     assert host._spoken({"wire": relays.OTHERS, "wakes": False}) is None
+
+
+def test_a_host_opened_at_a_newer_wire_asks_for_a_newer_release_now(tmp_path):
+    """A run that speaks a newer wire than its computer's host rests its labs there until the
+    computer updates, which its host otherwise asks for only every six hours: so the open itself
+    tells the host to ask now, and one it ends for another reason, at a wire it serves, does
+    not."""
+
+    class Frames:
+        def __init__(self, wire):
+            lab = {"walled": True}
+            self.opened = {"kind": "open", "wire": wire, "wakes": False, "session": {"lab": lab}}
+            self.sent = []
+
+        async def send(self, frame):
+            self.sent.append(frame)
+
+        async def receive(self):
+            return self.opened
+
+    async def opened(wire):
+        newer = asyncio.Event()
+        frames = Frames(wire)
+        await host.serve(frames, tmp_path, newer=newer)
+        return newer.is_set(), frames.sent
+
+    asked, sent = asyncio.run(opened(relays.WIRE + 1))
+    assert asked and sent[0]["kind"] == "ended" and "update" in sent[0]["error"]
+    asked, sent = asyncio.run(opened(relays.WIRE))
+    assert not asked and sent[0]["kind"] == "ended" and "wall" in sent[0]["error"]
 
 
 def _quick_redial(monkeypatch) -> None:

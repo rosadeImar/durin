@@ -87,8 +87,9 @@ so (``outdated``, ``reason``). It ends ``FLOOR_SECONDS`` after, for its service 
 so that a computer whose updates are off, or whose one update failed, serves again once the floor
 comes down or the update can be taken, with no person's hand.
 Started by the releases' launcher (``durin.rosadelmar.release``), it updates itself
-(``durin.rosadelmar.update``): at its start, every ``durin.rosadelmar.update.SECONDS`` and before it
-ends outdated, it lays the newer release the relay names to its key that a key durin carries signed.
+(``durin.rosadelmar.update``): at its start, every ``durin.rosadelmar.update.SECONDS``, as a run
+opens a session at a newer wire than its own (``_spoken``), and before it ends outdated, it lays
+the newer release the relay names to its key that a key durin carries signed.
 Once a newer one waits among its releases (``durin.rosadelmar.update.waiting``), laid so or by its
 person's ``durin update``, it starts no new turn for ``durin.rosadelmar.update.HOLD_SECONDS``: a
 lab's wake, and a session's first open, it leaves at the relay unreceipted, which brings it again to
@@ -1242,6 +1243,7 @@ async def serve(
     told: Callable[[str, str | None], None] | None = None,
     holding: asyncio.Event | None = None,
     wall: Sequence[str] | None = None,
+    newer: asyncio.Event | None = None,
 ) -> None:
     """Run the one session our end opens on ``frames``, under ``root``, to its end: on the login
     in the folder of the one of this computer's setups, ``rows``, it names (its document's
@@ -1283,9 +1285,12 @@ async def serve(
     held, it takes and leaves unreceipted (``durin.rosadelmar.relay``), and reads nothing more, so
     that the relay brings it again to this computer's next process, which acts on it as it would
     have (a wake waiting for a session held, ``hello``'s answer, and an open, as it came). Once
-    ``holding`` is cleared, as the hold lapses, it acts on what it took here, as it came."""
+    ``holding`` is cleared, as the hold lapses, it acts on what it took here, as it came.
+
+    Where its run speaks a newer wire than this durin (``_spoken``), ``newer`` is set, so that its
+    host asks for a newer release now rather than at its next turn of ``update.SECONDS``."""
     say = told or (lambda state, why: None)
-    opened, given = None, (provider, rows, held, cache, say, holding, wall)
+    opened, given = None, (provider, rows, held, cache, say, holding, wall, newer)
     while why := await _serve(frames, root, opened, *given):
         print(why, file=sys.stderr, flush=True)
         say("resting", why)
@@ -1383,6 +1388,7 @@ async def _serve(
     say: Callable[[str, str | None], None],
     holding: asyncio.Event | None,
     wall: Sequence[str] | None,
+    newer: asyncio.Event | None,
 ) -> str | None:
     """``serve``'s session from its open, ``opened`` where our end opened it again after it rested
     on why: None once it has ended, else why the first turn of its lab could not start here."""
@@ -1419,6 +1425,8 @@ async def _serve(
         # A run whose end speaks what this durin does not read, which its person updates it
         # for, an older end's lab, which it serves no more, or a walled lab where this computer has
         # no wall: a lab, one this computer held too, rests.
+        if newer is not None and opened.get("wire", 0) > WIRE:
+            newer.set()
         if opened["wakes"]:
             return _UNSTARTED.format(unserved)
         if held is not None:
@@ -1710,6 +1718,9 @@ class _Standing:
         # Set while a newer durin waits here, for at most ``durin.rosadelmar.update.HOLD_SECONDS``
         # and as it is put on trial: no session starts a new turn (``serve``).
         self.holding = asyncio.Event()
+        # Set by a session whose run speaks a newer wire than this durin, which asks for a newer
+        # release at once.
+        self.newer = asyncio.Event()
         self.awake = awake.Awake()
         self._written: str | None = None
 
@@ -1788,12 +1799,13 @@ async def _served(
     told: Callable[[str], Callable[[str, str | None], None]] | None = None,
     gone: Callable[[str], None] | None = None,
     holding: asyncio.Event | None = None,
+    newer: asyncio.Event | None = None,
 ) -> None:
     """Every session of one run that ``connection`` carries, under ``root``: those this computer
     held as its last process stopped, each made before ``connection`` sends what waited for it,
     then each our end opens. ``told`` gives what is told where each stands, and ``gone`` is told
-    each that ends; ``holding``, set while a newer durin waits here, holds each new turn
-    (``serve``)."""
+    each that ends; ``holding``, set while a newer durin waits here, holds each new turn, and
+    ``newer`` is set by one whose run speaks a newer wire (``serve``)."""
     held = root / HELD
 
     async def one(frames, kept: Path) -> None:
@@ -1807,6 +1819,7 @@ async def _served(
                 told=None if told is None else told(frames.name),
                 holding=holding,
                 wall=arguments.wall,
+                newer=newer,
             )
         except Exception:  # noqa: BLE001 - one session's failure is its own, the others go on
             traceback.print_exc()
@@ -1858,6 +1871,7 @@ async def _run(
             told=lambda name: standing.told(run, name),
             gone=lambda name: standing.sessions.get(run, {}).pop(name, None),
             holding=standing.holding,
+            newer=standing.newer,
         )
     except* Refused as refused:
         standing.runs[run]["refused"] = str(refused.exceptions[0])
@@ -1972,6 +1986,10 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
             if releases is not None:
                 if laying is not None and laying.done():
                     laying = None
+                if standing.newer.is_set():
+                    # A run speaks a newer wire: its lab rests until this computer updates.
+                    standing.newer.clear()
+                    asked = time.monotonic()
                 if ready is None and laying is None and time.monotonic() >= asked:
                     asked = time.monotonic() + update.SECONDS
                     laying = asyncio.ensure_future(

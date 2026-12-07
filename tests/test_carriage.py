@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from durin.computer import carriage, setups
+from durin.rosadelmar import relay
 
 
 def test_a_frame_reaches_a_host_that_starts_again_until_its_session_has_acted_on_it():
@@ -112,7 +113,8 @@ def test_a_carriage_given_the_machines_setups_has_its_host_say_them_as_it_connec
     """The machine is a computer as a person's is: its carriage's host, started with the rows our
     end gives it, says them as it connects, as a person's computer says its own up the relay, with
     those it cannot run now (none, its harnesses on its path and its rows naming no folder) and
-    that it holds its labs in a room of ours, and our end keeps what it said; a carriage given none
+    that it holds its labs in a room of ours and the wires whose labs it serves, and our end keeps
+    what it said; a carriage given none
     has its host say none."""
     # Each harness and its ACP adapter is on the host's path, as a run's machine is given them.
     for command in ("codex", "codex-acp", "claude", "claude-agent-acp"):
@@ -134,6 +136,7 @@ def test_a_carriage_given_the_machines_setups_has_its_host_say_them_as_it_connec
                 time.sleep(0.05)
             assert ours.offered == setups.said(given)
             assert (ours.unready, ours.room) == ({}, True)
+            assert ours.wire == [relay.LABS, relay.WIRE]
         finally:
             ours.stop()
     assert [row["name"] for row in setups.said(rows)] == [row.name for row in rows]

@@ -15,6 +15,7 @@ import pytest
 
 from durin.computer import setups
 from durin.harness import adapter, harnesses
+from durin.rosadelmar import relay
 
 CODEX = setups.Setup("luna", "codex", Path("/logins/codex"), "gpt-6-luna", "high")
 
@@ -132,6 +133,7 @@ def test_a_persons_computer_says_a_row_of_each_harness_and_what_each_says_of_its
         for name in ("hermes", "claude", "goose")
     ]
     assert word["unready"] == {"claude": "it is not signed in"}
+    assert word["wire"] == [relay.LABS, relay.WIRE]
     assert word["harnesses"] == [
         {
             "harness": "hermes",
