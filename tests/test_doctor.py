@@ -39,7 +39,7 @@ def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     key.parent.mkdir(parents=True)
     key.write_text(f"{KEY}\n")
     monkeypatch.setattr(harnesses, "added", lambda: (HERMES,))
-    monkeypatch.setattr(harnesses, "check", lambda harness: WORKS)
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: WORKS)
     monkeypatch.setattr(
         site, "fetch", lambda origin, **_: site.Document("https://app.test", "wss://relay.test")
     )
@@ -65,6 +65,7 @@ def test_a_computer_that_stands_ready_passes_every_check_and_lists_its_runs(comp
         ("key", True),
         ("held", True),
         ("harness hermes", False),
+        ("sandbox hermes", False),
         ("awake", False),
     ]
     assert report.checks[-1]["ok"] and "from sleeping" in report.checks[-1]["detail"]
@@ -94,7 +95,7 @@ def test_each_harness_says_whether_it_works_and_its_models_on_lines_of_its_own(
         }
     ]
     out = harnesses.Checked("it is not signed in", sign_in=(("web", "Browser"),), signed_out=True)
-    monkeypatch.setattr(harnesses, "check", lambda harness: out)
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: out)
     report = doctor.check(computer)
     assert report.code == doctor.UNRUNNABLE and report.reach == len(doctor.CHECKS) - 1
     assert report.failed["reason"] == "no agent can run here yet: hermes blocked"

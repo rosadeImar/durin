@@ -15,10 +15,25 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   Durin starts a harness you added (Claude Code, Codex, Cursor, OpenCode, Hermes, or any program
   that speaks the Agent Client Protocol) as your own user, in the agent's folder under
   `~/durin/runs`, through our client of its protocol, with the harness's own sandbox and approvals
-  off, every permission it asks granted, and no container around it. Whatever your user can read
-  and reach, an agent can too: your files, your network, and your harnesses' own logins. An agent
-  is a model following a task's instructions, and a task or a file it reads can try to steer it.
-  Let a run's agents work only on a computer, or a user account, where that is acceptable to you.
+  off and every permission it asks granted. An agent is a model following a task's instructions,
+  and a task or a file it reads can try to steer it. Let a run's agents work only on a computer,
+  or a user account, where what they can reach is acceptable to you.
+- **What an agent reaches on a Mac.** An agent of Claude Code or Codex, and each `work` job it
+  runs, runs in a sandbox Durin makes with the Mac's own (`sandbox-exec`). Of your home it reads
+  only its run's folder, Durin's cache and installation, its harness's programs, the folders of
+  its PATH there, and each folder you add, one a line, to `~/.config/durin/sandbox-reads`; it
+  writes only its run's folder and its harness's login. The rest of the computer it reads as your
+  user can, and writes none of it but the system's temporary folders. It still reaches your
+  network, and its harness's login, which it calls its model with. Claude Code keeps its login in
+  your keychain, so an agent of it reaches that, and with it any item a command-line tool keeps
+  there through the `security` command, as some do. It cannot read this computer's key, nor turn
+  its sandbox off. `rosadelmar computer sandbox` says where each harness's agents run, and
+  `rosadelmar computer sandbox off` turns the sandbox off, from each agent's next turn.
+- **Where an agent runs in no sandbox.** On Linux, and on a Mac for a harness whose login Durin
+  does not know where it keeps (Cursor, OpenCode, Hermes, and any you add with `--yes`), an agent
+  runs with no sandbox or container around it: whatever your user can read and reach, it can too,
+  your files, your network, and your harnesses' own logins. So does every agent on a computer
+  whose sandbox is off.
 - **What of yours an agent is started without.** The harnesses Durin has facts of
   (`src/durin/harness/facts/`) are started without what you set up there for yourself: your
   settings, instructions and hooks, and the accounts and MCP servers you connected. Your login is
@@ -44,8 +59,8 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   harnesses and models it can run, never their folders, and how many logical CPUs and how much
   memory it has, which its agents are told.
 - **The key.** This computer's key, `~/.config/durin/computer-key`, is readable by you alone. It is
-  sent only to our site and relay, over HTTPS, and never on a redirect. An agent running as you
-  can read it too, as it can anything of yours.
+  sent only to our site and relay, over HTTPS, and never on a redirect. An agent in no sandbox can
+  read it too, as it can anything of yours.
 
 ## Releases
 

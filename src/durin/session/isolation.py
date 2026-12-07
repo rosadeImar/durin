@@ -8,12 +8,18 @@ its starter gone, stops its command as ``stop_process`` would and kills what is 
 session. A session's program on a person's computer, in no container of ours, runs so, since a
 ``durin.computer.host`` killed alone would otherwise leave it calling its model on its person's
 plan: its tether ends it within ``GRACE_SECONDS``, sooner than a service starts the host again, so a
-host that starts again finds none from before beside it."""
+host that starts again finds none from before beside it.
+
+A process started ``fenced`` reaches of its person's home only what its ``Fence`` names: it runs
+under a Mac's ``sandbox-exec`` with the profile ``profile`` writes, which reads the rest of the
+computer as its person does and writes none of it but the system's devices and temporary folders.
+Which computers have a fence is ``durin.computer.sandbox``'s."""
 
 from __future__ import annotations
 
 import functools
 import os
+import re
 import select
 import signal
 import socket
@@ -30,6 +36,23 @@ GRACE_SECONDS = 5
 # What Linux reads of a process to choose which it kills as memory runs out, and the score of one it
 # kills first, which all that process starts has too.
 SCORE, FIRST = "oom_score_adj", 1000
+# A Mac's sandbox, and what a fenced process writes beside its fence's own: the system's devices and
+# temporary folders, by the names the sandbox sees.
+SANDBOX = "/usr/bin/sandbox-exec"
+SYSTEM_WRITES = ("/dev", "/private/var/folders", "/private/tmp")
+# What a regular expression of the profile reads as other than itself.
+_LITERAL = re.compile(r"([.^$*+?()\[\]{}|\\])")
+
+
+@dataclass(frozen=True, slots=True)
+class Fence:
+    """What a fenced process reaches of its person's ``home``: what it reads (``readable``) and
+    what it reads and writes (``writable``), a name holding ``*`` standing for any name in its
+    folder. The rest of the home it neither reads nor lists, though it may see what is there."""
+
+    home: Path
+    readable: tuple[Path, ...]
+    writable: tuple[Path, ...]
 
 
 @dataclass(slots=True)
@@ -71,6 +94,47 @@ def launch_process(
         cwd=cwd,
     )
     return RunningIsolation(process=process, process_group=process.pid)
+
+
+def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
+    """``command`` as it runs within ``fence``, under a Mac's sandbox; as it is with none."""
+    if fence is None:
+        return list(command)
+    return [SANDBOX, "-p", profile(fence), *command]
+
+
+def profile(fence: Fence) -> str:
+    """The Mac sandbox's profile of ``fence``: everything allowed but reading in its home and
+    writing anywhere; then reading what it names, and writing what it names writable and the
+    system's devices and temporary folders. Its paths are as the sandbox sees them, links
+    resolved."""
+    writable = [_filter(path) for path in fence.writable]
+    readable = [_filter(path) for path in fence.readable] + writable
+    lines = [
+        "(version 1)",
+        "(allow default)",
+        f"(deny file-read-data (subpath {_quoted(str(fence.home.resolve()))}))",
+        '(deny file-write* (subpath "/"))',
+        f"(allow file-write* {' '.join(f'(subpath {_quoted(each)})' for each in SYSTEM_WRITES)})",
+    ]
+    lines += [f"(allow file-read-data {' '.join(readable)})"] if readable else []
+    lines += [f"(allow file-write* {' '.join(writable)})"] if writable else []
+    return "\n".join(lines) + "\n"
+
+
+def _filter(path: Path) -> str:
+    """The sandbox's filter of ``path``: what lies at it and under it, or, where its name holds
+    ``*``, each name of its folder that its name matches."""
+    if "*" not in path.name:
+        return f"(subpath {_quoted(str(path.resolve()))})"
+    folder = _LITERAL.sub(r"\\\1", str(path.parent.resolve()))
+    name = "[^/]*".join(_LITERAL.sub(r"\\\1", part) for part in path.name.split("*"))
+    return f"(regex {_quoted(f'^{folder}/{name}$')})"
+
+
+def _quoted(text: str) -> str:
+    """``text`` as a string of the sandbox's profile."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 @functools.cache

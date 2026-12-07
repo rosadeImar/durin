@@ -20,11 +20,13 @@ code, so that an agent reads what to do next from the code alone:
 
 All pass: it exits 0 and says each run the relay lists for the computer. A check that stops nothing
 sets no code, and the doctor's text says it as ``warn`` where it is not ``ok``: a line for each
-harness its person added, started with no model call (``harnesses.check``), that says whether it
-works or is blocked, why, and the models it lists; and ``awake``: whether this computer
-is kept from sleeping while the host holds a session (``durin.computer.awake``), probed from the
-doctor's own process, so that a doctor run over SSH may be refused what the service is given; it is
-not ``ok`` where the computer can sleep and is kept from less than its system's best.
+harness its person added, started with no model call (``harnesses.check``) in the sandbox its
+agents run in, that says whether it works or is blocked, why, and the models it lists, and one
+that says whether its agents run in a sandbox (``durin.computer.sandbox``); and ``awake``:
+whether this computer is kept from sleeping while the host holds a session
+(``durin.computer.awake``), probed from the doctor's own process, so that a doctor run over SSH may
+be refused what the service is given; it is not ``ok`` where the computer can sleep and is kept
+from less than its system's best.
 
 Run as ``durin doctor [--token-file KEY] [--service] [--json]``: with ``--json``, one
 object, ``{"ok", "failed": null | {"check", "code", "action", "reason"}, "checks": [{"check",
@@ -43,7 +45,7 @@ from typing import Any
 
 from durin import __version__
 from durin import _json as json
-from durin.computer import awake, host
+from durin.computer import awake, host, sandbox
 from durin.harness import harnesses
 from durin.rosadelmar import site, update
 from durin.rosadelmar.pair import KEY
@@ -162,7 +164,7 @@ def check(key: Path, service: bool = False) -> Report:
             return report
         report.passed("service", f"{name} is active")
     for harness in harnesses.added():
-        said = harnesses.check(harness)
+        said = harnesses.check(harness, sandbox.fence(harness))
         report.harnesses.append(
             {
                 "word": harness.word,
@@ -174,6 +176,9 @@ def check(key: Path, service: bool = False) -> Report:
             }
         )
         report.noted(f"harness {harness.word}", said.why is None, stood(harness, said))
+        report.noted(
+            f"sandbox {harness.word}", sandbox.fence(harness) is not None, sandbox.said(harness)
+        )
     if not any(each["works"] for each in report.harnesses):
         words = [each["word"] for each in report.harnesses]
         why = "no harness is added on this computer: an agent runs on one"

@@ -1,0 +1,84 @@
+"""This computer's sandbox (``isolation.Fence``): what an agent of a harness its person added
+reaches of their home, at each of its turns, each of its jobs, and the doctor's start of its
+harness.
+
+It is on unless its person turned it off (``durin sandbox off``: a file beside the computer's key,
+``OFF``). Within it an agent writes its run's folder, and reads that, the cache, Durin's own
+installation, its harness's programs and the folders of its PATH (``harnesses.reach``), and each
+folder its person adds, one a line, in a file beside the key (``READS``); it reads and writes its
+login. A harness whose facts do not say what its login is runs in none, as does every agent on a
+computer whose sandbox Durin does not make yet (``MADE``: a Mac's alone).
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from durin.harness import harnesses
+from durin.rosadelmar.pair import KEY
+from durin.session import isolation, session_program
+
+OFF, READS = "sandbox-off", "sandbox-reads"
+# The computers whose sandbox Durin makes.
+MADE = ("darwin",)
+
+
+def on() -> bool:
+    """Whether this computer's agents run in its sandbox: its person has not turned it off."""
+    return not (KEY.expanduser().parent / OFF).exists()
+
+
+def turn(on: bool) -> None:
+    """This computer's sandbox turned on or off, beside its key."""
+    switch = KEY.expanduser().parent / OFF
+    if on:
+        switch.unlink(missing_ok=True)
+    else:
+        switch.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        switch.touch()
+
+
+def reads() -> tuple[Path, ...]:
+    """The folders its person adds to what every agent reads, one a line beside the key; a line
+    that begins with ``#`` says nothing."""
+    path = KEY.expanduser().parent / READS
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else ()
+    return tuple(
+        Path(line.strip()).expanduser()
+        for line in lines
+        if line.strip() and not line.lstrip().startswith("#")
+    )
+
+
+def fence(
+    harness: harnesses.Harness, writable: Sequence[Path] = (), readable: Sequence[Path] = ()
+) -> isolation.Fence | None:
+    """The fence an agent of ``harness`` runs in here, writing ``writable`` and reading
+    ``readable`` beside what every agent of it reaches; None where it runs in none."""
+    reached = harnesses.reach(harness)
+    if not on() or reached is None or sys.platform not in MADE:
+        return None
+    reaches, login = reached
+    return isolation.Fence(
+        home=Path.home(),
+        readable=tuple(
+            dict.fromkeys((*session_program.installed(), *reaches, *readable, *reads()))
+        ),
+        writable=(*writable, *login),
+    )
+
+
+def said(harness: harnesses.Harness) -> str:
+    """What the doctor says of where an agent of ``harness`` runs here."""
+    if sys.platform not in MADE:
+        return "outside any sandbox: Durin makes one on a Mac alone so far"
+    if not on():
+        return "outside any sandbox, which is off here: `rosadelmar computer sandbox on`"
+    if harnesses.reach(harness) is None:
+        return "outside any sandbox: Durin does not know where its login is"
+    return "in the sandbox: it reads only its run's folders of your home"
+
+
+__all__ = ["MADE", "OFF", "READS", "fence", "on", "reads", "said", "turn"]

@@ -16,3 +16,20 @@ def no_harness_is_added(tmp_path_factory, monkeypatch):
     none of the programs of the computer a test runs on."""
     monkeypatch.setattr(harnesses, "ROOT", tmp_path_factory.mktemp("harnesses"))
     monkeypatch.setattr(harnesses, "installed", lambda: [])
+
+
+@pytest.fixture
+def sandbox(tmp_path, monkeypatch):
+    """A Mac's sandbox as a test stands it in (``isolation.SANDBOX``): it runs its command, and
+    keeps each profile it is given in ``profiles``, a file each."""
+    from durin.session import isolation
+
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    fake = tmp_path / "sandbox-exec"
+    fake.write_text(
+        f'#!/bin/sh\nprintf "%s" "$2" > "$(mktemp {profiles}/XXXXXX)"\nshift 2\nexec "$@"\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(isolation, "SANDBOX", str(fake))
+    return profiles
