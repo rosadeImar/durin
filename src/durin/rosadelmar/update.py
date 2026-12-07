@@ -2,12 +2,14 @@
 
 The release the relay names to its key for its platform (``durin.rosadelmar.relay.release``) is
 taken only where a key durin carries signed it (``durin.rosadelmar.release.signed``), it is newer
-than this durin and it was not tried here and set aside (``offered``). It is downloaded by its URL
+than this durin and it was not tried here and set aside (``offered``), but one whose trial ended as
+the relay stayed out of reach, a day after (``aside``). It is downloaded by its URL
 and laid beside the others once it is the file its SHA-256 names (``lay``), and not used yet: it
 goes on trial (``durin.rosadelmar.release.begin``), and the service's launcher serves it once. It
 keeps itself only once it has connected and its doctor passes no worse than the one before it, which
 ``durin.computer.host`` checks as it starts (``TRIAL_SECONDS``); else the launcher sets it aside and
-serves the version before.
+serves the version before. One whose serving lists no runs within ``TRIAL_SECONDS`` of its doctor
+passing ends so too.
 
 A version laid here, newer than this durin and not set aside, waits to be tried (``waiting``),
 whoever laid it: the host itself, at its start, every ``SECONDS`` and as the relay refuses it as
@@ -43,6 +45,8 @@ TRIAL_SECONDS = 600.0
 # The longest a host holds its labs' new turns for a newer release, so that one lab's long turn
 # does not keep its resting groupmates' wakes waiting for it.
 HOLD_SECONDS = 180.0
+# How long after it was set aside a version whose trial never reached the relay is taken again.
+AGAIN_SECONDS = 24 * 3600.0
 # The file beside the computer's key that turns its host's own updates off, and the most a
 # release's file may be.
 OFF = "updates-off"
@@ -93,12 +97,25 @@ def offered(
             None,
             f"rosadelmar {version}, which the relay names, is not newer than {__version__}",
         )
-    if not again and version in release.aside(root):
+    if not again and version in aside(root):
         return (
             None,
             f"rosadelmar {version} was tried here and set aside: rosadelmar update tries it again",
         )
     return dict(entry), f"rosadelmar {version}"
+
+
+def aside(root: Path) -> set[str]:
+    """The versions set aside under ``root`` that this computer does not take again: each but one
+    whose trial ended as the relay stayed out of reach (``durin.rosadelmar.release.unreached``),
+    set aside over ``AGAIN_SECONDS`` ago, which says nothing of the version."""
+    unreached, now = root / release.UNREACHED, time.time()
+    return {
+        version
+        for version in release.aside(root)
+        if not (unreached / version).exists()
+        or now - (root / release.ASIDE / version).stat().st_mtime <= AGAIN_SECONDS
+    }
 
 
 def retried(root: Path) -> bool:
@@ -116,7 +133,7 @@ def waiting(root: Path) -> str | None:
     aside, which waits to be tried; else None. Only what checked a release's signature and SHA-256
     lays a newer one there (``lay``), and a person who goes back to an older one by hand sets the
     newer aside (``durin.rosadelmar.release.main``)."""
-    set_aside, newest = release.aside(root), None
+    set_aside, newest = aside(root), None
     for version in release.versions(root):
         if site.newer(version) and version not in set_aside:
             if newest is None or site.newer(version, newest):
@@ -159,11 +176,13 @@ def lay(entry: Mapping[str, Any], root: Path) -> Path:
 
 
 __all__ = [
+    "AGAIN_SECONDS",
     "HOLD_SECONDS",
     "LARGEST",
     "OFF",
     "SECONDS",
     "TRIAL_SECONDS",
+    "aside",
     "lay",
     "off",
     "offered",

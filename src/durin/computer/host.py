@@ -97,8 +97,9 @@ lapses, the wakes and opens it held start as they came, and the newer one waits 
 no session is mid-turn, the run's end at the latest, holding new turns again only while it is put on
 trial, so that one lab's long turn never keeps the others resting. A version on trial checks itself
 as it starts, before it serves anything: where it has connected and its doctor gets as far as the
-one before it did, it serves, and keeps itself once its own serving has listed its runs; otherwise
-it ends, exiting ``TRIED``. One that ends before it
+one before it did, it serves, and keeps itself once its own serving has listed its runs, within
+``durin.rosadelmar.update.TRIAL_SECONDS``; otherwise it ends, exiting ``TRIED``, saying where the
+relay stayed out of reach (``durin.rosadelmar.release.unreached``). One that ends before it
 kept itself, however it ends, the launcher sets aside as it starts again.
 It keeps how each session stands under ``ROOT/RUN/.held`` (``HELD``), so that, started again after
 it stopped (its service stopped, the computer restarted), it goes on with every session it held.
@@ -1880,7 +1881,8 @@ async def _carried(arguments: argparse.Namespace) -> None:
 async def _serving(arguments: argparse.Namespace, trying: Path | None = None) -> None:
     """Every run the relay lists for this computer's person, each served as it comes and stopped
     ``ENDING_SECONDS`` after the list says it ended; one the relay refused, tried again at the next
-    list. A version on trial, its releases under ``trying``, keeps itself at its first list. On the
+    list. A version on trial, its releases under ``trying``, keeps itself at its first list, and
+    ends ``TRIED`` where none comes within ``durin.rosadelmar.update.TRIAL_SECONDS``. On the
     relay's second wire (``arguments.wire``), the list is the one the computer's one connection
     last brought, and each run is held on that connection."""
     token = arguments.token_file.read_text(encoding="utf-8").strip()
@@ -1893,6 +1895,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     # Each run the list says ended that is still served, and when it is let go.
     ending: dict[str, float] = {}
     keeping = asyncio.ensure_future(standing.keep())
+    trial_ends = time.monotonic() + update.TRIAL_SECONDS
     # When this host asks for a newer release next, and the asking and laying of one, which goes
     # on beside the list.
     asked, laying = time.monotonic(), None
@@ -1919,6 +1922,14 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                 said = await _listed(arguments, token, computer)
             except (OSError, ValueError) as error:
                 standing.unlisted = f"{type(error).__name__}: {error}"
+                if trying is not None and time.monotonic() > trial_ends:
+                    print(
+                        f"durin {__version__} is set aside: it listed no runs within "
+                        f"{update.TRIAL_SECONDS:g} seconds ({standing.unlisted})",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    sys.exit(TRIED)
             else:
                 # A run's id names its folder here: what is not one is no run.
                 said = {
@@ -2118,7 +2129,8 @@ def _trial(arguments: argparse.Namespace, before: int) -> None:
     """This version, on trial, read by its doctor as it starts, waiting while the relay is out of
     reach, within ``durin.rosadelmar.update.TRIAL_SECONDS``: where it has connected and got as far
     as ``before``, the reach of the one before it, it goes on to serve, and keeps itself at its
-    first list of runs (``_serving``); else it ends ``TRIED``, and the launcher sets it aside."""
+    first list of runs (``_serving``); else it ends ``TRIED``, and the launcher sets it aside,
+    once the relay stayed out of reach to be tried again (``durin.rosadelmar.update.aside``)."""
     from durin.computer import doctor
 
     deadline = time.monotonic() + update.TRIAL_SECONDS
@@ -2133,6 +2145,8 @@ def _trial(arguments: argparse.Namespace, before: int) -> None:
         )
         return
     got = "never reached the relay" if reach is None else f"passed {reach} checks"
+    if reach is None and (releases := update.releases()) is not None:
+        release.unreached(__version__, releases)
     print(
         f"durin {__version__} is set aside: its doctor {got}, where the one before it passed "
         f"{before}, and it must connect",

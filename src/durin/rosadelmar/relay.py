@@ -56,6 +56,12 @@ end reads in ``offered``, ``unready``, ``room`` and ``size``: a computer that ha
 key, a host before it, has no entry there, nor does any computer where the relay passes none of
 it, as one before ``size`` does.
 
+A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with no receipt
+coming meanwhile, closes its connection, which dials again and sends again what it keeps: a socket
+the relay no longer has, left open at this end, is mended so. A message of the relay's that this
+end does not know, as a newer relay's may be, is written on stderr with how many there have been,
+and passed over.
+
 A computer beats on its one connection (``BEAT``), as it opens and every ``BEAT_SECONDS`` after:
 a computer asleep closes nothing, so the relay learns it went by its silence alone, and takes one
 that has beaten and then misses three beats as gone, telling each run it held that it is away and
@@ -139,6 +145,10 @@ BEAT_SECONDS = 30.0
 # A wait of a frame's way past which it is written on stderr, what waited and for how long, so that
 # a slow answer to a person's computer is placed at this end or this end ruled out.
 SLOW_SECONDS = 5.0
+# How long a frame sent waits for the relay's receipt, with none coming, before its connection is
+# closed and dialled again: well within the websockets library's keepalive, the one other thing
+# that would notice a socket the relay no longer has.
+RECEIPT_SECONDS = 20.0
 
 
 @contextlib.contextmanager
@@ -211,6 +221,19 @@ class _Dial(connect):
 
     def process_redirect(self, exc: Exception) -> Exception | str:
         return exc
+
+
+async def _watched(socket: ClientConnection, overdue: Any) -> None:
+    """``socket`` closed at once, to be dialled again, once ``overdue()``: checked a few times
+    each ``RECEIPT_SECONDS``. A socket the relay no longer has would not finish a close."""
+    while not overdue():
+        await asyncio.sleep(RECEIPT_SECONDS / 4)
+    print(
+        f"durin relay: no receipt for {RECEIPT_SECONDS:.0f}s: dialling again",
+        file=sys.stderr,
+        flush=True,
+    )
+    socket.transport.abort()
 
 
 def refusal(response: Any) -> str:
@@ -315,6 +338,10 @@ class _Run:
         self._based: dict[str, asyncio.Event] = {}
         self._came = False
         self._asked: set[str] = set()
+        # Since when a frame sent on this connection has waited for the relay's receipt with none
+        # coming; None while it keeps nothing. And how many messages of the relay's it did not know.
+        self._waited: float | None = None
+        self._unknown = 0
 
     def session(self, name: str, end: str | None = None, *, person: str | None = None) -> _Session:
         """Our end's frames of its session ``name`` on the computer of ``person``, or, at the
@@ -333,6 +360,19 @@ class _Run:
     def connected(self) -> bool:
         """Whether its connection to the relay is open."""
         return self._socket is not None
+
+    def _overdue(self) -> bool:
+        """Whether a frame sent on its open connection has waited for a receipt past
+        ``RECEIPT_SECONDS``."""
+        return (
+            self._socket is not None
+            and self._waited is not None
+            and time.monotonic() - self._waited > RECEIPT_SECONDS
+        )
+
+    def _waiting_from_now(self) -> None:
+        """The wait for a receipt counted from now, while it keeps anything."""
+        self._waited = time.monotonic() if any(self._unsent.values()) else None
 
     async def sessions(self) -> AsyncIterator[_Session]:
         """At the computer, each session our run's end opens, as its ``open`` comes."""
@@ -361,6 +401,7 @@ class _Run:
                 for end, have in self._have.items():
                     await socket.send(self._said({"have": have, "end": end}))
                 self._socket, self.waiting = socket, None
+                self._waiting_from_now()
 
     async def _send(
         self, end: str, session: str, frame: Mapping[str, Any], person: str | None = None
@@ -406,6 +447,8 @@ class _Run:
         count = self._sent[end] = self._sent.get(end, 0) + 1
         sent = self._said({"id": count, "end": end, **body})
         self._unsent.setdefault(end, {})[count] = sent
+        if self._socket is not None and self._waited is None:
+            self._waited = time.monotonic()
         await self._out(sent)
 
     def _base(self, end: str) -> asyncio.Event:
@@ -445,6 +488,14 @@ class _Run:
             self.room = dict(said.get("room", {}))
             self.size = dict(said.get("size", {}))
             return
+        if "end" not in said or ("id" not in said and "have" not in said):
+            self._unknown += 1
+            print(
+                f"durin relay: a message it does not know ({self._unknown} so far): {sorted(said)}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return
         end = said["end"]
         if "id" not in said:
             # The relay's receipt for what this end sent on it.
@@ -452,6 +503,7 @@ class _Run:
             for count in [count for count in kept if count <= said["have"]]:
                 del kept[count]
             self._sent[end] = max(self._sent.get(end, 0), said["have"])
+            self._waiting_from_now()
             self._base(end).set()
             self._receipted.set()
             return
@@ -570,13 +622,18 @@ class Relay(_Run):
         self._thread.join()
 
     async def run(self) -> None:
-        """The connection, opened again whenever it drops, until the relay refuses it."""
+        """The connection, opened again whenever it drops: at our end, whatever the relay answers
+        its dial, since nothing else would dial it again; at a computer, until the relay refuses
+        it, its host listing its runs again."""
         headers = {"Authorization": f"Bearer {self._token}"}
 
         def retried(failed: Exception) -> Exception | None:
-            # Dialled again as websockets would (a network failure, the relay's 5xx), its why kept.
+            # Dialled again as websockets would (a network failure, the relay's 5xx), and at our
+            # end on any status, its why kept.
             if isinstance(failed, InvalidStatus):
                 self.waiting = refusal(failed.response)
+                if self.end is not None:
+                    return None
             return process_exception(failed)
 
         connections = _Dial(
@@ -590,6 +647,7 @@ class Relay(_Run):
         # the loop's own closing, which finds it still closing and fails (`aclose()`).
         async with contextlib.aclosing(aiter(connections)) as sockets:
             async for socket in sockets:
+                watching = asyncio.ensure_future(_watched(socket, self._overdue))
                 try:
                     if self.end is not None:
                         await self._take(await socket.recv())
@@ -604,6 +662,7 @@ class Relay(_Run):
                         flush=True,
                     )
                 finally:
+                    watching.cancel()
                     self._socket = None
 
 
@@ -688,6 +747,9 @@ class Computer:
         async with contextlib.aclosing(aiter(connections)) as sockets:
             async for socket in sockets:
                 beating = asyncio.ensure_future(self._beat(socket))
+                watching = asyncio.ensure_future(
+                    _watched(socket, lambda: any(held._overdue() for held in self._runs.values()))
+                )
                 try:
                     self._socket, self.waiting = socket, None
                     print(
@@ -712,6 +774,7 @@ class Computer:
                     )
                 finally:
                     beating.cancel()
+                    watching.cancel()
                     self._socket = None
                     for held in self._runs.values():
                         held._socket = None

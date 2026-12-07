@@ -21,7 +21,11 @@ Beside them lies the service's launcher (``LAUNCHER``), which serves with the ve
 names, but for a version on trial (``TRYING``, ``begin``): that one it serves once, marking it tried
 (``TRIED``), and a version that ended before it kept itself (``keep``, which uses it) it sets aside
 (``ASIDE``), serving ``current`` again. So a version that cannot even start costs one start of the
-service. Laying is additive: only a version that keeps itself removes what it leaves behind, every
+service. A ``TRYING`` that names no version is no trial, and with no ``current`` the launcher names
+the newest version laid and not set aside ``current`` again, so that neither ends the service at
+every start. A version whose trial ended as the relay stayed out of reach says so beside its mark
+(``UNREACHED``, ``unreached``), and is taken again a day after (``durin.rosadelmar.update``).
+Laying is additive: only a version that keeps itself removes what it leaves behind, every
 version but itself and the one before it (``keep``). The launcher is outside every version, so no
 version that keeps itself writes it: ``--lay`` alone does (``launcher``), which a person runs as
 they install.
@@ -65,8 +69,9 @@ CURRENT = "current"
 BIN = Path.home() / ".local/bin"
 SERVICES = frozenset({"durin"})
 # Beside the releases: the service's launcher; the version on trial and how far the doctor got
-# before it, one line; the mark that the launcher served it; and the versions set aside.
-LAUNCHER, TRYING, TRIED, ASIDE = "durin", "trying", "tried", "aside"
+# before it, one line; the mark that the launcher served it; the versions set aside; and of those,
+# the ones whose trial never reached the relay.
+LAUNCHER, TRYING, TRIED, ASIDE, UNREACHED = "durin", "trying", "tried", "aside", "unreached"
 # What the launcher names the folder of the releases it serves from, to the durin it starts
 # (`durin.rosadelmar.update`): a durin started otherwise updates nothing.
 RELEASES = "DURIN_RELEASES"
@@ -76,13 +81,27 @@ root=$(dirname "$0")
 export {RELEASES}="$root"
 if [ -f "$root/{TRYING}" ]; then
   read -r version before < "$root/{TRYING}"
-  if [ -e "$root/{TRIED}" ]; then
-    mkdir -p "$root/{ASIDE}" && : > "$root/{ASIDE}/$version"
-    rm -f "$root/{TRIED}" "$root/{TRYING}"
-  else
-    : > "$root/{TRIED}"
-    exec "$root/$version/bin/durin" service serve "$@"
-  fi
+  case "$version" in
+  ''|*[!0-9.]*)
+    # A trial that names no version, as a crash as it was written leaves it, is none.
+    rm -f "$root/{TRIED}" "$root/{TRYING}" ;;
+  *)
+    if [ -e "$root/{TRIED}" ]; then
+      mkdir -p "$root/{ASIDE}" && : > "$root/{ASIDE}/$version"
+      rm -f "$root/{TRIED}" "$root/{TRYING}"
+    else
+      : > "$root/{TRIED}"
+      exec "$root/$version/bin/durin" service serve "$@"
+    fi ;;
+  esac
+fi
+if [ ! -x "$root/{CURRENT}/bin/durin" ]; then
+  # No version in use: the newest laid and not set aside is.
+  newest=$(ls "$root" | grep -E '^[0-9]+(\\.[0-9]+){{0,3}}$' |
+    sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | while read -r laid; do
+      if [ -x "$root/$laid/bin/durin" ] && [ ! -e "$root/{ASIDE}/$laid" ]; then echo "$laid"; fi
+    done | tail -n 1)
+  if [ -n "$newest" ]; then ln -sfn "$newest" "$root/{CURRENT}"; fi
 fi
 exec "$root/{CURRENT}/bin/durin" service serve "$@"
 """
@@ -243,7 +262,15 @@ def begin(version: str, before: int, root: Path = ROOT) -> None:
     more."""
     (root / TRIED).unlink(missing_ok=True)
     (root / ASIDE / version).unlink(missing_ok=True)
+    (root / UNREACHED / version).unlink(missing_ok=True)
     _written(root / TRYING, f"{version} {before}\n", 0o644)
+
+
+def unreached(version: str, root: Path = ROOT) -> None:
+    """``version``, on trial, ends as the relay stayed out of reach: said beside the mark the
+    launcher sets it aside with."""
+    (root / UNREACHED).mkdir(exist_ok=True)
+    (root / UNREACHED / version).touch()
 
 
 def trial(root: Path = ROOT) -> tuple[str, int] | None:
@@ -298,6 +325,7 @@ def _pruned(kept: str, before: str | None, root: Path) -> None:
     for version in set_aside:
         if not newer(version, kept):
             (root / ASIDE / version).unlink()
+            (root / UNREACHED / version).unlink(missing_ok=True)
 
 
 def _removing(folder: Path) -> Path:
@@ -366,6 +394,7 @@ def main(argv: list[str] | None = None) -> None:
         if newer(version, __version__):
             (ROOT / ASIDE).mkdir(exist_ok=True)
             (ROOT / ASIDE / version).touch()
+            (ROOT / UNREACHED / version).unlink(missing_ok=True)
     for name in use(__version__):
         print(f"rosadelmar: {BIN / name} is a file of yours, left as it is", file=sys.stderr)
     print(f"rosadelmar {__version__} is laid at {laid} and is the one this computer runs")
@@ -388,6 +417,7 @@ __all__ = [
     "SERVICES",
     "TRIED",
     "TRYING",
+    "UNREACHED",
     "aside",
     "begin",
     "keep",
@@ -399,6 +429,7 @@ __all__ = [
     "signed",
     "statement",
     "trial",
+    "unreached",
     "use",
     "versions",
 ]

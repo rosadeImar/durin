@@ -637,3 +637,187 @@ def test_a_host_serves_the_labs_of_every_wire_since_its_oldest():
     assert "update" in host._spoken({"wire": relays.WIRE + 1, "wakes": True})
     assert "start a new run" in host._spoken({"wire": relays.LABS - 1, "wakes": True})
     assert host._spoken({"wire": relays.OTHERS, "wakes": False}) is None
+
+
+def _quick_redial(monkeypatch) -> None:
+    """websockets dials again after a tenth of a second each time, not its seconds' backoff."""
+    import websockets.asyncio.client
+
+    monkeypatch.setattr(websockets.asyncio.client, "backoff", lambda: iter(lambda: 0.1, None))
+
+
+@pytest.mark.parametrize("status", [404, 409, 429, 520, 530])
+def test_our_end_dials_again_whatever_status_the_relay_answers_its_dial(monkeypatch, status):
+    """A dial of our end answered a status, as a relay mid-deploy or the edge in front of it may
+    answer it, is dialled again until the relay takes it, so that our end's frames still go: it
+    never stops for good with its sessions left waiting."""
+    _quick_redial(monkeypatch)
+
+    async def scripted():
+        dials, refusing = [0], [False]
+        came = asyncio.Queue()
+
+        def answer(connection, request):
+            dials[0] += 1
+            if refusing[0] and dials[0] <= 4:
+                body = b'{"error":"scripted"}'
+                return Response(status, "", Headers({"Content-Length": str(len(body))}), body)
+            return None
+
+        async def handler(socket):
+            await socket.send(_text({"have": 0, "end": "campaign"}))
+            if not refusing[0]:
+                refusing[0] = True
+                await socket.close(1012, "service restart")
+                return
+            async for message in socket:
+                await came.put(json.loads(message))
+
+        server = await serve(handler, "127.0.0.1", 0, process_request=answer, max_size=None)
+        address = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        relay = Relay(address, RUN, "token", end="campaign")
+        relay.start()
+        try:
+            frames = relay.session("ada")
+            await asyncio.wait_for(frames.send({"kind": "open"}), 5)
+            got = await asyncio.wait_for(came.get(), 5)
+        finally:
+            if relay._thread.is_alive():
+                await asyncio.to_thread(relay.stop)
+            server.close()
+        return got, dials[0]
+
+    got, dials = asyncio.run(scripted())
+    assert got["frame"] == {"kind": "open"}
+    assert dials >= 5
+
+
+def test_a_message_an_end_does_not_know_is_counted_and_passed_over(capsys):
+    """A message of the relay's that this end does not know, as a newer relay may send, is
+    written on stderr with how many there have been and passed over: the connection goes on and
+    what comes after it reaches its session."""
+
+    async def scripted():
+        async def handler(count, socket):
+            await socket.send(_text({"have": 0, "end": "campaign"}))
+            await socket.send(_text({"news": 1}))
+            await socket.send(_text({"end": "lab", "news": 2}))
+            frame = {"id": 1, "end": "lab", "session": "ada", "frame": {"kind": "ok"}}
+            await socket.send(_text({**frame, "computer": "wren"}))
+            await socket.wait_closed()
+
+        server, address = await _listening(handler)
+        relay = Relay(address, RUN, "token", end="campaign")
+        relay.start()
+        try:
+            frames = relay.session("ada", "lab", person="wren")
+            return await asyncio.wait_for(frames.receive(), 5)
+        finally:
+            await asyncio.to_thread(relay.stop)
+            server.close()
+
+    assert asyncio.run(scripted()) == {"kind": "ok"}
+    said = capsys.readouterr().err
+    assert "a message it does not know (1 so far)" in said
+    assert "a message it does not know (2 so far)" in said
+
+
+def test_a_computers_one_connection_passes_over_a_message_of_a_run_it_does_not_know(capsys):
+    """On a computer's one connection, a message naming a run it holds that it does not know is
+    passed over, and the connection goes on."""
+
+    async def scripted():
+        async def handler(count, socket):
+            async for message in socket:
+                said = json.loads(message)
+                if said.get("hold") == RUN:
+                    await socket.send(_text({"held": RUN}))
+                    await socket.send(_text({"run": RUN, "news": 1}))
+                    await socket.send(_text({"runs": [], "ended": []}))
+            await socket.wait_closed()
+
+        server, address = await _listening(handler)
+        computer = Computer(address, "key")
+        held = computer.relay(RUN)
+        running = asyncio.ensure_future(computer.run())
+        holding = asyncio.ensure_future(held.run())
+        try:
+            await asyncio.wait_for(computer.changed.wait(), 5)
+            return running.done()
+        finally:
+            running.cancel()
+            holding.cancel()
+            await asyncio.gather(running, holding, return_exceptions=True)
+            server.close()
+
+    assert asyncio.run(scripted()) is False
+    assert "a message it does not know (1 so far)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("wire", [1, 2])
+def test_a_frame_the_relay_never_receipts_closes_the_connection_which_dials_again(
+    monkeypatch, wire
+):
+    """A connection on which a frame sent waits for the relay's receipt past ``RECEIPT_SECONDS``
+    is closed by this end and dialled again, and the frame goes again on the new one: a socket
+    the relay no longer has, left open at this end, is mended by this rule and not by the
+    library's keepalive, which takes most of a minute."""
+    monkeypatch.setattr(relays, "RECEIPT_SECONDS", 0.5)
+    listed = {"computer": {"id": "c" * 32, "name": "mac"}, "login": "wren", "runs": [], "ended": []}
+
+    async def scripted():
+        again = asyncio.Event()
+        came: dict[int, list[dict]] = {}
+
+        async def handler(count, socket):
+            came[count] = []
+            if wire == 1:
+                await socket.send(_text({"have": 0, "end": "campaign"}))
+            else:
+                await socket.send(_text(listed))
+            async for message in socket:
+                said = json.loads(message)
+                came[count].append(said)
+                if said.get("hold") == RUN:
+                    await socket.send(_text({"held": RUN}))
+                    if count == 1:
+                        await socket.send(_text({"run": RUN, "have": 0, "end": "campaign"}))
+                if said.get("frame") == {"kind": "said"} and count == 1:
+                    # The relay no longer has the socket: nothing comes on it, and nothing it
+                    # sends is read, the keepalive's pings among them.
+                    socket.transport.pause_reading()
+                if said.get("frame") == {"kind": "said"} and count > 1:
+                    again.set()
+
+        server, address = await _listening(handler)
+        if wire == 1:
+            relay = Relay(address, RUN, "token", end="campaign")
+            relay.start()
+            stop = lambda: asyncio.to_thread(relay.stop)  # noqa: E731
+            frames = relay.session("ada", person="wren")
+        else:
+            computer = Computer(address, "key")
+            held = computer.relay(RUN)
+            tasks = [asyncio.ensure_future(computer.run()), asyncio.ensure_future(held.run())]
+
+            async def stop():
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+            while not held.connected:
+                await asyncio.sleep(0.01)
+            frames = held.session("ada", "campaign")
+        try:
+            await frames.send({"kind": "said"})
+            await asyncio.wait_for(again.wait(), 5)
+        finally:
+            await stop()
+            server.close()
+        return came
+
+    came = asyncio.run(scripted())
+    first = [said["frame"] for said in came[1] if "id" in said]
+    later = [said["frame"] for said in came[2] if "id" in said]
+    assert {"kind": "said"} in first
+    assert {"kind": "said"} in later
