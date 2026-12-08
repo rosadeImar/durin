@@ -407,6 +407,24 @@ def test_a_login_its_person_declares_is_kept_and_must_be_in_their_home(tmp_path,
         harnesses.add("mine", (sys.executable,), yes=True, login=["/etc/mine.json"], fence=_bare)
 
 
+def test_a_harness_is_added_on_its_words_facts_before_it_says_its_name(tmp_path, monkeypatch):
+    """A harness added by a word we hold facts of, which name it, is checked on those facts, and so
+    in the fence their login gives its agents (``sandbox.fence``), before it has said its name:
+    checked on none, Claude Code, Codex and OpenCode were started outside any sandbox, on their
+    person's own settings, so the MCP servers named there started and outlived the check."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: harnesses.Checked(None))
+    checked = {}
+
+    def fence(harness: harnesses.Harness) -> None:
+        checked[harness.word] = harness.facts
+
+    named = [each for each in harnesses.known() if each.names]
+    for held in named:
+        harnesses.add(held.word, (sys.executable,), yes=True, fence=fence)
+    assert checked == {held.word: held for held in named}
+
+
 def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
     assert harnesses.chat({"CLAUDECODE": "1"}) == "claude"
     assert harnesses.chat({"CODEX_SANDBOX": "seatbelt"}) == "codex"
