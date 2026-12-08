@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from durin.computer import cli
 from durin.computer import sandbox as sandboxes
 from durin.harness import harnesses, logins
 from durin.session import isolation
@@ -125,3 +126,29 @@ def test_a_fenced_command_reaches_only_its_fence_of_its_home(tmp_path):
     assert done.returncode == 0, done.stderr
     assert (run / "made").exists() and (copy / "auth.json").read_text() == "new\n"
     assert not (home / "mine").exists()
+
+
+def test_harness_add_as_its_person_writes_it_checks_it_in_its_agents_sandbox(monkeypatch):
+    """`harness add WORD --login PATH --yes -- COMMAND` adds WORD on that login by that command,
+    its options its own, checked in the sandbox its agents run in (`sandbox.fence`): an option
+    after the word was taken for its command, and a harness added was checked outside any sandbox,
+    on its person's settings, so their own MCP servers started and outlived the check."""
+    asked = {}
+
+    def add(word, command, **given):
+        asked.update(word=word, command=command, **given)
+        return harnesses.Harness(word, word, None, None, tuple(command), ""), harnesses.Checked(
+            None
+        )
+
+    monkeypatch.setattr(harnesses, "add", add)
+    with pytest.raises(SystemExit) as ended:
+        cli.main(["harness", "add", "mine", "--login", "~/.mine/", "--yes", "--", "mine", "--acp"])
+    assert ended.value.code == 0
+    assert asked == {
+        "word": "mine",
+        "command": ["mine", "--acp"],
+        "yes": True,
+        "login": ["~/.mine/"],
+        "fence": sandboxes.fence,
+    }

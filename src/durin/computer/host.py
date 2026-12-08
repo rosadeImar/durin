@@ -2309,7 +2309,7 @@ def main(argv: list[str] | None = None) -> None:
     arguments.wire = min(said.document.relay_wire, DIAL)
     # What ran here before harnesses were added is one of them from now on (`harnesses.installed`),
     # so that a version on trial gets as far as the one before it.
-    harnesses.installed()
+    harnesses.installed(sandbox.fence)
     releases, trying = update.releases(), None
     if releases is not None and (trial := release.trial(releases)) is not None:
         if trial[0] != __version__:

@@ -31,8 +31,9 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   reaches your network, and its harness's login, which it calls its model with. Claude Code keeps
   its login in your keychain on a Mac, so an agent of it reaches that, and with it any item a
   command-line tool keeps there through the `security` command, as some do; OpenCode keeps its
-  login in its data folder, `~/.local/share/opencode`, so an agent of it reaches that, your own
-  OpenCode sessions among it. It cannot read this computer's key, nor turn its sandbox off.
+  login in the database of its data folder, `~/.local/share/opencode`, which holds every OpenCode
+  session of yours too, so an agent of it reads and writes them all, and its own sessions are kept
+  among yours. It cannot read this computer's key, nor turn its sandbox off.
   `rosadelmar computer sandbox` says where each harness's agents run, and `rosadelmar computer
   sandbox off` turns the sandbox off, from each agent's next turn.
 - **An agent's login is a copy of yours.** Where a harness keeps its login in a file (Codex's
@@ -42,7 +43,9 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   written over the older, so a token your own harness or an agent refreshes reaches the other.
   The copy is all an agent's home shows of that file's folder, and all it writes of your home
   beside its run's folder. Every agent of one harness on your computer shares its copy, which an
-  agent in no sandbox uses too.
+  agent in no sandbox uses too, and what a harness writes beside its login lands beside the copy,
+  shared by its agents and none of it yours: Cursor's own state there, its skills and its record
+  of the code its agents wrote.
 - **Where an agent runs in no sandbox.** On a Linux whose kernel has no Landlock 2, and for a
   harness whose login Durin does not know where it keeps (Hermes, and any you add with `--yes`
   and no `--login`), an agent runs with no sandbox or container around it: whatever your user can
@@ -58,7 +61,8 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
 - **What adding a harness fetches.** `rosadelmar computer harness add WORD` fetches what ACP's
   registry lists for that word, at the version it lists then and at no other time; a harness that
   is an npm package runs on a Node that Durin fetches once, checked by its SHA-256. A command of
-  your own (`add WORD -- COMMAND...`) is run where it is.
+  your own (`add WORD -- COMMAND...`) is run where it is. Adding one starts it once to check it,
+  as its agents start: in their sandbox, where they run in one.
 - **What a run's task fetches.** Where a run's task names toolchains, its agents' shells are given
   them. Elsewhere than Linux on x86-64, Durin asks for each at the https address the run names
   for your platform, takes no more than the bytes the run says it holds, keeps it only once it is
