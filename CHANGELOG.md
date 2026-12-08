@@ -3,6 +3,37 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.3.2
+
+- **On Linux, an agent reads only its run's folders of your home.** An agent on Linux ran as you
+  with nothing around it, so it could read your whole home. Each of its turns, each `work` job it
+  runs and the doctor's start of its harness now run under the kernel's Landlock, version 2 or
+  later (Linux 5.19), as they do under the Mac's own sandbox: in your home it reads its run's
+  folder, Durin's cache and installation, its harness's programs, the folders of its PATH there
+  and any folder you list in `~/.config/durin/sandbox-reads`, and it writes its run's folder and
+  its login. On a kernel with no Landlock 2, agents run as before, and the doctor's `sandbox` line
+  says so.
+- **Cursor's and OpenCode's agents run in the sandbox too, and none of your settings reach an
+  agent.** An OpenCode agent started the MCP servers you set up for yourself, which its config
+  folder named. On a Mac and on Linux, the agents of Claude Code, Codex, Cursor and OpenCode now
+  run in the sandbox, and an agent's home shows only what the sandbox lets it reach, so no MCP
+  server, hook, plugin or rule of yours starts in it. Each Cursor agent keeps its chats and
+  projects in its own folder. An OpenCode agent still reads and writes `~/.local/share/opencode`,
+  where OpenCode keeps its login in the same database as every OpenCode session of yours.
+- **An agent's login is a copy of yours.** Where a harness keeps its login in a file (Codex's
+  `~/.codex/auth.json`, Claude Code's on Linux, Cursor's), its agents now use one copy of it,
+  under `~/.local/state/durin/logins`, which the service keeps in step with yours every second,
+  the newer written over the older, so a token that either side refreshes reaches the other. An
+  agent no longer writes any file in your own harnesses' folders.
+- **Say where a harness keeps its login with `--login`.** `rosadelmar computer harness add WORD
+  --login PATH`, once for each file, or folder ending in `/`, runs the agents of a harness Durin
+  holds no facts of in the sandbox, on a copy of each file. A release before this one cannot read
+  a harness added so.
+- **Adding a harness starts it as its agents start.** `rosadelmar computer harness add`, setup and
+  the service checked a harness by starting it on your own settings, which started your MCP
+  servers outside any sandbox; it now starts in its agents' sandbox. `--yes`, `--login` and
+  `--sign-in` now work after the harness's word, where before they were taken for its command.
+
 ## 2.3.1
 
 - **On a Mac, an agent reads only its run's folders of your home.** An agent of Claude Code or
