@@ -1,12 +1,17 @@
-# Cursor's CLI. It keeps its model, the grants it is given always and its sessions in its config folder, so each session has
-# one of its own, its login staying its person's.
+# Cursor's CLI. It keeps its model, the grants it is given always and its sessions in its config folder, and what it keeps of
+# each project in its data folder, so each session has one of its own for both, as its own default is one, its login staying
+# its person's.
 word = "cursor"
 names = []
 ids = ["cursor"]
 command = "cursor-agent"
 serve = ["acp"]
 chat = "CURSOR_AGENT"
+# Its login: its file, `~/.config/cursor` on Linux and `~/.cursor` on a Mac, which its agents hold a copy of
+# (`durin.harness.logins`), its locks beside the copy, or the Keychain on a Mac, which it reads and writes in a sandbox. Not
+# the rest of `~/.cursor`, whose MCP servers, hooks, plugins and rules are its person's.
+login = ["~/.config/cursor/auth.json", "~/.cursor/auth.json", "~/Library/Keychains/"]
 
 [env]
-XDG_CONFIG_HOME = "~/.config"
 CURSOR_CONFIG_DIR = "{session}/cursor"
+CURSOR_DATA_DIR = "{session}/cursor"

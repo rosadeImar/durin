@@ -848,7 +848,8 @@ CURSOR = Harness(
 # Mac too), which keeps its sessions beside the credentials `opencode auth login` saves, whatever
 # its provider: it makes the file as it first starts, signed in or not, and runs its free models
 # with no login. Its configuration (models, providers, MCP servers, plugins, its own AGENTS.md) is
-# in its config folder, under the lab's own HOME, so its person's stays out on any folder. Its
+# its person's config folder, `~/.config/opencode`, which a lab's home in a sandbox does not show
+# (`harnesses.home`), so their servers start in no lab there; outside one, they do. Its
 # models are each provider's (`anthropic/claude-haiku-5-5`), each with its efforts and `default`,
 # which it offers as the session's options and keeps on its session. Each command it runs is given
 # its environment whole, with its own variables beside it. It asks before it reads a `.env` file.

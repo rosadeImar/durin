@@ -6,8 +6,10 @@ It is on unless its person turned it off (``durin sandbox off``: a file beside t
 ``OFF``). Within it an agent writes its run's folder, and reads that, the cache, Durin's own
 installation, its harness's programs and the folders of its PATH (``harnesses.reach``), and each
 folder its person adds, one a line, in a file beside the key (``READS``); it reads and writes its
-login. A harness whose facts do not say what its login is runs in none, as does every agent on a
-computer whose sandbox Durin does not make yet (``MADE``: a Mac's alone).
+login's copies (``durin.harness.logins``) and each folder of its login. A harness whose facts do
+not say what its login is, and whose person did not either, runs in none, as does every agent on a
+computer whose sandbox Durin does not make (``MADE``: a Mac's, and Linux's where its kernel takes
+Landlock, ``isolation.LANDLOCK_LEAST`` or later).
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from durin.session import isolation, session_program
 
 OFF, READS = "sandbox-off", "sandbox-reads"
 # The computers whose sandbox Durin makes.
-MADE = ("darwin",)
+MADE = ("darwin", "linux")
 
 
 def on() -> bool:
@@ -58,7 +60,7 @@ def fence(
     """The fence an agent of ``harness`` runs in here, writing ``writable`` and reading
     ``readable`` beside what every agent of it reaches; None where it runs in none."""
     reached = harnesses.reach(harness)
-    if not on() or reached is None or sys.platform not in MADE:
+    if not on() or reached is None or _unmade() is not None:
         return None
     reaches, login = reached
     return isolation.Fence(
@@ -70,14 +72,29 @@ def fence(
     )
 
 
+def _unmade() -> str | None:
+    """Why Durin makes no sandbox on this computer, or None where it makes one."""
+    if sys.platform not in MADE:
+        return "Durin makes one on a Mac and on Linux alone"
+    if sys.platform == "linux" and (version := isolation.landlock()) < isolation.LANDLOCK_LEAST:
+        took = f"Landlock {version}" if version else "no Landlock"
+        least = isolation.LANDLOCK_LEAST
+        return f"this computer's kernel takes {took}, and Durin's needs Landlock {least} or later"
+    return None
+
+
 def said(harness: harnesses.Harness) -> str:
     """What the doctor says of where an agent of ``harness`` runs here."""
-    if sys.platform not in MADE:
-        return "outside any sandbox: Durin makes one on a Mac alone so far"
+    if (unmade := _unmade()) is not None:
+        return f"outside any sandbox: {unmade}"
     if not on():
         return "outside any sandbox, which is off here: `rosadelmar computer sandbox on`"
     if harnesses.reach(harness) is None:
-        return "outside any sandbox: Durin does not know where its login is"
+        return (
+            "outside any sandbox: Durin does not know where its login is, which "
+            f"`rosadelmar computer harness add {harness.word} --login PATH` says, a file or a "
+            "folder ending in / for each"
+        )
     return "in the sandbox: it reads only its run's folders of your home"
 
 

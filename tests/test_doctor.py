@@ -367,7 +367,7 @@ def test_setup_pairs_a_computer_with_no_key_serves_and_waits_only_for_what_passe
 
     monkeypatch.setattr(cli.doctor, "check", check)
     added = []
-    monkeypatch.setattr(harnesses, "add", added.append)
+    monkeypatch.setattr(harnesses, "add", lambda word, fence: added.append(word))
     monkeypatch.setenv("CLAUDECODE", "1")
     folders = [tmp_path / name for name in ("runs", "cache")]
     monkeypatch.setattr(cli.service, "ROOT", folders[0])
@@ -388,13 +388,13 @@ def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(mo
     can work where they set up; one added already is not fetched again."""
     done = []
 
-    def installed():
+    def installed(fence):
         done.append("opencode")
         return ["opencode"]
 
     monkeypatch.setattr(harnesses, "installed", installed)
     monkeypatch.setattr(harnesses, "named_by", lambda word: held or None)
-    monkeypatch.setattr(harnesses, "add", done.append)
+    monkeypatch.setattr(harnesses, "add", lambda word, fence: done.append(word))
     monkeypatch.setenv("CLAUDECODE", "1")
     cli._added(False)
     assert done == ["opencode"] + ([] if held else ["claude"])

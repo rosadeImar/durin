@@ -739,7 +739,7 @@ def _persons_launch(
         json.dumps(command, indent=2) + "\n", encoding="utf-8"
     )
     environment = {**shell(lab, session.directory), **own}
-    harnesses.home(Path(environment["HOME"]), fence)
+    harnesses.home(Path(environment["HOME"]), fence, harness)
     return command, {**environment, "PATH": f"{environment['PATH']}:{path}"}
 
 

@@ -24,7 +24,7 @@ import pytest
 from support import scripted_harness
 from support import scripted_messages_server as messages
 
-from durin.harness import acp_client, adapter, harnesses
+from durin.harness import acp_client, adapter, harnesses, logins
 from durin.session import isolation, session_program
 
 AGENTS = [
@@ -65,6 +65,10 @@ def test_a_word_that_means_several_or_none_is_refused_with_what_to_do():
         harnesses.find("hermes", AGENTS)
 
 
+def _bare(harness: harnesses.Harness) -> None:
+    """No fence: what a harness is added as, not where its agents run."""
+
+
 def _archive(program: Path) -> bytes:
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
@@ -96,25 +100,25 @@ def test_what_the_registry_lists_is_fetched_whole_and_started_and_a_failed_renew
     data = _archive(scripted)
     monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
     with pytest.raises(harnesses.Refused, match="--yes"):
-        harnesses.add("new-agent", agents=_listed(data))
+        harnesses.add("new-agent", agents=_listed(data), fence=_bare)
     assert harnesses.added() == () and not (harnesses.ROOT / "new-agent" / "1").exists()
-    one, said = harnesses.add("new-agent", yes=True, agents=_listed(data))
+    one, said = harnesses.add("new-agent", yes=True, agents=_listed(data), fence=_bare)
     assert said.why is None and said.models == ("one",)
     assert one.start == (str(harnesses.ROOT / "new-agent" / "1" / "agent"), "acp")
     assert harnesses.added() == (one,) and one.name == "scripted" and one.version == "1"
     with pytest.raises(harnesses.Refused, match="is another file"):
-        harnesses.add("new-agent", yes=True, agents=_listed(data, "2", "0" * 64))
+        harnesses.add("new-agent", yes=True, agents=_listed(data, "2", "0" * 64), fence=_bare)
     # A program that starts and speaks no ACP: `true`, wherever this system keeps it.
     broken = _archive(Path(shutil.which("true")))
     monkeypatch.setattr(harnesses, "_fetched", lambda url: broken)
     with pytest.raises(harnesses.Refused, match="cannot run an agent here"):
-        harnesses.add("new-agent", yes=True, agents=_listed(broken, "2"))
+        harnesses.add("new-agent", yes=True, agents=_listed(broken, "2"), fence=_bare)
     assert harnesses.added() == (one,) and Path(one.start[0]).is_file()
     assert not (harnesses.ROOT / "new-agent" / "2").exists()
     monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
-    three, _ = harnesses.add("new-agent", yes=True, agents=_listed(data, "3"))
+    three, _ = harnesses.add("new-agent", yes=True, agents=_listed(data, "3"), fence=_bare)
     assert harnesses.added() == (three,) and Path(one.start[0]).is_file()
-    harnesses.add("new-agent", yes=True, agents=_listed(data, "4"))
+    harnesses.add("new-agent", yes=True, agents=_listed(data, "4"), fence=_bare)
     assert not Path(one.start[0]).exists() and Path(three.start[0]).is_file()
     harnesses.remove("new-agent")
     assert harnesses.added() == () and not (harnesses.ROOT / "new-agent").exists()
@@ -124,8 +128,8 @@ def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(script
     """The customer's case: `add hermes -- hermes acp`. Its command is kept by its whole path, with
     the PATH of the shell that added it, so that the service finds what that shell found."""
     with pytest.raises(harnesses.Refused, match="is not on this shell's PATH"):
-        harnesses.add("mine", ("no-such-program", "acp"), yes=True)
-    mine, said = harnesses.add("mine", (scripted_harness.COMMAND, "acp"), yes=True)
+        harnesses.add("mine", ("no-such-program", "acp"), yes=True, fence=_bare)
+    mine, said = harnesses.add("mine", (scripted_harness.COMMAND, "acp"), yes=True, fence=_bare)
     assert mine.start == (str(scripted), "acp") and mine.path == os.environ["PATH"]
     assert mine.program.command == "mine" and said.models == ("one",)
 
@@ -171,10 +175,11 @@ def test_the_doctor_leaves_nothing_of_a_harness_behind(scripted, tmp_path, monke
     assert list(folders.iterdir()) == []
 
 
-def test_the_doctor_opens_a_harness_as_its_labs_are_opened(scripted, monkeypatch):
+def test_the_doctor_opens_a_harness_as_its_labs_are_opened(scripted, tmp_path, monkeypatch):
     """Claude Code is checked with none of its person's settings and no server of their claude.ai
     account, as its labs are: checked with them, it connected that account's servers (8 December
     2026)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     opened = []
     call = acp_client._Connection.call
 
@@ -199,7 +204,7 @@ def test_the_doctor_opens_a_harness_as_its_labs_are_opened(scripted, monkeypatch
 def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
     out = harnesses.Checked("it is not signed in", "x", "1", (("web", "Browser"),), signed_out=True)
     monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: out)
-    _, said = harnesses.add("mine", (sys.executable,), yes=True)
+    _, said = harnesses.add("mine", (sys.executable,), yes=True, fence=_bare)
     assert said.sign_in == (("web", "Browser"),) and len(harnesses.added()) == 1
 
 
@@ -207,9 +212,9 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     """An agent is granted everything it asks, so Claude Code is opened with none of its person's
     settings and no server but those its client gives it, on a folder of its own that holds nothing
     of theirs, its login found where its person signed in, and Codex on a folder of its own that
-    holds its person's login alone, at the model and effort it runs at; found by the name a harness
-    says of itself. Hermes, whose sessions of one folder share one program, has a folder of its own
-    that links its person's."""
+    holds the copy of its person's login alone (``durin.harness.logins``), at the model and effort
+    it runs at; found by the name a harness says of itself. Hermes, whose sessions of one folder
+    share one program, has a folder of its own that links its person's."""
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".codex").mkdir()
     for name in ("auth.json", "config.toml", "AGENTS.md", "hooks.json"):
@@ -236,7 +241,8 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     assert own.is_relative_to(tmp_path / "b") and [path.name for path in own.iterdir()] == [
         "auth.json"
     ]
-    assert (own / "auth.json").resolve() == tmp_path / ".codex/auth.json"
+    copy = (own / "auth.json").resolve()
+    assert copy.is_relative_to(logins.folder("codex")) and copy.read_text() == "theirs\n"
     assert command[command.index("--fails") + 1] == harnesses.facts("codex").fails
     # At its own default it is given no model and no effort.
     _, environment, _ = harnesses.start(codex, "codex:", None, tmp_path / "b")
@@ -324,6 +330,83 @@ def test_a_labs_home_shows_its_persons_but_their_shells_files(tmp_path, monkeypa
     assert (ours / ".profile").read_text() == "export PATH=/lab\n"
 
 
+def test_a_labs_home_shows_only_what_its_fence_reaches_and_its_logins_copy(tmp_path, monkeypatch):
+    """Within a fence, a lab's home shows of its person's only what the fence reaches, so that its
+    harness finds none of their servers, hooks or rules to start (an OpenCode agent started its
+    person's MCP servers, 8 December 2026): a folder that holds some of it is a folder of links to
+    that alone, one a home laid before as a link too. Fenced or not, the folder of a file of its
+    login shows as the folder of its copy, where its harness renames a new one over it, and nothing
+    else of its person's folder is there."""
+    theirs, ours = tmp_path / "theirs", tmp_path / "ours"
+    for path in (".config/cursor", ".config/opencode", ".local/share/opencode", ".codex"):
+        (theirs / path).mkdir(parents=True)
+    for path in (".config/cursor/auth.json", ".config/cursor/mcp.json", ".codex/config.toml"):
+        (theirs / path).write_text("theirs\n")
+    ours.mkdir()
+    (ours / ".config").symlink_to(theirs / ".config")
+    monkeypatch.setenv("HOME", str(theirs))
+    login = (f"{theirs}/.config/cursor/auth.json", f"{theirs}/.local/share/opencode/")
+    mine = harnesses.Harness("mine", "mine", "1", None, ("/m",), "", login=login)
+    logins.keep("mine", login)
+    copy = logins.folder("mine") / ".config/cursor"
+    harnesses.home(ours, isolation.Fence(theirs, (), harnesses.reach(mine)[1]), mine)
+    assert [path.name for path in (ours / ".config").iterdir()] == ["cursor"]
+    assert (ours / ".config/cursor").readlink() == copy
+    assert [path.name for path in copy.iterdir()] == ["auth.json"]
+    assert (ours / ".local/share/opencode").readlink() == theirs / ".local/share/opencode"
+    assert not (ours / ".codex").exists()
+    unfenced = tmp_path / "unfenced"
+    unfenced.mkdir()
+    harnesses.home(unfenced, None, mine)
+    assert (unfenced / ".config/cursor").readlink() == copy
+    assert (unfenced / ".config/opencode").readlink() == theirs / ".config/opencode"
+
+
+def test_a_logins_copy_and_its_persons_file_each_take_the_others_newer(tmp_path, monkeypatch):
+    """A token its person's own harness refreshes reaches the copy its agents share, and one an
+    agent refreshes reaches its person, the newer written over the older; neither is ever removed,
+    and its person's file is never made."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".codex").mkdir()
+    theirs = tmp_path / ".codex/auth.json"
+    theirs.write_text("1")
+    login = ("~/.codex/auth.json", "~/.absent/auth.json")
+    logins.keep("codex", login)
+    (copy,) = logins.copies("codex", login).values()
+    assert copy.read_text() == "1" and copy.stat().st_mode & 0o777 == 0o600
+
+    def written(path, text, at):
+        path.write_text(text)
+        os.utime(path, ns=(at, at))
+
+    written(copy, "2", theirs.stat().st_mtime_ns + 10**9)
+    logins.keep("codex", login)
+    assert theirs.read_text() == "2"
+    written(theirs, "3", copy.stat().st_mtime_ns + 10**9)
+    logins.keep("codex", login)
+    assert copy.read_text() == "3"
+    theirs.unlink()
+    logins.keep("codex", login)
+    assert copy.read_text() == "3" and not theirs.exists()
+
+
+def test_a_login_its_person_declares_is_kept_and_must_be_in_their_home(tmp_path, monkeypatch):
+    """A harness its person says the login of, each file or folder, is added on it, keeps it when
+    it is added again without one, and runs its agents in the sandbox (``reach``); a path outside
+    their home is refused."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: harnesses.Checked(None))
+    declared = ("~/.mine/auth.json", "~/.mine/data/")
+    harnesses.add("mine", (sys.executable,), yes=True, login=declared, fence=_bare)
+    login = (f"{tmp_path}/.mine/auth.json", f"{tmp_path}/.mine/data/")
+    assert harnesses.added()[0].login == login
+    harnesses.add("mine", (sys.executable,), yes=True, fence=_bare)
+    (mine,) = harnesses.added()
+    assert mine.login == login and harnesses.reach(mine) is not None
+    with pytest.raises(harnesses.Refused, match="not in your home"):
+        harnesses.add("mine", (sys.executable,), yes=True, login=["/etc/mine.json"], fence=_bare)
+
+
 def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
     assert harnesses.chat({"CLAUDECODE": "1"}) == "claude"
     assert harnesses.chat({"CODEX_SANDBOX": "seatbelt"}) == "codex"
@@ -336,7 +419,7 @@ def _added(scripted, tmp_path, monkeypatch, model, fence=None):
     and its session's folder."""
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
     (tmp_path / "person").mkdir(exist_ok=True)
-    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True)
+    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True, fence=_bare)
     directory = tmp_path / "session"
     for name in ("lab", "client"):
         (directory / name).mkdir(parents=True)
@@ -417,7 +500,7 @@ def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_
     model another harness runs is never made: its wake is told why, and the lab rests."""
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
     (tmp_path / "person").mkdir()
-    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True)
+    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True, fence=_bare)
     directory = tmp_path / "session"
     for name in ("lab", "client"):
         (directory / name).mkdir(parents=True)

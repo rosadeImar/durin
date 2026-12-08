@@ -8,8 +8,9 @@ chat = "CLAUDECODE"
 mode = "bypassPermissions"
 # It also takes a model's whole name, which its list gives another (`haiku` for `claude-haiku-5-5`).
 whole = false
-# Its login, which it reads and writes in a sandbox: the Keychain's.
-login = ["~/Library/Keychains"]
+# Its login: the Keychain's on a Mac, which it reads and writes in a sandbox, and elsewhere its file, which its agents hold a
+# copy of (`durin.harness.logins`).
+login = ["~/Library/Keychains/", "~/.claude/.credentials.json"]
 
 [meta.claudeCode.options]
 settingSources = []
@@ -17,7 +18,8 @@ strictMcpConfig = true
 
 [env]
 # Where it keeps its login, apart from its folder: empty, the Keychain's on a Mac, under no folder's name, and elsewhere
-# $HOME/.claude/.credentials.json, which a lab's home links (`harnesses.home`), so it renames a token it refreshes there.
+# $HOME/.claude/.credentials.json, whose folder a lab's home shows as its copy's (`harnesses.home`), so it renames a token it
+# refreshes there, a file and not a link, which it refuses.
 CLAUDE_SECURESTORAGE_CONFIG_DIR = ""
 BASH_DEFAULT_TIMEOUT_MS = "2147483647"
 BASH_MAX_TIMEOUT_MS = "2147483647"

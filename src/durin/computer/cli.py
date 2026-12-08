@@ -11,9 +11,9 @@ Mac and on Linux:
   under ``curl | sh`` is the script, and says each step as it begins, a line, or with ``--json`` as
   ``{"event": "step", "step", "said"}``; a step that fails says why and that ``durin setup`` run
   again goes on from there, with ``--json`` as ``{"event": "failed", "error"}``;
-- ``durin harness [add WORD [--yes] [--sign-in WAY] [-- COMMAND...] | remove WORD]``: the
-  harnesses this computer's agents run on (``durin.harness.harnesses``), each as it stands, one
-  added, renewed or removed;
+- ``durin harness [add WORD [--yes] [--sign-in WAY] [--login PATH]... [-- COMMAND...] | remove
+  WORD]``: the harnesses this computer's agents run on (``durin.harness.harnesses``), each as it
+  stands, one added, renewed or removed, on the login its person declares where they declare one;
 - ``durin status [--json]``: the doctor's reading, its service's beside it;
 - ``durin update [--now] [on|off]``: the newer release the relay names to this computer's key,
   which a key durin carries signed, laid, one set aside here tried again, and left for its
@@ -138,13 +138,13 @@ def _added(as_json: bool) -> None:
     process (``harnesses.chat``) where it is not among them, whatever else is, so that its person
     sets up once and their agents can work in the program they set up from; a refusal said,
     stopping nothing, since the doctor says what to do next."""
-    harnesses.installed()
+    harnesses.installed(sandbox.fence)
     word = harnesses.chat(os.environ)
     if word is None or harnesses.named_by(word) is not None:
         return
     _step(as_json, "harness", f"adding {word}, the program you are using")
     try:
-        harnesses.add(word)
+        harnesses.add(word, fence=sandbox.fence)
     except (harnesses.Refused, OSError) as error:
         _step(as_json, "harness", f"{word} is not added: {error}")
 
@@ -156,10 +156,15 @@ def harness(arguments: argparse.Namespace) -> int:
         print(f"rosadelmar: {arguments.word} is removed", flush=True)
         return 0
     if arguments.act == "add":
-        command = arguments.command[1:] if arguments.command[:1] == ["--"] else arguments.command
         if arguments.sign_in is not None:
             harnesses.sign_in(arguments.word, arguments.sign_in)
-        added, said = harnesses.add(arguments.word, command, yes=arguments.yes)
+        added, said = harnesses.add(
+            arguments.word,
+            arguments.command,
+            yes=arguments.yes,
+            login=arguments.login,
+            fence=sandbox.fence,
+        )
         print(f"rosadelmar: {added.word} is added\n{doctor.stood(added, said)}", flush=True)
         return 0 if said.why is None else doctor.UNRUNNABLE
     here = [(each, harnesses.check(each, sandbox.fence(each))) for each in harnesses.added()]
@@ -381,8 +386,16 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         "--yes", action="store_true", help="add one that is new to rosadelmar, as it says"
     )
     has.add_argument("--sign-in", metavar="WAY", help="sign it in first, by one of its own ways")
+    has.add_argument(
+        "--login",
+        action="append",
+        metavar="PATH",
+        help="where its login is in your home, a file or a folder ending in /, each once: its "
+        "agents then run in the sandbox, on a copy of each file",
+    )
     has.add_argument("--json", action="store_true", help="JSON lines for an agent")
-    has.add_argument("command", nargs=argparse.REMAINDER, help="-- its own command")
+    # Its own command after `--`, whose options are its own; an option of ours after its word, ours.
+    has.add_argument("command", nargs="*", help="-- its own command")
     for name in VERBS:
         verbs.add_parser(name, help=f"durin {name} --help says")
     arguments = parser.parse_args(given)
