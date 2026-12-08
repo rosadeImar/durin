@@ -22,7 +22,6 @@ from __future__ import annotations
 import ctypes
 import functools
 import os
-import re
 import select
 import signal
 import socket
@@ -46,8 +45,6 @@ SCORE, FIRST = "oom_score_adj", 1000
 # temporary folders, by the names the sandbox sees.
 SANDBOX = "/usr/bin/sandbox-exec"
 SYSTEM_WRITES = ("/dev", "/private/var/folders", "/private/tmp")
-# What a regular expression of the profile reads as other than itself.
-_LITERAL = re.compile(r"([.^$*+?()\[\]{}|\\])")
 # Linux's fence: this file as a program, its word, and what a fenced process writes beside its
 # fence's own there: the system's devices, its processes' files (a shell marks itself what Linux
 # kills first, `FIRST`) and the temporary folders.
@@ -144,7 +141,7 @@ def rules(fence: Fence, version: int) -> list[tuple[Path, int]]:
     each entry beside each folder on the way down to it but a link that leads to the home, into it
     or above it, and its devices, processes and temporary folders changed, but one that holds the
     home; of the home, what it names readable read, and what it names writable read and
-    changed, a file or a name holding ``*`` by its folder (``held``)."""
+    changed."""
     known, home = KNOWN.get(version, READS | CHANGES), fence.home.resolve()
     found: list[tuple[Path, int]] = []
     at = Path("/")
@@ -158,7 +155,7 @@ def rules(fence: Fence, version: int) -> list[tuple[Path, int]]:
     system = (Path(path).resolve() for path in (*LINUX_WRITES, tempfile.gettempdir()))
     found += [(path, READS | CHANGES) for path in system if not home.is_relative_to(path)]
     found += [(path, READS) for path in fence.readable]
-    found += [(held(path, home), READS | CHANGES) for path in fence.writable]
+    found += [(path, READS | CHANGES) for path in fence.writable]
     return [(path, rights & known) for path, rights in found]
 
 
@@ -170,25 +167,6 @@ def _apart(entry: Path, home: Path) -> bool:
     except (OSError, RuntimeError):
         return False
     return not (home.is_relative_to(target) or target.is_relative_to(home))
-
-
-def reached(fence: Fence) -> tuple[Path, ...]:
-    """What of its home a process within ``fence`` reaches, as this computer's fence holds it: what
-    it names, and on Linux what it names writable as Landlock holds it (``held``)."""
-    if sys.platform == "darwin":
-        return (*fence.readable, *fence.writable)
-    return (*fence.readable, *(held(path, fence.home) for path in fence.writable))
-
-
-def held(path: Path, home: Path) -> Path:
-    """What Landlock holds of a writable ``path`` of ``home``: a file or a name holding ``*`` by its
-    folder, since a login is saved by a file renamed over it there, which a rule on one file does
-    not allow, and a rule names no pattern, but never by the home or a folder above it; anything
-    else itself."""
-    folder = path.parent
-    if ("*" in path.name or path.is_file()) and not home.resolve().is_relative_to(folder.resolve()):
-        return folder
-    return path
 
 
 def _restrict(granted: Sequence[tuple[Path, int]], version: int) -> None:
@@ -266,13 +244,8 @@ def profile(fence: Fence) -> str:
 
 
 def _filter(path: Path) -> str:
-    """The sandbox's filter of ``path``: what lies at it and under it, or, where its name holds
-    ``*``, each name of its folder that its name matches."""
-    if "*" not in path.name:
-        return f"(subpath {_quoted(str(path.resolve()))})"
-    folder = _LITERAL.sub(r"\\\1", str(path.parent.resolve()))
-    name = "[^/]*".join(_LITERAL.sub(r"\\\1", part) for part in path.name.split("*"))
-    return f"(regex {_quoted(f'^{folder}/{name}$')})"
+    """The sandbox's filter of ``path``: what lies at it and under it."""
+    return f"(subpath {_quoted(str(path.resolve()))})"
 
 
 def _quoted(text: str) -> str:

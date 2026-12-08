@@ -6,7 +6,8 @@ It is on unless its person turned it off (``durin sandbox off``: a file beside t
 ``OFF``). Within it an agent writes its run's folder, and reads that, the cache, Durin's own
 installation, its harness's programs and the folders of its PATH (``harnesses.reach``), and each
 folder its person adds, one a line, in a file beside the key (``READS``); it reads and writes its
-login. A harness whose facts do not say what its login is runs in none, as does every agent on a
+login's copies (``durin.harness.logins``) and each folder of its login. A harness whose facts do
+not say what its login is, and whose person did not either, runs in none, as does every agent on a
 computer whose sandbox Durin does not make (``MADE``: a Mac's, and Linux's where its kernel takes
 Landlock, ``isolation.LANDLOCK_LEAST`` or later).
 """
@@ -89,7 +90,11 @@ def said(harness: harnesses.Harness) -> str:
     if not on():
         return "outside any sandbox, which is off here: `rosadelmar computer sandbox on`"
     if harnesses.reach(harness) is None:
-        return "outside any sandbox: Durin does not know where its login is"
+        return (
+            "outside any sandbox: Durin does not know where its login is, which "
+            f"`rosadelmar computer harness add {harness.word} --login PATH` says, a file or a "
+            "folder ending in / for each"
+        )
     return "in the sandbox: it reads only its run's folders of your home"
 
 

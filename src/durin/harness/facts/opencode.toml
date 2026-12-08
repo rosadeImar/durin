@@ -9,7 +9,7 @@ chat = "OPENCODE"
 mode = "build"
 # Its login, which it reads and writes in a sandbox: its data folder, whose database keeps its credentials beside its sessions.
 # Not its config folder, whose MCP servers, plugins and rules are its person's.
-login = ["~/.local/share/opencode"]
+login = ["~/.local/share/opencode/"]
 
 [env]
 XDG_DATA_HOME = "~/.local/share"
