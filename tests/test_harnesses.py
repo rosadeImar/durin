@@ -16,13 +16,15 @@ import os
 import shutil
 import sys
 import tarfile
+import tempfile
+import time
 from pathlib import Path
 
 import pytest
 from support import scripted_harness
 from support import scripted_messages_server as messages
 
-from durin.harness import adapter, harnesses, logins
+from durin.harness import acp_client, adapter, harnesses, logins
 from durin.session import isolation, session_program
 
 AGENTS = [
@@ -150,6 +152,53 @@ def test_the_doctor_starts_a_harness_in_a_home_like_its_labs(
     said = harnesses.check(harness, fence)
     assert said.why is None, said
     assert seen.read_text().split() == ["login"]
+
+
+def test_the_doctor_leaves_nothing_of_a_harness_behind(scripted, tmp_path, monkeypatch):
+    """What a harness starts may outlive it, and the doctor ends that too before its folder goes:
+    Claude Code's own program, its adapter's child, wrote in the doctor's folder for seconds after
+    the adapter had ended, so that the folder would not go, failing the doctor, or came back
+    (8 December 2026)."""
+    folders = tmp_path / "tmp"
+    folders.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folders))
+    # A child of the harness that writes in its temporary folder once the harness has ended.
+    late = (
+        '(while kill -0 $$ 2>/dev/null; do sleep 0.05; done; sleep 0.2; mkdir -p "$TMPDIR/late") '
+        f"& exec {scripted}"
+    )
+    harness = harnesses.Harness(
+        "mine", "mine", "1", None, ("/bin/sh", "-c", late), os.environ["PATH"]
+    )
+    assert harnesses.check(harness).why is None
+    time.sleep(1)
+    assert list(folders.iterdir()) == []
+
+
+def test_the_doctor_opens_a_harness_as_its_labs_are_opened(scripted, tmp_path, monkeypatch):
+    """Claude Code is checked with none of its person's settings and no server of their claude.ai
+    account, as its labs are: checked with them, it connected that account's servers (8 December
+    2026)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    opened = []
+    call = acp_client._Connection.call
+
+    def spied(self, method, params):
+        if method == "session/new":
+            opened.append(params)
+        return call(self, method, params)
+
+    monkeypatch.setattr(acp_client._Connection, "call", spied)
+    claude = harnesses.Harness(
+        "claude",
+        "@agentclientprotocol/claude-agent-acp",
+        "1",
+        "claude-acp",
+        (str(scripted),),
+        os.environ["PATH"],
+    )
+    assert harnesses.check(claude).why is None
+    assert [each["_meta"] for each in opened] == [harnesses.facts("claude").meta]
 
 
 def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
