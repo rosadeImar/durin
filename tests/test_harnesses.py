@@ -22,7 +22,7 @@ import pytest
 from support import scripted_harness
 from support import scripted_messages_server as messages
 
-from durin.harness import adapter, harnesses
+from durin.harness import adapter, harnesses, logins
 from durin.session import isolation, session_program
 
 AGENTS = [
@@ -159,9 +159,9 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     """An agent is granted everything it asks, so Claude Code is opened with none of its person's
     settings and no server but those its client gives it, on a folder of its own that holds nothing
     of theirs, its login found where its person signed in, and Codex on a folder of its own that
-    holds its person's login alone, at the model and effort it runs at; found by the name a harness
-    says of itself. Hermes, whose sessions of one folder share one program, has a folder of its own
-    that links its person's."""
+    holds the copy of its person's login alone (``durin.harness.logins``), at the model and effort
+    it runs at; found by the name a harness says of itself. Hermes, whose sessions of one folder
+    share one program, has a folder of its own that links its person's."""
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".codex").mkdir()
     for name in ("auth.json", "config.toml", "AGENTS.md", "hooks.json"):
@@ -188,7 +188,8 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     assert own.is_relative_to(tmp_path / "b") and [path.name for path in own.iterdir()] == [
         "auth.json"
     ]
-    assert (own / "auth.json").resolve() == tmp_path / ".codex/auth.json"
+    copy = (own / "auth.json").resolve()
+    assert copy.is_relative_to(logins.folder("codex")) and copy.read_text() == "theirs\n"
     assert command[command.index("--fails") + 1] == harnesses.facts("codex").fails
     # At its own default it is given no model and no effort.
     _, environment, _ = harnesses.start(codex, "codex:", None, tmp_path / "b")
@@ -274,6 +275,83 @@ def test_a_labs_home_shows_its_persons_but_their_shells_files(tmp_path, monkeypa
     assert (ours / ".claude").resolve() == theirs / ".claude"
     assert sorted(path.name for path in ours.iterdir()) == [".claude", ".profile"]
     assert (ours / ".profile").read_text() == "export PATH=/lab\n"
+
+
+def test_a_labs_home_shows_only_what_its_fence_reaches_and_its_logins_copy(tmp_path, monkeypatch):
+    """Within a fence, a lab's home shows of its person's only what the fence reaches, so that its
+    harness finds none of their servers, hooks or rules to start (an OpenCode agent started its
+    person's MCP servers, 8 December 2026): a folder that holds some of it is a folder of links to
+    that alone, one a home laid before as a link too. Fenced or not, the folder of a file of its
+    login shows as the folder of its copy, where its harness renames a new one over it, and nothing
+    else of its person's folder is there."""
+    theirs, ours = tmp_path / "theirs", tmp_path / "ours"
+    for path in (".config/cursor", ".config/opencode", ".local/share/opencode", ".codex"):
+        (theirs / path).mkdir(parents=True)
+    for path in (".config/cursor/auth.json", ".config/cursor/mcp.json", ".codex/config.toml"):
+        (theirs / path).write_text("theirs\n")
+    ours.mkdir()
+    (ours / ".config").symlink_to(theirs / ".config")
+    monkeypatch.setenv("HOME", str(theirs))
+    login = (f"{theirs}/.config/cursor/auth.json", f"{theirs}/.local/share/opencode/")
+    mine = harnesses.Harness("mine", "mine", "1", None, ("/m",), "", login=login)
+    logins.keep("mine", login)
+    copy = logins.folder("mine") / ".config/cursor"
+    harnesses.home(ours, isolation.Fence(theirs, (), harnesses.reach(mine)[1]), mine)
+    assert [path.name for path in (ours / ".config").iterdir()] == ["cursor"]
+    assert (ours / ".config/cursor").readlink() == copy
+    assert [path.name for path in copy.iterdir()] == ["auth.json"]
+    assert (ours / ".local/share/opencode").readlink() == theirs / ".local/share/opencode"
+    assert not (ours / ".codex").exists()
+    unfenced = tmp_path / "unfenced"
+    unfenced.mkdir()
+    harnesses.home(unfenced, None, mine)
+    assert (unfenced / ".config/cursor").readlink() == copy
+    assert (unfenced / ".config/opencode").readlink() == theirs / ".config/opencode"
+
+
+def test_a_logins_copy_and_its_persons_file_each_take_the_others_newer(tmp_path, monkeypatch):
+    """A token its person's own harness refreshes reaches the copy its agents share, and one an
+    agent refreshes reaches its person, the newer written over the older; neither is ever removed,
+    and its person's file is never made."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".codex").mkdir()
+    theirs = tmp_path / ".codex/auth.json"
+    theirs.write_text("1")
+    login = ("~/.codex/auth.json", "~/.absent/auth.json")
+    logins.keep("codex", login)
+    (copy,) = logins.copies("codex", login).values()
+    assert copy.read_text() == "1" and copy.stat().st_mode & 0o777 == 0o600
+
+    def written(path, text, at):
+        path.write_text(text)
+        os.utime(path, ns=(at, at))
+
+    written(copy, "2", theirs.stat().st_mtime_ns + 10**9)
+    logins.keep("codex", login)
+    assert theirs.read_text() == "2"
+    written(theirs, "3", copy.stat().st_mtime_ns + 10**9)
+    logins.keep("codex", login)
+    assert copy.read_text() == "3"
+    theirs.unlink()
+    logins.keep("codex", login)
+    assert copy.read_text() == "3" and not theirs.exists()
+
+
+def test_a_login_its_person_declares_is_kept_and_must_be_in_their_home(tmp_path, monkeypatch):
+    """A harness its person says the login of, each file or folder, is added on it, keeps it when
+    it is added again without one, and runs its agents in the sandbox (``reach``); a path outside
+    their home is refused."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: harnesses.Checked(None))
+    declared = ("~/.mine/auth.json", "~/.mine/data/")
+    harnesses.add("mine", (sys.executable,), yes=True, login=declared)
+    login = (f"{tmp_path}/.mine/auth.json", f"{tmp_path}/.mine/data/")
+    assert harnesses.added()[0].login == login
+    harnesses.add("mine", (sys.executable,), yes=True)
+    (mine,) = harnesses.added()
+    assert mine.login == login and harnesses.reach(mine) is not None
+    with pytest.raises(harnesses.Refused, match="not in your home"):
+        harnesses.add("mine", (sys.executable,), yes=True, login=["/etc/mine.json"])
 
 
 def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():

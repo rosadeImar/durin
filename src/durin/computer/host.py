@@ -69,14 +69,15 @@ as it starts, as one is added and every ``LISTING_SECONDS`` (``durin.computer.se
 says them, which of them it can run a lab on now and why not each other, what each harness says of
 itself, its models among it, and that it holds its labs in no room of ours
 (``durin.computer.setups.word``), on each run's connection, or once up its one connection, as each
-opens and again as they change. The key is the one the website gave the computer as its person
-paired it (``durin.rosadelmar.pair``), which opens the relay alone. It
-keeps how it stands in ``ROOT/.serving.json`` (``SERVING``), replaced whole as it changes, for its
-person to read: the computer's name as the website keeps it, each run it was listed and where its
-connection stands, each session it holds and whether it is opening, working or resting, and why,
-and what keeps the computer awake. While it holds a session it keeps the computer from sleeping,
-and lets it sleep once it holds none (``durin.computer.awake``), since a run's clock runs on while
-its computer sleeps.
+opens and again as they change. It keeps the copies of each harness's login its agents hold in step
+with its person's, each ``logins.SECONDS`` (``durin.harness.logins``). The key is the one the
+website gave the computer as its person paired it (``durin.rosadelmar.pair``), which opens the
+relay alone. It keeps how it stands in ``ROOT/.serving.json`` (``SERVING``), replaced whole as it
+changes, for its person to read: the computer's name as the website keeps it, each run it was
+listed and where its connection stands, each session it holds and whether it is opening, working
+or resting, and why, and what keeps the computer awake. While it holds a session it keeps the
+computer from sleeping, and lets it sleep once it holds none (``durin.computer.awake``), since a
+run's clock runs on while its computer sleeps.
 It ends, exiting ``UNPAIRED``, when the relay refuses its key, which its person revoked: at the
 list, or at once where the relay drops a run's connection on finding the key revoked and refuses it
 again (401), saying the relay's reason (``REASONS``). The computer pairs again. A durin older
@@ -152,7 +153,7 @@ from websockets.exceptions import InvalidStatus
 from durin import __version__
 from durin import _json as json
 from durin.computer import awake, carriage, erofs, sandbox, setups
-from durin.harness import harnesses
+from durin.harness import harnesses, logins
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
     DIAL,
@@ -1949,6 +1950,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     arguments.setups, _ = setups.persons((each, None) for each in harnesses.added())
     arguments.harnesses, arguments.word = [], None
     listing = asyncio.ensure_future(_listing(arguments))
+    copying = asyncio.ensure_future(_keeping())
     try:
         while True:
             now = setups.word(arguments.setups, False, arguments.harnesses)
@@ -2055,6 +2057,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     finally:
         keeping.cancel()
         listing.cancel()
+        copying.cancel()
         for task in served.values():
             task.cancel()
         if connection is not None:
@@ -2074,6 +2077,21 @@ async def _listing(arguments: argparse.Namespace) -> None:
             held, since = now, time.monotonic()
             arguments.setups, arguments.harnesses = await asyncio.to_thread(_checked)
         await asyncio.sleep(HARNESS_SECONDS)
+
+
+async def _keeping() -> None:
+    """The copies of each harness's login its agents hold in step with its person's
+    (``harnesses.kept``), each ``logins.SECONDS``; what goes wrong said once, as it changes."""
+    said = None
+    while True:
+        try:
+            await asyncio.to_thread(harnesses.kept)
+            said = None
+        except OSError as error:
+            if str(error) != said:
+                said = str(error)
+                print(f"durin: a login's copies are not kept: {said}", file=sys.stderr, flush=True)
+        await asyncio.sleep(logins.SECONDS)
 
 
 def _checked() -> tuple[tuple[setups.Setup, ...], list[dict[str, Any]]]:

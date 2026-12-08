@@ -78,7 +78,9 @@ beside what it fetched. What Durin knows of a few harnesses is a file of data ea
 `src/durin/harness/facts/WORD.toml`: the names a harness says of itself and, above all, what keeps
 its person's own settings and connected accounts out of an agent, which is granted everything it
 asks. A harness with no facts is added only with `--yes`; facts for another are one file and a pull
-request.
+request. Where its login is, which facts say and its person may say as they add it (`--login
+PATH`), is what runs its agents in the sandbox: each file of it a copy its agents share, which the
+host keeps in step with its person's (`durin.harness.logins`), and each folder its person's own.
 
 ## A host can be given a wall
 

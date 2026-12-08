@@ -147,7 +147,10 @@ def test_a_job_runs_within_its_labs_fence(computer, sandbox):
     (ended,) = [frame["ended"] for frame in up if "ended" in frame]
     assert ended["status"]["state"] == "succeeded", ended
     (profile,) = [path.read_text() for path in sandbox.iterdir()]
-    assert f'(allow file-write* (subpath "{root.resolve()}"))' in profile
+    if sys.platform == "darwin":
+        assert f'(allow file-write* (subpath "{root.resolve()}"))' in profile
+    else:
+        assert f"--write\n{root}\n" in profile
 
 
 def test_a_large_file_held_nowhere_is_refused_unasked(computer):

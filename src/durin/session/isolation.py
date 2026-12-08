@@ -10,21 +10,26 @@ session. A session's program on a person's computer, in no container of ours, ru
 plan: its tether ends it within ``GRACE_SECONDS``, sooner than a service starts the host again, so a
 host that starts again finds none from before beside it.
 
-A process started ``fenced`` reaches of its person's home only what its ``Fence`` names: it runs
-under a Mac's ``sandbox-exec`` with the profile ``profile`` writes, which reads the rest of the
-computer as its person does and writes none of it but the system's devices and temporary folders.
-Which computers have a fence is ``durin.computer.sandbox``'s."""
+A process started ``fenced`` reaches of its person's home only what its ``Fence`` names, and reads
+the rest of the computer as its person does and writes none of it but the system's devices and
+temporary folders: on a Mac under ``sandbox-exec`` with the profile ``profile`` writes, and on
+Linux under this file as a program (``python -I isolation.py fence HOME ... -- COMMAND``), which
+restricts itself by Landlock's ``rules`` before it becomes its command, so that all it starts holds
+them too. Which computers have a fence is ``durin.computer.sandbox``'s."""
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import os
-import re
 import select
 import signal
 import socket
+import stat
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -40,8 +45,20 @@ SCORE, FIRST = "oom_score_adj", 1000
 # temporary folders, by the names the sandbox sees.
 SANDBOX = "/usr/bin/sandbox-exec"
 SYSTEM_WRITES = ("/dev", "/private/var/folders", "/private/tmp")
-# What a regular expression of the profile reads as other than itself.
-_LITERAL = re.compile(r"([.^$*+?()\[\]{}|\\])")
+# Linux's fence: this file as a program, its word, and what a fenced process writes beside its
+# fence's own there: the system's devices, its processes' files (a shell marks itself what Linux
+# kills first, `FIRST`) and the temporary folders.
+FENCER, FENCE = __file__, "fence"
+LINUX_WRITES = ("/dev", "/proc", "/tmp", "/var/tmp")
+# Landlock's system calls, whose numbers are fixed, and its rights, by their bits: to read (execute,
+# read a file, list a folder) and to change (write a file; remove, make, and move a file between
+# folders, the second version's; truncate one, the third's), of which a rule on a file that is no
+# folder grants a file's alone; and the least version a fence takes, which moves files at all.
+LANDLOCK_CREATE_RULESET, LANDLOCK_ADD_RULE, LANDLOCK_RESTRICT_SELF = 444, 445, 446
+PR_SET_NO_NEW_PRIVS, LANDLOCK_RULE_PATH_BENEATH, LANDLOCK_CREATE_RULESET_VERSION = 38, 1, 1
+READS, CHANGES, OF_A_FILE = 0x000D, 0x7FF2, 0x4007
+KNOWN = {1: 0x1FFF, 2: 0x3FFF}
+LANDLOCK_LEAST = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,10 +114,114 @@ def launch_process(
 
 
 def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
-    """``command`` as it runs within ``fence``, under a Mac's sandbox; as it is with none."""
+    """``command`` as it runs within ``fence``: under a Mac's sandbox, or elsewhere this file's
+    fence; as it is with none."""
     if fence is None:
         return list(command)
-    return [SANDBOX, "-p", profile(fence), *command]
+    if sys.platform == "darwin":
+        return [SANDBOX, "-p", profile(fence), *command]
+    named = [
+        *(word for path in fence.readable for word in ("--read", str(path))),
+        *(word for path in fence.writable for word in ("--write", str(path))),
+    ]
+    return [sys.executable, "-I", FENCER, FENCE, str(fence.home), *named, "--", *command]
+
+
+def landlock() -> int:
+    """The newest version of Landlock this computer's kernel takes, 0 where it takes none."""
+    if sys.platform != "linux":
+        return 0
+    found = _libc().syscall(LANDLOCK_CREATE_RULESET, None, 0, LANDLOCK_CREATE_RULESET_VERSION)
+    return max(found, 0)
+
+
+def rules(fence: Fence, version: int) -> list[tuple[Path, int]]:
+    """Landlock's rules of ``fence``, each a path and the rights it grants beneath it, on a kernel
+    of Landlock's ``version``: everything of the computer but the home read, by the fewest rules,
+    each entry beside each folder on the way down to it but a link that leads to the home, into it
+    or above it, and its devices, processes and temporary folders changed, but one that holds the
+    home; of the home, what it names readable read, and what it names writable read and
+    changed."""
+    known, home = KNOWN.get(version, READS | CHANGES), fence.home.resolve()
+    found: list[tuple[Path, int]] = []
+    at = Path("/")
+    for part in home.parts[1:]:
+        try:
+            beside = [entry for entry in sorted(at.iterdir()) if entry.name != part]
+        except OSError:
+            beside = []
+        found += [(entry, READS) for entry in beside if _apart(entry, home)]
+        at /= part
+    system = (Path(path).resolve() for path in (*LINUX_WRITES, tempfile.gettempdir()))
+    found += [(path, READS | CHANGES) for path in system if not home.is_relative_to(path)]
+    found += [(path, READS) for path in fence.readable]
+    found += [(path, READS | CHANGES) for path in fence.writable]
+    return [(path, rights & known) for path, rights in found]
+
+
+def _apart(entry: Path, home: Path) -> bool:
+    """Whether ``entry``, its links followed as a rule follows them, lies apart from ``home``:
+    neither in it nor holding it."""
+    try:
+        target = entry.resolve()
+    except (OSError, RuntimeError):
+        return False
+    return not (home.is_relative_to(target) or target.is_relative_to(home))
+
+
+def _restrict(granted: Sequence[tuple[Path, int]], version: int) -> None:
+    """This process, and all it starts from here on, reaches only what ``granted`` grants of what
+    Landlock's ``version`` knows; a path not there grants nothing. A kernel that refuses raises."""
+    libc, handled = _libc(), KNOWN.get(version, READS | CHANGES)
+    attribute = struct.pack("Q", handled)
+    ruleset = _checked(libc.syscall(LANDLOCK_CREATE_RULESET, attribute, len(attribute), 0))
+    for path, rights in granted:
+        try:
+            descriptor = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        except OSError:
+            continue
+        try:
+            folder = stat.S_ISDIR(os.fstat(descriptor).st_mode)
+            allowed = rights if folder else rights & OF_A_FILE
+            if allowed:
+                rule = struct.pack("=Qi", allowed, descriptor)
+                _checked(
+                    libc.syscall(LANDLOCK_ADD_RULE, ruleset, LANDLOCK_RULE_PATH_BENEATH, rule, 0)
+                )
+        finally:
+            os.close(descriptor)
+    _checked(libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
+    _checked(libc.syscall(LANDLOCK_RESTRICT_SELF, ruleset, 0))
+
+
+@functools.cache
+def _libc() -> ctypes.CDLL:
+    return ctypes.CDLL(None, use_errno=True)
+
+
+def _checked(result: int) -> int:
+    if result < 0:
+        number = ctypes.get_errno()
+        raise OSError(number, os.strerror(number))
+    return result
+
+
+def _fence(words: Sequence[str]) -> NoReturn:
+    """Become the command after ``--`` within the fence of ``HOME`` and each ``--read`` and
+    ``--write`` path before it; refusing to start it, with 126, where the fence does not hold."""
+    split = words.index("--")
+    home, named, command = words[0], words[1:split], words[split + 1 :]
+    readable = [Path(path) for flag, path in zip(named[::2], named[1::2]) if flag == "--read"]
+    writable = [Path(path) for flag, path in zip(named[::2], named[1::2]) if flag == "--write"]
+    version = landlock()
+    try:
+        if version < LANDLOCK_LEAST:
+            raise OSError(f"this kernel takes Landlock {version}, not {LANDLOCK_LEAST} or later")
+        _restrict(rules(Fence(Path(home), tuple(readable), tuple(writable)), version), version)
+    except OSError as error:
+        print(f"durin: its sandbox did not hold: {error}", file=sys.stderr)
+        sys.exit(126)
+    os.execvp(command[0], command)
 
 
 def profile(fence: Fence) -> str:
@@ -123,13 +244,8 @@ def profile(fence: Fence) -> str:
 
 
 def _filter(path: Path) -> str:
-    """The sandbox's filter of ``path``: what lies at it and under it, or, where its name holds
-    ``*``, each name of its folder that its name matches."""
-    if "*" not in path.name:
-        return f"(subpath {_quoted(str(path.resolve()))})"
-    folder = _LITERAL.sub(r"\\\1", str(path.parent.resolve()))
-    name = "[^/]*".join(_LITERAL.sub(r"\\\1", part) for part in path.name.split("*"))
-    return f"(regex {_quoted(f'^{folder}/{name}$')})"
+    """The sandbox's filter of ``path``: what lies at it and under it."""
+    return f"(subpath {_quoted(str(path.resolve()))})"
 
 
 def _quoted(text: str) -> str:
@@ -209,6 +325,8 @@ def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> Non
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == FENCE:
+        _fence(sys.argv[2:])
     tie, separator, *command = sys.argv[1:]
     assert separator == "--"
     _tethered(int(tie), command)
