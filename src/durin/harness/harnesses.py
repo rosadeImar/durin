@@ -664,22 +664,28 @@ def chat(environ: Mapping[str, str]) -> str | None:
 def home(directory: Path, fence: isolation.Fence | None = None) -> None:
     """The lab's home at ``directory`` shows its person's: a link to each entry of theirs it does
     not hold itself, but their shell's startup files, so that a harness finds its login where its
-    person signed in; within a ``fence``, only each that holds what it lets the lab reach, so that
-    nothing else of theirs is there to be refused. On a Mac, its ``Library`` is a folder whose
-    entries are links, since the keychains are one already (``session_program.keychains``)."""
-    reached = None if fence is None else (*fence.readable, *fence.writable)
+    person signed in; within a ``fence``, only what it lets the lab reach as this computer holds it
+    (``isolation.reached``), a folder that holds some of that a folder of links to that alone, so
+    that nothing else of theirs is there, neither to be refused nor to set a harness up: no server,
+    hook or rule of its person's own. On a Mac, its ``Library`` is a folder whose entries are
+    links, since the keychains are one already (``session_program.keychains``). A link a home laid
+    before to what it now holds as a folder goes."""
+    reached = None if fence is None else isolation.reached(fence)
 
     def shown(theirs: Path, ours: Path) -> None:
         for entry in theirs.iterdir():
             here = ours / entry.name
             if entry.name in STARTUP and theirs == Path.home():
                 continue
-            if reached is not None and not any(path.is_relative_to(entry) for path in reached):
-                continue
-            if entry.name == "Library" and sys.platform == "darwin" and theirs == Path.home():
+            whole = reached is None or any(entry.is_relative_to(path) for path in reached)
+            within = not whole and any(path.is_relative_to(entry) for path in reached or ())
+            library = entry.name == "Library" and sys.platform == "darwin"
+            if within or (library and theirs == Path.home()):
+                if here.is_symlink():
+                    here.unlink()
                 here.mkdir(exist_ok=True)
                 shown(entry, here)
-            elif not here.exists() and not here.is_symlink():
+            elif whole and not here.exists() and not here.is_symlink():
                 here.symlink_to(entry)
 
     shown(Path.home(), directory)

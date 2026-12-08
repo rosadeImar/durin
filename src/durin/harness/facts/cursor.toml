@@ -6,6 +6,10 @@ ids = ["cursor"]
 command = "cursor-agent"
 serve = ["acp"]
 chat = "CURSOR_AGENT"
+# Its login, which it reads and writes in a sandbox: its file in its config folder on Linux, in `~/.cursor` or the Keychain on a
+# Mac, and the locks that keep two of it from refreshing it at once. Not the rest of `~/.cursor`, whose MCP servers, hooks,
+# plugins and rules are its person's.
+login = ["~/.config/cursor", "~/.cursor/auth.json", "~/.cursor/credential-locks", "~/Library/Keychains"]
 
 [env]
 XDG_CONFIG_HOME = "~/.config"

@@ -7,6 +7,9 @@ serve = ["acp"]
 chat = "OPENCODE"
 # Its agent that runs every tool unasked, but a `.env` file's read.
 mode = "build"
+# Its login, which it reads and writes in a sandbox: its data folder, whose database keeps its credentials beside its sessions.
+# Not its config folder, whose MCP servers, plugins and rules are its person's.
+login = ["~/.local/share/opencode"]
 
 [env]
 XDG_DATA_HOME = "~/.local/share"

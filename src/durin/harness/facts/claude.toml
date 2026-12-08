@@ -8,8 +8,9 @@ chat = "CLAUDECODE"
 mode = "bypassPermissions"
 # It also takes a model's whole name, which its list gives another (`haiku` for `claude-haiku-5-5`).
 whole = false
-# Its login, which it reads and writes in a sandbox: the Keychain's.
-login = ["~/Library/Keychains"]
+# Its login, which it reads and writes in a sandbox: the Keychain's on a Mac, and elsewhere its file, which it saves by a file
+# renamed over it in its folder.
+login = ["~/Library/Keychains", "~/.claude/.credentials.json"]
 
 [meta.claudeCode.options]
 settingSources = []

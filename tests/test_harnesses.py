@@ -276,6 +276,30 @@ def test_a_labs_home_shows_its_persons_but_their_shells_files(tmp_path, monkeypa
     assert (ours / ".profile").read_text() == "export PATH=/lab\n"
 
 
+def test_a_fenced_labs_home_shows_only_what_its_fence_reaches(tmp_path, monkeypatch):
+    """Within a fence, a lab's home shows of its person's only what the fence reaches, so that its
+    harness finds none of their servers, hooks or rules to start (an OpenCode agent started its
+    person's MCP servers, 8 December 2026): a folder that holds some of it is a folder of links to
+    that alone, one a home laid before as a link too; and on Linux a login file shows by its
+    folder, where its harness saves it by renaming a new one over it."""
+    theirs, ours = tmp_path / "theirs", tmp_path / "ours"
+    for path in (".config/cursor", ".config/opencode", ".codex"):
+        (theirs / path).mkdir(parents=True)
+    for name in ("auth.json", "config.toml"):
+        (theirs / ".codex" / name).write_text("theirs\n")
+    ours.mkdir()
+    (ours / ".config").symlink_to(theirs / ".config")
+    monkeypatch.setenv("HOME", str(theirs))
+    login = (theirs / ".config/cursor", theirs / ".codex/auth.json")
+    harnesses.home(ours, isolation.Fence(theirs, (), login))
+    assert not (ours / ".config").is_symlink()
+    assert [path.name for path in (ours / ".config").iterdir()] == ["cursor"]
+    if sys.platform == "darwin":
+        assert [path.name for path in (ours / ".codex").iterdir()] == ["auth.json"]
+    else:
+        assert (ours / ".codex").resolve() == theirs / ".codex"
+
+
 def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
     assert harnesses.chat({"CLAUDECODE": "1"}) == "claude"
     assert harnesses.chat({"CODEX_SANDBOX": "seatbelt"}) == "codex"
