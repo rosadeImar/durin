@@ -99,8 +99,9 @@ jobs:
           path: built
       - name: everyone's release, by its own line
         run: |
-          read -r version url sha < <(curl -fsSL https://app.rosadelmar.com/.well-known/durin.json \
-            | python3 -I -c 'import json, sys; e = json.load(sys.stdin)["releases"]["linux-amd64"]; print(e["version"], e["url"], e["sha256"])')
+          # The line install.sh asks the site for (VERSION URL SHA256): the site's document names
+          # a release only to a computer's key.
+          read -r version url sha < <(curl -fsSL "https://app.rosadelmar.com/api/v1/computers/releases?platform=linux-amd64&format=text")
           echo "everyone's release is $version"
           curl -fsSL -o everyones-install.sh "${url%/*}/install.sh"
           sh everyones-install.sh --url "$url" --sha256 "$sha"
