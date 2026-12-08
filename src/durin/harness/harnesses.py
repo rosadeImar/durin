@@ -603,7 +603,11 @@ def add(
             shutil.rmtree(laid, ignore_errors=True)
             start, environment = lay(agent, laid, root)
     declared = _declared(login) if login else before.login if before is not None else None
-    harness = Harness(word, word, None, identity, start, path, environment, declared)
+    # Named, until it says its own name, as the facts of its word name it, so that it is checked
+    # on them (``Harness.facts``), in the fence their login gives its agents.
+    held = next((each for each in known() if each.word == word), None)
+    named = held.names[0] if held is not None and held.names else word
+    harness = Harness(word, named, None, identity, start, path, environment, declared)
     said = check(harness, fence(harness))
     harness = dataclasses.replace(harness, name=said.name or word, version=said.version)
     try:
