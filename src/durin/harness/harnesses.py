@@ -287,7 +287,7 @@ def check(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
 
 def _started(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
     """``harness`` started in an empty folder and a home of its own, as a lab of it starts, a
-    session opened."""
+    session opened as a lab's is; and all it started gone before the folder goes."""
     held = harness.facts
     with tempfile.TemporaryDirectory(prefix="durin-harness-") as folder:
         empty, own_home = Path(folder) / "empty", Path(folder) / "home"
@@ -311,6 +311,8 @@ def _started(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
                 stderr=subprocess.PIPE,
                 cwd=empty,
                 env=environment,
+                # A session of its own, ended whole as the check ends (``isolation.end_group``).
+                start_new_session=True,
             )
         except OSError as error:
             return Checked(f"it does not start: {error}")
@@ -320,7 +322,7 @@ def _started(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
         said: dict[str, Any] = {}
         try:
             said = dict(connection.call("initialize", acp_client.initialize(__version__)))
-            return _opened(connection, said, empty)
+            return _opened(connection, said, empty, {} if held is None else held.meta)
         except acp_client._Refused as refused:
             return _answered(said, f"it refuses: {refused}", refused.error.get("code") == -32000)
         except acp_client._Ended:
@@ -330,15 +332,23 @@ def _started(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
         finally:
             late.cancel()
             acp_client._end(process)
+            isolation.end_group(process.pid)
 
 
-def _opened(connection: Any, said: Mapping[str, Any], folder: Path) -> Checked:
-    """A session opened on ``connection``, whose harness answered ``said`` as it began."""
+def _opened(
+    connection: Any, said: Mapping[str, Any], folder: Path, meta: Mapping[str, Any]
+) -> Checked:
+    """A session opened on ``connection``, whose harness answered ``said`` as it began, with what a
+    lab's is opened with beside ACP's own (``meta``: Claude Code's settings and servers kept
+    out)."""
     capabilities = said.get("agentCapabilities") or {}
     sessions = capabilities.get("sessionCapabilities") or {}
     if sessions.get("resume") is None and not capabilities.get("loadSession"):
         return _answered(said, "it cannot go on with a session, which a lab does after each rest")
-    opened = connection.call("session/new", {"cwd": str(folder), "mcpServers": []})
+    opened = connection.call(
+        "session/new",
+        {"cwd": str(folder), "mcpServers": [], **({"_meta": dict(meta)} if meta else {})},
+    )
     # Asked once a session is open: Codex does not know before.
     if (capabilities.get("auth") or {}).get("status") is not None:
         if connection.call("auth/status", {}).get("state") == "unauthenticated":

@@ -208,6 +208,31 @@ def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> Non
                         cleanup()
 
 
+def end_group(group: int, grace: float = GRACE_SECONDS) -> None:
+    """Every process of ``group``, a session its starter began, gone once this returns: told to
+    stop, killed after ``grace`` seconds, and waited for, so that none writes after it. What a
+    process starts outlives it in its session: Claude Code's own program, its ACP adapter's child,
+    wrote for seconds in the folder of a doctor's check whose adapter had ended (8 December
+    2026)."""
+    for number, within in ((signal.SIGTERM, grace), (signal.SIGKILL, GRACE_SECONDS)):
+        try:
+            os.killpg(group, number)
+        except _GONE:
+            return
+        deadline = time.monotonic() + within
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(group, 0)
+            except _GONE:
+                return
+            time.sleep(0.05)
+
+
+# What signalling a group says once none of it runs: none is left, or, on a Mac, each that is left
+# has ended and waits to be reaped, which writes nothing.
+_GONE = (ProcessLookupError, PermissionError)
+
+
 if __name__ == "__main__":
     tie, separator, *command = sys.argv[1:]
     assert separator == "--"
