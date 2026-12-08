@@ -39,7 +39,7 @@ import threading
 import tomllib
 import urllib.request
 import zipfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -295,6 +295,11 @@ def _installation(program: Path) -> Path:
         resolved.parent,
     )
     return resolved if home.is_relative_to(folder) else folder
+
+
+# The fence an agent of a harness runs in on this computer, None where it runs in none
+# (`durin.computer.sandbox.fence`, which this module cannot import).
+Fenced = Callable[[Harness], isolation.Fence | None]
 
 
 def check(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
@@ -555,13 +560,15 @@ def add(
     yes: bool = False,
     agents: Sequence[Mapping[str, Any]] | None = None,
     login: Sequence[str] | None = None,
+    fence: Fenced,
 ) -> tuple[Harness, Checked]:
-    """The harness ``word`` added, or renewed, with what it said as it started (``check``): by its
-    person's own ``command``, else as ACP's registry lists it, on the ``login`` its person declares,
-    each file or folder (ending in ``/``) of their home, else the one they declared before, else its
-    facts'. One that cannot run a lab is refused, and so is one we hold no facts of without
-    ``yes``; the one added before stays where it is not replaced. One that is only signed out is
-    kept, saying so."""
+    """The harness ``word`` added, or renewed, with what it said as it started (``check``) within
+    the fence ``fence`` gives its agents, so that it starts as they do, on none of its person's
+    settings: by its person's own ``command``, else as ACP's registry lists it, on the ``login`` its
+    person declares, each file or folder (ending in ``/``) of their home, else the one they declared
+    before, else its facts'. One that cannot run a lab is refused, and so is one we hold no facts of
+    without ``yes``; the one added before stays where it is not replaced. One that is only signed
+    out is kept, saying so."""
     root = ROOT.expanduser()
     path = os.environ.get("PATH", os.defpath)
     identity, laid, environment = None, None, {}
@@ -586,7 +593,7 @@ def add(
             start, environment = lay(agent, laid, root)
     declared = _declared(login) if login else before.login if before is not None else None
     harness = Harness(word, word, None, identity, start, path, environment, declared)
-    said = check(harness)
+    said = check(harness, fence(harness))
     harness = dataclasses.replace(harness, name=said.name or word, version=said.version)
     try:
         if said.why is not None and not said.signed_out:
@@ -693,10 +700,11 @@ def remove(word: str) -> None:
     shutil.rmtree(logins.folder(word), ignore_errors=True)
 
 
-def installed() -> list[Harness]:
+def installed(fence: Fenced) -> list[Harness]:
     """Every harness we hold facts of that is on this computer already, its ACP's own command on the
     PATH of this process or in ``~/.local/bin``, and was never added: added as its person's own
-    command, so that what ran here before harnesses were added runs on. Nothing is fetched."""
+    command, checked within ``fence``'s (``add``), so that what ran here before harnesses were added
+    runs on. Nothing is fetched."""
     found = []
     here = {each.word for each in added()}
     for held in known():
@@ -704,7 +712,7 @@ def installed() -> list[Harness]:
         if held.word in here or where is None:
             continue
         with contextlib.suppress(Refused):
-            found.append(add(held.word, (where, *held.serve))[0])
+            found.append(add(held.word, (where, *held.serve), fence=fence)[0])
     return found
 
 

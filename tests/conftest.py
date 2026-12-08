@@ -15,7 +15,7 @@ def no_harness_is_added(tmp_path_factory, monkeypatch):
     """A person's computer has no harness but those a test adds (``durin.harness.harnesses``), and
     none of the programs of the computer a test runs on."""
     monkeypatch.setattr(harnesses, "ROOT", tmp_path_factory.mktemp("harnesses"))
-    monkeypatch.setattr(harnesses, "installed", lambda: [])
+    monkeypatch.setattr(harnesses, "installed", lambda fence: [])
 
 
 @pytest.fixture

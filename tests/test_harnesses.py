@@ -63,6 +63,10 @@ def test_a_word_that_means_several_or_none_is_refused_with_what_to_do():
         harnesses.find("hermes", AGENTS)
 
 
+def _bare(harness: harnesses.Harness) -> None:
+    """No fence: what a harness is added as, not where its agents run."""
+
+
 def _archive(program: Path) -> bytes:
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
@@ -94,25 +98,25 @@ def test_what_the_registry_lists_is_fetched_whole_and_started_and_a_failed_renew
     data = _archive(scripted)
     monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
     with pytest.raises(harnesses.Refused, match="--yes"):
-        harnesses.add("new-agent", agents=_listed(data))
+        harnesses.add("new-agent", agents=_listed(data), fence=_bare)
     assert harnesses.added() == () and not (harnesses.ROOT / "new-agent" / "1").exists()
-    one, said = harnesses.add("new-agent", yes=True, agents=_listed(data))
+    one, said = harnesses.add("new-agent", yes=True, agents=_listed(data), fence=_bare)
     assert said.why is None and said.models == ("one",)
     assert one.start == (str(harnesses.ROOT / "new-agent" / "1" / "agent"), "acp")
     assert harnesses.added() == (one,) and one.name == "scripted" and one.version == "1"
     with pytest.raises(harnesses.Refused, match="is another file"):
-        harnesses.add("new-agent", yes=True, agents=_listed(data, "2", "0" * 64))
+        harnesses.add("new-agent", yes=True, agents=_listed(data, "2", "0" * 64), fence=_bare)
     # A program that starts and speaks no ACP: `true`, wherever this system keeps it.
     broken = _archive(Path(shutil.which("true")))
     monkeypatch.setattr(harnesses, "_fetched", lambda url: broken)
     with pytest.raises(harnesses.Refused, match="cannot run an agent here"):
-        harnesses.add("new-agent", yes=True, agents=_listed(broken, "2"))
+        harnesses.add("new-agent", yes=True, agents=_listed(broken, "2"), fence=_bare)
     assert harnesses.added() == (one,) and Path(one.start[0]).is_file()
     assert not (harnesses.ROOT / "new-agent" / "2").exists()
     monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
-    three, _ = harnesses.add("new-agent", yes=True, agents=_listed(data, "3"))
+    three, _ = harnesses.add("new-agent", yes=True, agents=_listed(data, "3"), fence=_bare)
     assert harnesses.added() == (three,) and Path(one.start[0]).is_file()
-    harnesses.add("new-agent", yes=True, agents=_listed(data, "4"))
+    harnesses.add("new-agent", yes=True, agents=_listed(data, "4"), fence=_bare)
     assert not Path(one.start[0]).exists() and Path(three.start[0]).is_file()
     harnesses.remove("new-agent")
     assert harnesses.added() == () and not (harnesses.ROOT / "new-agent").exists()
@@ -122,8 +126,8 @@ def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(script
     """The customer's case: `add hermes -- hermes acp`. Its command is kept by its whole path, with
     the PATH of the shell that added it, so that the service finds what that shell found."""
     with pytest.raises(harnesses.Refused, match="is not on this shell's PATH"):
-        harnesses.add("mine", ("no-such-program", "acp"), yes=True)
-    mine, said = harnesses.add("mine", (scripted_harness.COMMAND, "acp"), yes=True)
+        harnesses.add("mine", ("no-such-program", "acp"), yes=True, fence=_bare)
+    mine, said = harnesses.add("mine", (scripted_harness.COMMAND, "acp"), yes=True, fence=_bare)
     assert mine.start == (str(scripted), "acp") and mine.path == os.environ["PATH"]
     assert mine.program.command == "mine" and said.models == ("one",)
 
@@ -151,7 +155,7 @@ def test_the_doctor_starts_a_harness_in_a_home_like_its_labs(
 def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
     out = harnesses.Checked("it is not signed in", "x", "1", (("web", "Browser"),), signed_out=True)
     monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: out)
-    _, said = harnesses.add("mine", (sys.executable,), yes=True)
+    _, said = harnesses.add("mine", (sys.executable,), yes=True, fence=_bare)
     assert said.sign_in == (("web", "Browser"),) and len(harnesses.added()) == 1
 
 
@@ -344,14 +348,14 @@ def test_a_login_its_person_declares_is_kept_and_must_be_in_their_home(tmp_path,
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: harnesses.Checked(None))
     declared = ("~/.mine/auth.json", "~/.mine/data/")
-    harnesses.add("mine", (sys.executable,), yes=True, login=declared)
+    harnesses.add("mine", (sys.executable,), yes=True, login=declared, fence=_bare)
     login = (f"{tmp_path}/.mine/auth.json", f"{tmp_path}/.mine/data/")
     assert harnesses.added()[0].login == login
-    harnesses.add("mine", (sys.executable,), yes=True)
+    harnesses.add("mine", (sys.executable,), yes=True, fence=_bare)
     (mine,) = harnesses.added()
     assert mine.login == login and harnesses.reach(mine) is not None
     with pytest.raises(harnesses.Refused, match="not in your home"):
-        harnesses.add("mine", (sys.executable,), yes=True, login=["/etc/mine.json"])
+        harnesses.add("mine", (sys.executable,), yes=True, login=["/etc/mine.json"], fence=_bare)
 
 
 def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
@@ -366,7 +370,7 @@ def _added(scripted, tmp_path, monkeypatch, model, fence=None):
     and its session's folder."""
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
     (tmp_path / "person").mkdir(exist_ok=True)
-    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True)
+    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True, fence=_bare)
     directory = tmp_path / "session"
     for name in ("lab", "client"):
         (directory / name).mkdir(parents=True)
@@ -447,7 +451,7 @@ def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_
     model another harness runs is never made: its wake is told why, and the lab rests."""
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
     (tmp_path / "person").mkdir()
-    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True)
+    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True, fence=_bare)
     directory = tmp_path / "session"
     for name in ("lab", "client"):
         (directory / name).mkdir(parents=True)
