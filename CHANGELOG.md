@@ -3,6 +3,35 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.3.1
+
+- **On a Mac, an agent reads only its run's folders of your home.** An agent of Claude Code or
+  Codex ran as you with nothing around it, so it could read your whole home. Each of its turns,
+  each `work` job it runs and the doctor's start of its harness now run under the Mac's own
+  sandbox. In your home it reads its run's folder, Durin's cache and installation, its harness's
+  programs, the folders of its PATH there, and any folder you list in
+  `~/.config/durin/sandbox-reads`; it writes its run's folder and its login. It cannot read the
+  computer's key or turn its fence off. `durin sandbox [on|off]`, also `rosadelmar computer
+  sandbox`, says where each harness's agents run and sets it for the whole computer; it is on
+  unless you turn it off. Every other harness, and every agent on Linux, runs as before, and the
+  doctor's `sandbox` line says which.
+- **A Codex or Claude Code agent no longer runs on your own settings.** A Codex agent ran on your
+  `~/.codex`, so your hooks, your `AGENTS.md`, your rules, skills and memories reached it, and its
+  threads landed among yours; a Claude Code agent's transcripts sat in your `~/.claude`. Each
+  agent now gets a folder of its own that holds only a way to your login. An agent begun before
+  goes on with its thread. If your Codex keeps its login in the system keychain, its agents cannot
+  read it: the doctor says so, and how to keep it in `~/.codex/auth.json` (set
+  `cli_auth_credentials_store = "file"` in `~/.codex/config.toml`, then sign in again). Until you
+  do, an update to this release is set aside where Codex is your only harness.
+- **Setup adds the harness you ran it from, whatever else is installed.** With OpenCode, Cursor's
+  CLI or Hermes installed, `durin setup` run from Claude Code or Codex added only that other
+  program, and your run's agents could run on nothing else.
+- **A computer comes back by itself.** Its connection now outlasts a dial the relay refuses, a
+  message it does not know and a socket left open with nothing on it. A computer that a newer
+  least version stopped tries again by itself; before, one with updates off, or whose one update
+  failed, stayed down. The doctor says when updates are off. Asked to open an agent by a newer
+  Rosadelmar than it can serve, it asks for a release at once, not at its next six-hourly ask.
+
 ## 2.3.0
 
 - **A job gets a large file its computer does not hold.** A `work` job on a person's computer
