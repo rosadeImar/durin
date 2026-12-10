@@ -38,6 +38,8 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 
 # How long a process stopped has between its SIGTERM and its SIGKILL.
 GRACE_SECONDS = 5
+# The process group of each turn and each job that runs here now, and its session's folder.
+GROUPS: dict[int, Path] = {}
 # What Linux reads of a process to choose which it kills as memory runs out, and the score of one it
 # kills first, which all that process starts has too.
 SCORE, FIRST = "oom_score_adj", 1000

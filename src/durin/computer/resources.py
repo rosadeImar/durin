@@ -1,0 +1,160 @@
+"""How much memory a person's computer has left and what each session here holds of it now
+(``sample``), which its host keeps in ``.serving.json`` (``durin.computer.host``) and
+``durin status`` prints (``durin.computer.cli``): a local report alone, by which nothing here is
+started, held back or ended.
+
+The computer's is what its system says of itself, ``/proc/meminfo`` on Linux (``linux``), ``sysctl``
+and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its processes hold
+(``sessions``). What a system does not say, or says in other words, is None: no reading raises.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from durin.session import isolation
+
+MEMINFO = Path("/proc/meminfo")
+SYSCTL = ("sysctl", "hw.memsize", "vm.swapusage", "kern.memorystatus_vm_pressure_level")
+# Each column an option of its own: a Mac's `ps` takes all that follows a first `=` as a heading.
+PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
+# The longest a command may take to answer.
+SECONDS = 5
+# How a Mac says its memory's pressure; and, since Linux names no such levels, the share of its
+# memory left below which a Linux is said to be at each, where earlyoom stops a program and then
+# kills one.
+LEVELS = {1: "normal", 2: "warn", 4: "critical"}
+WARN, CRITICAL = 0.10, 0.05
+
+
+def sample(root: Path) -> dict[str, Any]:
+    """This computer's memory now, in GiB (``linux``, ``mac``), and what each session under ``root``
+    with a turn or a job running holds of it, by its run and its name (``sessions``)."""
+    memory = (
+        mac(_said(*SYSCTL), _said("vm_stat")) if sys.platform == "darwin" else linux(_meminfo())
+    )
+    groups = {
+        group: (folder.relative_to(root).parts[0], folder.name)
+        for group, folder in isolation.GROUPS.copy().items()
+        if root in folder.parents
+    }
+    return {**memory, "sessions": sessions(_said(*PS), groups) if groups else {}}
+
+
+def linux(meminfo: str) -> dict[str, Any]:
+    """A Linux computer's memory, from its ``/proc/meminfo``."""
+    kib = _numbers(meminfo)
+    return _read(
+        ram_total_gib=lambda: _gib(kib["MemTotal"] * 2**10),
+        ram_available_gib=lambda: _gib(kib["MemAvailable"] * 2**10),
+        swap_used_gib=lambda: _gib((kib["SwapTotal"] - kib["SwapFree"]) * 2**10),
+        pressure=lambda: _level(kib["MemAvailable"] / kib["MemTotal"]),
+    )
+
+
+def mac(sysctl: str, vm_stat: str) -> dict[str, Any]:
+    """A Mac's memory, from what ``sysctl`` says of ``SYSCTL``'s names and ``vm_stat`` of its pages,
+    of which those free, read ahead and long unused are available."""
+    said, pages = _numbers(sysctl), _numbers(vm_stat)
+    return _read(
+        ram_total_gib=lambda: _gib(said["hw.memsize"]),
+        ram_available_gib=lambda: _gib(
+            sum(pages[f"Pages {kind}"] for kind in ("free", "speculative", "inactive"))
+            * pages["Mach Virtual Memory Statistics"]
+        ),
+        swap_used_gib=lambda: _gib(float(re.search(r"used = ([\d.]+)M", sysctl)[1]) * 2**20),
+        pressure=lambda: LEVELS[said["kern.memorystatus_vm_pressure_level"]],
+    )
+
+
+def sessions(ps: str, groups: Mapping[int, tuple[str, str]]) -> dict[str, dict[str, float]] | None:
+    """What each session's processes hold in memory, in GiB, by its run and its name, from ``PS``'s
+    lines and the session of each process group that runs a turn or a job of one: the processes of
+    those groups and all they started, in whatever group, since a harness runs each command of its
+    agent's in a group of its own (Claude Code's does). A page two processes share counts twice.
+    None where ``ps`` said nothing."""
+    rows = [
+        tuple(map(int, row))
+        for row in re.findall(r"^ *(\d+) +(\d+) +(\d+) +(\d+) *$", ps, re.MULTILINE)
+    ]
+    if not rows:
+        return None
+    started = defaultdict(list)
+    for pid, parent, _, _ in rows:
+        started[parent].append(pid)
+    holder = {pid: groups[group] for pid, _, group, _ in rows if group in groups}
+    found = list(holder)
+    for pid in found:  # which grows as it is walked
+        for child in started[pid]:
+            if child not in holder:
+                holder[child] = holder[pid]
+                found.append(child)
+    held = Counter()
+    for pid, _, _, kib in rows:
+        if pid in holder:
+            held[holder[pid]] += kib
+    said: dict[str, dict[str, float]] = {}
+    for (run, name), kib in sorted(held.items()):
+        said.setdefault(run, {})[name] = _gib(kib * 2**10)
+    return said
+
+
+def _numbers(text: str) -> dict[str, float]:
+    """The first number of each line ``NAME: ...``, by its name, as ``/proc/meminfo``, ``sysctl``
+    and ``vm_stat`` all write theirs."""
+    lines = re.findall(r"^([^:\n]+):[^\d\n]*(\d+(?:\.\d+)?)", text, re.MULTILINE)
+    return {name: float(number) for name, number in lines}
+
+
+def _read(**readings: Callable[[], Any]) -> dict[str, Any]:
+    """Each reading by its name, None for one whose system did not say what it reads."""
+    read = {}
+    for name, reading in readings.items():
+        try:
+            read[name] = reading()
+        except (LookupError, TypeError, ValueError, ZeroDivisionError):
+            read[name] = None
+    return read
+
+
+def _level(left: float) -> str:
+    return "critical" if left < CRITICAL else "warn" if left < WARN else "normal"
+
+
+def _gib(size: float) -> float:
+    return round(size / 2**30, 2)
+
+
+def _meminfo() -> str:
+    try:
+        return MEMINFO.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _said(*command: str) -> str:
+    """What ``command`` prints, its numbers in no country's own form; nothing where it does not
+    start or answer."""
+    try:
+        return subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "LC_ALL": "C"},
+            encoding="utf-8",
+            errors="replace",
+            timeout=SECONDS,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+__all__ = ["linux", "mac", "sample", "sessions"]

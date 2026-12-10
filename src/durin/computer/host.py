@@ -75,7 +75,9 @@ website gave the computer as its person paired it (``durin.rosadelmar.pair``), w
 relay alone. It keeps how it stands in ``ROOT/.serving.json`` (``SERVING``), replaced whole as it
 changes, for its person to read: the computer's name as the website keeps it, each run it was
 listed and where its connection stands, each session it holds and whether it is opening, working
-or resting, and why, and what keeps the computer awake. While it holds a session it keeps the
+or resting, and why, what keeps the computer awake, and how much memory the computer has left and
+each session holds of it, read each time it looks at its list (``durin.computer.resources``), for
+``durin status`` to print and nothing here to act on. While it holds a session it keeps the
 computer from sleeping, and lets it sleep once it holds none (``durin.computer.awake``), since a
 run's clock runs on while its computer sleeps.
 It ends, exiting ``UNPAIRED``, when the relay refuses its key, which its person revoked: at the
@@ -152,7 +154,7 @@ from websockets.exceptions import InvalidStatus
 
 from durin import __version__
 from durin import _json as json
-from durin.computer import awake, carriage, erofs, sandbox, setups
+from durin.computer import awake, carriage, erofs, resources, sandbox, setups
 from durin.harness import harnesses, logins
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
@@ -1724,8 +1726,8 @@ class _Standing:
     with its label, task and standing, whether it is ``ended``, where its connection to the relay
     stands (``there``; ``waiting``, the relay's why in ``waiting``, while it dials again by itself;
     ``refused``, its why in ``refused``, until the next list; else ``connecting``), each session
-    it holds, by its name, with its state and why (``serve``'s ``told``), and what keeps the
-    computer awake while it holds one (``awake``)."""
+    it holds, by its name, with its state and why (``serve``'s ``told``), what keeps the computer
+    awake while it holds one (``awake``), and its memory as last read (``resources.sample``)."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -1746,6 +1748,7 @@ class _Standing:
         # release at once.
         self.newer = asyncio.Event()
         self.awake = awake.Awake()
+        self.resources: dict[str, Any] | None = None
         self._written: str | None = None
 
     def list(self, said: Mapping[str, Any]) -> None:
@@ -1778,6 +1781,7 @@ class _Standing:
             "listed": self.listed,
             "unlisted": self.unlisted,
             "awake": {"held": self.awake.held, "refused": self.awake.refused},
+            "resources": self.resources,
             "runs": [
                 {
                     **{key: run.get(key) for key in ("id", "label", "task", "by", "standing")},
@@ -1953,6 +1957,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     copying = asyncio.ensure_future(_keeping())
     try:
         while True:
+            standing.resources = await asyncio.to_thread(resources.sample, arguments.root)
             now = setups.word(arguments.setups, False, arguments.harnesses)
             if now != arguments.word:
                 arguments.word = now
@@ -2159,6 +2164,17 @@ def turning(serving: Path) -> int:
     except FileNotFoundError:
         return 0
     return sum(told["state"] != "resting" for run in document["runs"] for told in run["sessions"])
+
+
+def memory(serving: Path) -> dict[str, Any] | None:
+    """The memory reading the host whose ``SERVING`` is ``serving`` last wrote, or None where it
+    wrote none."""
+    try:
+        document = json.loads(serving.read_text())
+    except (FileNotFoundError, OSError, ValueError):
+        return None
+    reading = document.get("resources")
+    return reading if isinstance(reading, dict) else None
 
 
 def _ready(

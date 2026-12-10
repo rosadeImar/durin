@@ -182,9 +182,13 @@ def harness(arguments: argparse.Namespace) -> int:
 
 
 def status(arguments: argparse.Namespace) -> int:
-    """The doctor's reading and the service's, and the doctor's code."""
+    """The doctor's reading, the service's, and the host's last memory reading where it wrote
+    one, and the doctor's code."""
     report = doctor.check(pair.KEY.expanduser(), True)
-    _said(report, arguments.json, service=service.status())
+    more: dict[str, object] = {"service": service.status()}
+    if (reading := host.memory(service.served().expanduser() / host.SERVING)) is not None:
+        more["resources"] = reading
+    _said(report, arguments.json, **more)
     return report.code
 
 

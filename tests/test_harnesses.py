@@ -24,6 +24,7 @@ import pytest
 from support import scripted_harness
 from support import scripted_messages_server as messages
 
+from durin.computer import resources
 from durin.harness import acp_client, adapter, harnesses, logins
 from durin.session import isolation, session_program
 
@@ -431,10 +432,10 @@ def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
     assert harnesses.chat({"PATH": "/bin"}) is None
 
 
-def _added(scripted, tmp_path, monkeypatch, model, fence=None):
+def _added(scripted, tmp_path, monkeypatch, model, fence=None, during=lambda: None):
     """A lab of two turns on a harness its person added by its word, one no release of ours
-    knows, its turns within ``fence`` where one is given: its record, what its model was asked,
-    and its session's folder."""
+    knows, its turns within ``fence`` where one is given, and ``during`` called in each: its record,
+    what its model was asked, and its session's folder."""
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
     (tmp_path / "person").mkdir(exist_ok=True)
     mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True, fence=_bare)
@@ -442,7 +443,7 @@ def _added(scripted, tmp_path, monkeypatch, model, fence=None):
     for name in ("lab", "client"):
         (directory / name).mkdir(parents=True)
     with messages.ScriptedMessagesServer(
-        lambda request, turn: [messages.text("Rested.")]
+        lambda request, turn: during() or [messages.text("Rested.")]
     ) as server:
         # What its registry entry would give it: here, where its model is.
         held = {"SCRIPTED_URL": server.base_url, "SCRIPTED_API_KEY": "placeholder"}
@@ -510,6 +511,26 @@ def test_a_labs_turns_run_within_its_fence_in_a_home_of_only_what_it_reaches(
     assert len(list(sandbox.iterdir())) == 2
     home = directory / "tmp" / "home"
     assert sorted(entry.name for entry in home.iterdir() if entry.is_symlink()) == ["login"]
+
+
+def test_a_session_holds_its_computers_memory_while_its_turn_runs_and_none_at_rest(
+    scripted, tmp_path, monkeypatch
+):
+    """What each of a computer's sessions holds is said of those with a turn running, by the run
+    and the name their folder gives them."""
+    seen = []
+    _added(
+        scripted,
+        tmp_path,
+        monkeypatch,
+        "mine:one",
+        during=lambda: seen.append(resources.sample(tmp_path.parent)["sessions"]),
+    )
+    assert len(seen) == 2
+    for each in seen:
+        assert each.keys() == {tmp_path.name} and each[tmp_path.name].keys() == {"session"}
+        assert each[tmp_path.name]["session"] > 0
+    assert resources.sample(tmp_path.parent)["sessions"] == {}
 
 
 def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_path, monkeypatch):

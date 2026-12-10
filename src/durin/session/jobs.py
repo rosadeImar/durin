@@ -72,7 +72,7 @@ from typing import Any, Protocol
 from durin import _json as json
 from durin.session import mask as masks
 from durin.session.frames import decoded, encoded
-from durin.session.isolation import FIRST, SCORE, Fence, fenced
+from durin.session.isolation import FIRST, GROUPS, SCORE, Fence, fenced
 from durin.session.session_program import Session, below
 
 KIND = "job"
@@ -606,9 +606,11 @@ class Runs:
         if name in self.stopping:
             self._stop(name, self.stopping[name])
         live = asyncio.ensure_future(self._live(frame, folder))
+        GROUPS[process.pid] = self.directory
         try:
             _, waited, usage = await asyncio.to_thread(os.wait4, process.pid, 0)
         finally:
+            GROUPS.pop(process.pid, None)
             live.cancel()
             self.groups.pop(name, None)
         process.returncode = code = os.waitstatus_to_exitcode(waited)
