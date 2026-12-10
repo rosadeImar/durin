@@ -39,6 +39,7 @@ from durin.session import lab_cli
 from durin.session.isolation import (
     FIRST,
     GRACE_SECONDS,
+    GROUPS,
     SCORE,
     Fence,
     fenced,
@@ -1061,6 +1062,8 @@ async def _turn(
         cwd=directory if session.lab is None else (directory / "lab").resolve(),
         tied=True,
     )
+    group = running.process.pid
+    GROUPS[group] = directory
 
     def communicate() -> int:
         process = running.process
@@ -1107,6 +1110,7 @@ async def _turn(
         was_cut = cutting in done and communication not in done
         ended = "exit" if done else "expired"
     finally:
+        GROUPS.pop(group, None)
         cutting.cancel()
         # A wall has its program's grace and then its room's stop.
         grace = GRACE_SECONDS + (ROOM_SECONDS if walls else 0)

@@ -11,12 +11,15 @@ import asyncio
 import hashlib
 import os
 import sys
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from durin.computer import resources
 from durin.computer.host import Cache
 from durin.session import jobs, mask
 from durin.session.isolation import Fence
@@ -186,3 +189,27 @@ def test_what_is_no_link_fails_its_job_in_words_and_keeps_nothing(computer, link
     assert ended["status"]["state"] == "failed"
     assert "did not come here" in ended["error"] and "run the command again" in ended["error"]
     assert not computer.cache.path(SHA).exists()
+
+
+def test_a_job_holds_its_sessions_memory_while_it_runs(computer):
+    """What a job holds is its session's, beside its turn's (``durin.computer.resources``): the job
+    here runs until it has been seen."""
+    seen = computer.tmp / "seen"
+    waits = f"import os, time\nwhile not os.path.exists({str(seen)!r}):\n    time.sleep(0.01)\n"
+    (computer.directory.parent / "tools" / "body.py").write_text(waits)
+    held = []
+
+    def look() -> None:
+        until = time.monotonic() + 30
+        while not held and time.monotonic() < until:
+            held.extend(resources.sample(computer.tmp)["sessions"].items())
+        seen.touch()
+
+    looking = threading.Thread(target=look)
+    looking.start()
+    up = _ran(computer, {**_job([]), "large": {}}, lambda asked: None)
+    looking.join()
+    assert up[-1]["ended"]["status"]["state"] == "succeeded", up[-1]
+    [(run, sessions)] = held
+    assert run == "run" and sessions.keys() == {"session"} and sessions["session"] > 0
+    assert resources.sample(computer.tmp)["sessions"] == {}

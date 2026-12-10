@@ -34,6 +34,9 @@ folder, its session and its turns.
    the oldest version the relay serves and each platform's release, and dials the relay with the
    key (`durin.rosadelmar.relay`). It says which setups it offers: each harness added here, with
    the models it lists (`durin.computer.setups`). The relay lists the runs that want this computer.
+   Locally, the host records how much memory is left here and each agent holds
+   (`durin.computer.resources`) in `.serving.json` for `durin status` to print, a report nothing
+   acts on and nothing sends to the relay yet.
 3. **A run opens a session.** Rosadelmar's end of the run sends an `open` frame through the relay:
    the agent's model and effort, the harness it runs on, its folders and the files they hold, its
    network and its texts. Frames carry a session's files both ways (`durin.session.frames`).

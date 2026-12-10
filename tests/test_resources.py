@@ -1,0 +1,132 @@
+"""What a person's computer says of its memory (``durin.computer.resources``), kept in
+``.serving.json`` for ``durin status``: each system's own words read into the same four numbers,
+and none raised for one it does not say; and what a session holds counted whole, its agent's
+commands with it."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from durin.computer import cli, doctor, host, resources, service
+
+NOTHING = dict.fromkeys(("ram_total_gib", "ram_available_gib", "swap_used_gib", "pressure"))
+MEMINFO = """MemTotal:       16777216 kB
+MemFree:          524288 kB
+MemAvailable:    {available} kB
+SwapTotal:       2097152 kB
+SwapFree:        1572864 kB
+HugePages_Total:       0
+"""
+SYSCTL = """hw.memsize: 17179869184
+vm.swapusage: total = 2048.00M  used = 1013.25M  free = 1034.75M  (encrypted)
+kern.memorystatus_vm_pressure_level: {level}
+"""
+VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               65536.
+Pages active:                            393216.
+Pages inactive:                          196608.
+Pages speculative:                        32768.
+Pages wired down:                        131072.
+"Translation faults":                1234567890.
+"""
+
+
+@pytest.mark.parametrize(
+    ("available", "left", "pressure"),
+    [(8388608, 8.0, "normal"), (1258291, 1.2, "warn"), (419430, 0.4, "critical")],
+)
+def test_a_linux_says_its_memory_and_how_little_is_left(available, left, pressure):
+    assert resources.linux(MEMINFO.format(available=available)) == {
+        "ram_total_gib": 16.0,
+        "ram_available_gib": left,
+        "swap_used_gib": 0.5,
+        "pressure": pressure,
+    }
+
+
+@pytest.mark.parametrize(("level", "pressure"), [(1, "normal"), (2, "warn"), (4, "critical")])
+def test_a_mac_says_its_memory_in_the_same_words(level, pressure):
+    """Its pages are of the size it says, 16 KiB on Apple silicon, and its pressure its own."""
+    assert resources.mac(SYSCTL.format(level=level), VM_STAT) == {
+        "ram_total_gib": 16.0,
+        "ram_available_gib": 4.5,
+        "swap_used_gib": 0.99,
+        "pressure": pressure,
+    }
+
+
+def test_what_a_system_does_not_say_is_none_and_the_rest_stands():
+    """A host never ends for a reading: a kernel that says no `MemAvailable`, a level no one knows,
+    a command that is not there."""
+    assert resources.linux("") == resources.mac("", "") == NOTHING
+    assert resources.linux("MemTotal: 16777216 kB\n") == {**NOTHING, "ram_total_gib": 16.0}
+    said = resources.mac(SYSCTL.format(level=3), "vm_stat: no pages today")
+    assert said == {**NOTHING, "ram_total_gib": 16.0, "swap_used_gib": 0.99}
+    assert resources._said("no-such-program") == ""
+    assert resources.sessions("", {10: ("run", "ada")}) is None
+
+
+def test_a_session_holds_what_its_turn_and_its_jobs_started_in_any_group():
+    """Claude Code runs each command in a group of its own, so a build its agent starts, which is
+    what fills a computer, is found by who started it and not by its group. Ada has a turn (10) and
+    a job (40); Bo, of another run, a turn (50); the rest is the person's."""
+    ps = """
+        1     0     1   8192
+       10     1    10  10240
+       11    10    10 262144
+       12    11    12   4096
+       13    12    12 786432
+       40     1    40 524288
+       50     1    50 131072
+       60     1    60 999999
+       61    60    60 999999
+    """
+    groups = {10: ("one", "ada"), 40: ("one", "ada"), 50: ("two", "bo"), 70: ("two", "gone")}
+    assert resources.sessions(ps, groups) == {"one": {"ada": 1.51}, "two": {"bo": 0.12}}
+
+
+def test_a_host_keeps_its_memory_for_its_person_without_churning_its_word(tmp_path, monkeypatch):
+    """The reading lands in `.serving.json`, and does not enter the relay's `word`."""
+    read = {**NOTHING, "ram_total_gib": 16.0, "sessions": {}}
+    monkeypatch.setattr(resources, "sample", lambda root: read)
+    monkeypatch.setattr(host, "LIST_SECONDS", 0.0)
+    monkeypatch.setattr(host, "STANDING_SECONDS", 0.01)
+    kept = tmp_path / "runs" / host.SERVING
+
+    def listed(url, token):
+        if kept.exists() and json.loads(kept.read_text())["resources"] == read:
+            raise host.Unpaired("seen")
+        return {"computer": {"name": "c"}, "login": "l", "runs": [], "ended": []}
+
+    monkeypatch.setattr(host, "runs", listed)
+    (tmp_path / "key").write_text("key\n")
+    arguments = SimpleNamespace(
+        relay="wss://relay.test", wire=1, root=kept.parent, token_file=tmp_path / "key"
+    )
+    with pytest.raises(host.Unpaired, match="seen"):
+        asyncio.run(asyncio.wait_for(host._serving(arguments), 30))
+    assert "resources" not in arguments.word
+    assert host.memory(kept) == read
+
+
+def test_status_prints_memory_when_serving_has_written_it(tmp_path, monkeypatch, capsys):
+    """`durin status` reads `.serving.json`'s `resources` in text and JSON, and omits it when
+    absent."""
+    read = {**NOTHING, "ram_total_gib": 16.0, "ram_available_gib": 5.2, "sessions": {}}
+    monkeypatch.setattr(doctor, "check", lambda key, svc: doctor.Report())
+    monkeypatch.setattr(service, "status", lambda: {"on": True, "active": True, "launched": True})
+    monkeypatch.setattr(service, "served", lambda: tmp_path)
+
+    assert cli.status(SimpleNamespace(json=True)) == 0
+    assert "resources" not in json.loads(capsys.readouterr().out)
+
+    (tmp_path / host.SERVING).write_text(json.dumps({"resources": read}))
+    assert cli.status(SimpleNamespace(json=True)) == 0
+    assert json.loads(capsys.readouterr().out)["resources"] == read
+
+    assert cli.status(SimpleNamespace(json=False)) == 0
+    assert f"resources: {json.dumps(read)}" in capsys.readouterr().out
