@@ -85,7 +85,9 @@ host keeps in step with its person's (`durin.harness.logins`), and each folder i
 ## A host can be given a wall
 
 Durin ships no wall. On a person's computer an agent runs as its person's own process, in its
-folder, with nothing of Durin's around it, and whatever holds it is what its person sets up. A run
+folder and in no container. Where Durin makes its sandbox (`durin.computer.sandbox`: the Mac's
+own, and Linux's Landlock), that fences what of its person's home the agent reads and writes;
+elsewhere nothing of Durin's is around it. A run
 may instead send a session *walled* (`session_program.Lab.walled`): its agent must run inside a
 container its host is given, as Rosadelmar's own machines give theirs. The host is given one as a
 command, `durin host --wall COMMAND` (one string, split as a shell splits it); a host given none
