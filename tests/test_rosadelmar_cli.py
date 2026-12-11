@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -679,16 +680,48 @@ def test_setup_adds_every_agent_installed_here_on_a_computer_it_paired(
     assert setup(0, "--help") == [] and added == []
 
 
+def test_git_credential_gives_the_key_to_its_host_alone_and_says_no_notice(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """Git runs `rosadelmar git-credential ADDRESS` on every request to our Git host and shows
+    what it says on stderr: its `get` gives this computer's key, with a user name, for that host
+    alone, says nothing for any other host or with no key, its `store` and `erase` keep nothing,
+    and it says no daily notice."""
+    from durin.computer import cli as durin
+    from durin.rosadelmar import pair
+
+    key = tmp_path / "computer-key"
+    monkeypatch.setattr(pair, "KEY", key)
+    monkeypatch.setattr(durin, "notice", lambda: pytest.fail("git-credential says no notice"))
+
+    def helped(verb: str, *asked: str) -> str:
+        monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{line}\n" for line in asked)))
+        assert rosadelmar.main(["git-credential", "https://git.example.com", verb]) == 0
+        said = capsys.readouterr()
+        assert said.err == ""
+        return said.out
+
+    ours = ("protocol=https", "host=git.example.com", "path=org_A/task.git", "")
+    assert helped("get", *ours) == ""
+    key.write_text("rdmc_k\n")
+    assert helped("get", *ours) == "username=rosadelmar\npassword=rdmc_k\n"
+    assert helped("get", "protocol=https", "host=github.com", "") == ""
+    assert helped("get", "protocol=http", "host=git.example.com", "") == ""
+    assert helped("store", *ours[:2], "username=rosadelmar", "password=rdmc_k", "") == ""
+    assert helped("erase", *ours) == ""
+
+
 def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     monkeypatch, tmp_path, capsys
 ) -> None:
     """`rosadelmar uninstall` turns the service off, has the site revoke this computer's key before
     removing it, removes rosadelmar from each agent installed here by the agent's own command
-    (Claude Code's saying there is none is nothing to remove), and removes the releases, the links
-    of ours to them (and no file of the person's); `--all` also the runs' folders and
+    (Claude Code's saying there is none is nothing to remove), removes Git's lines for our Git host
+    from the global Git configuration (and none of the person's), and removes the releases, the
+    links of ours to them (and no file of the person's); `--all` also the runs' folders and
     durin's."""
     from durin.computer import service
-    from durin.rosadelmar import pair, release
+    from durin.rosadelmar import git, pair, release, site
 
     home = tmp_path / "home"
     root, bin, key = (
@@ -703,6 +736,15 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     (bin / "theirs").write_text("mine")
     key.write_text("k")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    gitconfig = home / ".gitconfig"
+    gitconfig.write_text("[user]\n\tname = person\n")
+    site.keep(
+        site.Document(site.ORIGIN, site.RELAY, git="https://git.example.com"),
+        key.parent / "site.json",
+    )
+    assert git.lay("https://git.example.com", bin / "rosadelmar")
     monkeypatch.setattr(release, "ROOT", root)
     monkeypatch.setattr(release, "BIN", bin)
     monkeypatch.setattr(pair, "KEY", key)
@@ -722,13 +764,18 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
         "claude": (1, "", 'No MCP server named "rosadelmar" in user scope\n'),
     }
 
-    def ran(step, **_):
+    run = subprocess.run
+
+    def ran(step, **given):
+        if step[0] == "git":
+            return run(step, **given)
         done.append(step)
         code, out, err = said[step[0]]
         return subprocess.CompletedProcess(step, code, out, err)
 
     monkeypatch.setattr(rosadelmar.subprocess, "run", ran)
     assert rosadelmar.uninstall(["--all"]) == 0
+    assert gitconfig.read_text() == "[user]\n\tname = person\n"
     assert done == [
         "off",
         ("revoked", True, {"action": "revoke"}),

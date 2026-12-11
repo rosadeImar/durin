@@ -2,8 +2,8 @@
 process of our run's end by its own name (``campaign``), with the token our end's run holds, and the
 computer of each of the run's people (those who joined it, its starter first) by its name for
 itself, with the key the website gave that computer when its person paired it
-(``durin.rosadelmar.pair``), which opens the relay alone. A person holds a run on one computer at a
-time, so our end names a computer by its person.
+(``durin.rosadelmar.pair``), which opens the relay, the site and our Git host. A person holds a
+run on one computer at a time, so our end names a computer by its person.
 
 One connection (``Relay``) carries every session of its end, each session's frames (``Frames``)
 tagged with the session our end names. A frame is one frame of the relay's

@@ -1,10 +1,10 @@
-"""A computer paired through the website, with a key of its own that opens the relay alone.
+"""A computer paired through the website, with a key of its own that opens the relay, the site as
+its person and our Git host, through Git's credential helper (``durin.rosadelmar.git``).
 
 The website gives the key by the device flow of RFC 8628 once the computer's person approves it, or
 at once for a setup code the website made for its signed-in person (``redeem``), which the line it
 shows them carries (the website's install script, ``--setup``), so that pairing needs no approval.
-It opens nothing of the site, and lasts until its person revokes it on the website's Settings,
-Connections.
+It lasts until its person revokes it on the website's Settings, Connections.
 
 Run as ``durin pair --name NAME [--site SITE] [--key-file FILE]`` (``durin.computer.cli``), it asks
 the website's page at ``SITE`` (``durin.rosadelmar.relay.SITE`` unless named) to pair this computer

@@ -280,3 +280,99 @@ def test_the_service_launcher_with_no_current_serves_the_version_last_used(tmp_p
     (root / release.ASIDE / "0.3.0").touch()
     started = _launched(root)
     assert (started.returncode, started.stdout) == (0, "0.3.1 service serve ROOT\n")
+
+
+# Our Git host as a test's website names it, and the person's launcher Git runs as its helper.
+GIT_HOST = "https://git.example.com"
+LAUNCHER = Path("/home/person/.local/bin/rosadelmar")
+
+
+@pytest.fixture
+def gitconfig(tmp_path, monkeypatch) -> Path:
+    """The person's global Git configuration, in a home of the test's own."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    return tmp_path / ".gitconfig"
+
+
+def _helpers() -> list[str]:
+    """Every credential helper of the global configuration, in the order Git reads them."""
+    listed = subprocess.run(
+        ["git", "config", "--global", "--get-regexp", r"^credential\..*helper$"],
+        capture_output=True,
+        text=True,
+    )
+    return listed.stdout.splitlines()
+
+
+def test_each_lay_puts_our_two_lines_for_our_host_last(gitconfig):
+    """`durin.rosadelmar.git.lay` writes an empty helper, which empties the list for our host so
+    that no helper before it is asked to store the key, then ours by the launcher's whole path;
+    a helper set after them, as a credential manager's setup writes one, comes before them again
+    at the next lay, whose lines stay the file's last."""
+    from durin.rosadelmar import git
+
+    ours = [
+        f"credential.{GIT_HOST}.helper ",
+        f"credential.{GIT_HOST}.helper {LAUNCHER} git-credential {GIT_HOST}",
+    ]
+    gitconfig.write_text("[user]\n\tname = person\n")
+    assert git.lay(GIT_HOST, LAUNCHER)
+    assert _helpers() == ours
+    subprocess.run(["git", "config", "--global", "credential.helper", "manager"], check=True)
+    assert _helpers() == [*ours, "credential.helper manager"]
+    assert git.lay(GIT_HOST, LAUNCHER)
+    assert _helpers() == ["credential.helper manager", *ours]
+    assert not git.lay(None, LAUNCHER)
+    assert git.helper(GIT_HOST, Path("/Users/person name/.local/bin/rosadelmar")) == (
+        f"!'/Users/person name/.local/bin/rosadelmar' git-credential {GIT_HOST}"
+    )
+
+
+def test_nothing_is_written_where_git_is_absent(gitconfig, tmp_path, monkeypatch):
+    """With no Git, nothing is laid; on a Mac with no Command Line Tools, whose `git` is a shim
+    that opens Apple's install dialog, `xcode-select -p` is asked and `git` never run."""
+    from durin.rosadelmar import git
+
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    monkeypatch.setenv("PATH", str(bin))
+    assert not git.lay(GIT_HOST, LAUNCHER)
+    ran = tmp_path / "git-ran"
+    for name, script in (("xcode-select", "exit 2"), ("git", f": > {ran}")):
+        (bin / name).write_text(f"#!/bin/sh\n{script}\n")
+        (bin / name).chmod(0o755)
+    monkeypatch.setattr(git.sys, "platform", "darwin")
+    assert not git.lay(GIT_HOST, LAUNCHER)
+    assert not ran.exists() and not gitconfig.exists()
+
+
+def test_a_versions_first_command_lays_the_lines_from_the_document_once(
+    gitconfig, tmp_path, monkeypatch
+):
+    """A version an update laid never runs its own setup, so its first command lays the lines from
+    the website's document's `git` and marks its folder: the next command lays nothing, and a
+    version from a checkout, or a document that names no Git host, lays none."""
+    from durin.rosadelmar import git, site
+
+    root = tmp_path / "share/durin"
+    (root / git.__version__).mkdir(parents=True)
+    named = [GIT_HOST]
+    monkeypatch.setattr(
+        git.site,
+        "read",
+        lambda path: site.Read(site.Document(site.ORIGIN, site.RELAY, git=named[0]), "site"),
+    )
+    monkeypatch.setattr(release, "laid", lambda: False)
+    assert git.first(root) is None and not gitconfig.exists()
+    monkeypatch.setattr(release, "laid", lambda: True)
+    assert GIT_HOST in git.first(root)
+    assert (root / git.__version__ / git.MARK).exists()
+    assert len(_helpers()) == 2
+    gitconfig.unlink()
+    assert git.first(root) is None and not gitconfig.exists()
+    (root / git.__version__ / git.MARK).unlink()
+    named[0] = None
+    assert git.first(root) is None and not gitconfig.exists()
+    assert (root / git.__version__ / git.MARK).exists()

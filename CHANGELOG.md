@@ -3,6 +3,18 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.3.3
+
+- **Your Git reaches your team's repositories on our Git host with your computer's key.**
+  `rosadelmar login`, `rosadelmar computer setup` and the first command of each new version add two
+  lines to your global Git configuration, for `git.rosadelmar.com` alone: they make `rosadelmar
+  git-credential` the one credential helper Git asks there, which gives it this computer's key,
+  so you and your agents `git clone https://git.rosadelmar.com/ORG/NAME.git` and push with
+  nothing else to set up. No other helper before them, a Mac's keychain among them, is asked to
+  store the key, and no other host is given it. Where Git is absent nothing is written, and on a
+  Mac without the Command Line Tools no install dialog opens. `rosadelmar uninstall` removes the
+  lines.
+
 ## 2.3.2
 
 - **On Linux, an agent reads only its run's folders of your home.** An agent on Linux ran as you

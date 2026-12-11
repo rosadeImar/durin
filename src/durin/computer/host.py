@@ -72,14 +72,14 @@ itself, its models among it, and that it holds its labs in no room of ours
 opens and again as they change. It keeps the copies of each harness's login its agents hold in step
 with its person's, each ``logins.SECONDS`` (``durin.harness.logins``). The key is the one the
 website gave the computer as its person paired it (``durin.rosadelmar.pair``), which opens the
-relay alone. It keeps how it stands in ``ROOT/.serving.json`` (``SERVING``), replaced whole as it
-changes, for its person to read: the computer's name as the website keeps it, each run it was
-listed and where its connection stands, each session it holds and whether it is opening, working
-or resting, and why, what keeps the computer awake, and how much memory the computer has left and
-each session holds of it, read each time it looks at its list (``durin.computer.resources``), for
-``durin status`` to print and nothing here to act on. While it holds a session it keeps the
-computer from sleeping, and lets it sleep once it holds none (``durin.computer.awake``), since a
-run's clock runs on while its computer sleeps.
+relay, the site and our Git host. It keeps how it stands in ``ROOT/.serving.json`` (``SERVING``),
+replaced whole as it changes, for its person to read: the computer's name as the website keeps it,
+each run it was listed and where its connection stands, each session it holds and whether it is
+opening, working or resting, and why, what keeps the computer awake, and how much memory the
+computer has left and each session holds of it, read each time it looks at its list
+(``durin.computer.resources``), for ``durin status`` to print and nothing here to act on. While it
+holds a session it keeps the computer from sleeping, and lets it sleep once it holds none
+(``durin.computer.awake``), since a run's clock runs on while its computer sleeps.
 It ends, exiting ``UNPAIRED``, when the relay refuses its key, which its person revoked: at the
 list, or at once where the relay drops a run's connection on finding the key revoked and refuses it
 again (401), saying the relay's reason (``REASONS``). The computer pairs again. A durin older
