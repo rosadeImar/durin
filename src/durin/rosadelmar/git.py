@@ -46,11 +46,14 @@ MARK = "git-laid"
 
 def present() -> bool:
     """Whether Git is on this computer: on a Mac, only where the Command Line Tools are, whose
-    ``git`` is otherwise a shim that opens Apple's install dialog."""
-    if sys.platform == "darwin":
-        if subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0:
-            return False
-    return shutil.which("git") is not None
+    ``git`` is otherwise a shim that opens Apple's install dialog, so ``xcode-select -p`` is asked
+    there and ``git`` never run."""
+    if shutil.which("git") is None:
+        return False
+    return (
+        sys.platform != "darwin"
+        or subprocess.run(["xcode-select", "-p"], capture_output=True).returncode == 0
+    )
 
 
 def helper(address: str, launcher: Path = LAUNCHER) -> str:
@@ -131,4 +134,15 @@ def answer(address: str, verb: str, asked: TextIO, key: Path | None = None) -> s
     return f"username={USER}\npassword={secret}\n"
 
 
-__all__ = ["LAUNCHER", "MARK", "USER", "answer", "configure", "first", "helper", "lay", "present"]
+__all__ = [
+    "LAUNCHER",
+    "MARK",
+    "USER",
+    "answer",
+    "configure",
+    "first",
+    "helper",
+    "lay",
+    "present",
+    "remove",
+]

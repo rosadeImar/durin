@@ -767,7 +767,8 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     run = subprocess.run
 
     def ran(step, **given):
-        if step[0] == "git":
+        # Git itself, and on a Mac the question whether Git is there.
+        if step[0] in ("git", "xcode-select"):
             return run(step, **given)
         done.append(step)
         code, out, err = said[step[0]]

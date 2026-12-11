@@ -871,10 +871,9 @@ def uninstall(argv: list[str]) -> int:
     site, as the key itself asks (the `computer` tool's `revoke` with no id), and removed, so that a
     copy of it opens nothing; rosadelmar removed from each agent installed here, which would
     otherwise start a command that is gone; Git's credential helper for our Git host removed from
-    the global Git configuration; and the releases and the links of ours to them. With
-    `--all`, also what durin
-    kept for its runs and labs: its runs' folders and cache, and durin's own folder of its key
-    and setups. Each step that fails is said, and the next goes on."""
+    the global Git configuration; and the releases and the links of ours to them. With `--all`,
+    also what durin kept for its runs and labs: its runs' folders and cache, and durin's own folder
+    of its key and setups. Each step that fails is said, and the next goes on."""
     from durin.computer import service
     from durin.rosadelmar import git, pair, release, site
 
