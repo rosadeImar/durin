@@ -33,6 +33,8 @@ AGENTS = [
     {"id": "kimi-code", "name": "Kimi Code", "version": "1", "distribution": {}},
     {"id": "qwen-code", "name": "Qwen Code", "version": "1", "distribution": {}},
     {"id": "goose", "name": "goose", "version": "2", "distribution": {}},
+    {"id": "antigravity-acp", "name": "Google Antigravity", "version": "1", "distribution": {}},
+    {"id": "gemini", "name": "Gemini CLI", "version": "1", "distribution": {}},
 ]
 
 
@@ -52,6 +54,7 @@ def scripted(tmp_path, monkeypatch) -> Path:
         ("goose", "goose"),
         ("kimi", "kimi-code"),
         ("Qwen Code", "qwen-code"),
+        ("antigravity", "antigravity-acp"),
     ],
 )
 def test_a_word_means_one_harness_of_the_registry(word, found):
@@ -363,6 +366,37 @@ def test_a_labs_home_shows_only_what_its_fence_reaches_and_its_logins_copy(tmp_p
     assert (unfenced / ".config/opencode").readlink() == theirs / ".config/opencode"
 
 
+def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini_settings(
+    tmp_path, monkeypatch
+):
+    """Antigravity's ACP server keeps the way it signs in and its token in
+    ``~/.gemini/antigravity-acp``, beside the hooks and conversations of its person's own, and
+    every Gemini program's settings, skills and plugins in the rest of ``~/.gemini``. A lab of it
+    finds that folder as the copies' (``durin.harness.logins``), holding the way and the token
+    alone, sees nothing else of ``~/.gemini`` within its fence, and runs every tool unasked."""
+    theirs, ours = tmp_path / "theirs", tmp_path / "ours"
+    for path in (".gemini/antigravity-acp/conversations", ".gemini/config"):
+        (theirs / path).mkdir(parents=True)
+    for name in ("settings.json", "acp_token.json", "hooks.json"):
+        (theirs / ".gemini/antigravity-acp" / name).write_text("theirs\n")
+    (theirs / ".gemini/config/GEMINI.md").write_text("theirs\n")
+    ours.mkdir()
+    monkeypatch.setenv("HOME", str(theirs))
+    google = harnesses.Harness(
+        "antigravity", "antigravity-acp", "1.5.2", "antigravity-acp", ("/a", "--uid="), "/bin"
+    )
+    assert google.facts == harnesses.facts("antigravity")
+    logins.keep("antigravity", harnesses.login(google))
+    copy = logins.folder("antigravity") / ".gemini/antigravity-acp"
+    harnesses.home(ours, isolation.Fence(theirs, (), harnesses.reach(google)[1]), google)
+    assert [path.name for path in (ours / ".gemini").iterdir()] == ["antigravity-acp"]
+    assert (ours / ".gemini/antigravity-acp").readlink() == copy
+    assert sorted(path.name for path in copy.iterdir()) == ["acp_token.json", "settings.json"]
+    command, _, _ = harnesses.start(google, "antigravity:gemini-4-neon", None, tmp_path / "a")
+    assert command[command.index("--mode") + 1] == "yolo"
+    assert command[command.index("--model") + 1] == "antigravity:gemini-4-neon"
+
+
 def test_a_logins_copy_and_its_persons_file_each_take_the_others_newer(tmp_path, monkeypatch):
     """A token its person's own harness refreshes reaches the copy its agents share, and one an
     agent refreshes reaches its person, the newer written over the older; neither is ever removed,
@@ -429,6 +463,7 @@ def test_a_harness_is_added_on_its_words_facts_before_it_says_its_name(tmp_path,
 def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
     assert harnesses.chat({"CLAUDECODE": "1"}) == "claude"
     assert harnesses.chat({"CODEX_SANDBOX": "seatbelt"}) == "codex"
+    assert harnesses.chat({"ANTIGRAVITY_AGENT": "1"}) == "antigravity"
     assert harnesses.chat({"PATH": "/bin"}) is None
 
 

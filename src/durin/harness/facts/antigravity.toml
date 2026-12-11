@@ -1,0 +1,20 @@
+# Google Antigravity's own ACP server, `antigravity-acp` in ACP's registry (1.5.2, 11 December 2026), Google's program as Google
+# ships it: its login stays in its own files, which no other program reads.
+word = "antigravity"
+names = ["antigravity-acp"]
+ids = ["antigravity-acp"]
+# The variable each command its agent runs holds.
+chat = "ANTIGRAVITY_AGENT"
+# Its mode that runs every tool unasked.
+mode = "yolo"
+# Its login, all under `~/.gemini/antigravity-acp` (`GEMINI_HOME` unset), which its agents hold a copy of (`durin.harness.logins`):
+# the way it signs in, which it reads from `settings.json` when its client does not ask, and the token of each way, a file
+# off a Mac, or on a Mac the Keychain's, which it reads and writes in a sandbox. A lab's home shows the copies' folder as that
+# folder, so its conversations and hooks there are its agents' own, and the rest of `~/.gemini`, its person's settings, skills
+# and plugins for every Gemini program, is not shown.
+login = [
+    "~/.gemini/antigravity-acp/settings.json",
+    "~/.gemini/antigravity-acp/acp_token.json",
+    "~/.gemini/antigravity-acp/acp_business_token.json",
+    "~/Library/Keychains/",
+]
