@@ -12,14 +12,15 @@ vulnerability", and not in a public issue. We answer each report and say what we
 The code calls an agent's folder, session and turns a *lab*; this page says *agent*.
 
 - **An agent is your own harness, running as you.** When a run's agents are on your computer,
-  Durin starts a harness you added (Claude Code, Codex, Cursor, OpenCode, Hermes, or any program
-  that speaks the Agent Client Protocol) as your own user, in the agent's folder under
+  Durin starts a harness you added (Claude Code, Codex, Cursor, OpenCode, Hermes, Antigravity, or
+  any program that speaks the Agent Client Protocol) as your own user, in the agent's folder under
   `~/durin/runs`, through our client of its protocol, with the harness's own sandbox and approvals
   off and every permission it asks granted. An agent is a model following a task's instructions,
   and a task or a file it reads can try to steer it. Let a run's agents work only on a computer,
   or a user account, where what they can reach is acceptable to you.
 - **What an agent reaches in the sandbox.** An agent of a harness whose login Durin knows where
-  it keeps (Claude Code, Codex, Cursor and OpenCode, and any you add saying where with `--login`),
+  it keeps (Claude Code, Codex, Cursor, OpenCode and Antigravity, and any you add saying where
+  with `--login`),
   and each `work` job it runs, runs in a sandbox Durin makes: on a Mac with the Mac's own
   (`sandbox-exec`), and on Linux with the kernel's Landlock, version 2 or later (Linux 5.19). Of
   your home it reads only its run's folder, Durin's cache and installation, its harness's
