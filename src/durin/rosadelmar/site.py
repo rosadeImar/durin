@@ -2,23 +2,26 @@
 
 A computer keeps one address of ours, the website's origin (``ORIGIN``), and reads the rest from the
 document the website serves there:
-``{"site", "relay", "relay_wire", "min_version", "releases"}``. The site is where a person pairs the
-computer (``durin.rosadelmar.pair``), the relay is what ``durin.computer.host`` dials,
+``{"site", "relay", "relay_wire", "min_version", "releases", "git"}``. The site is where a person
+pairs the computer (``durin.rosadelmar.pair``), the relay is what ``durin.computer.host`` dials,
 ``relay_wire`` the newest way of dialling it a computer may take (``durin.rosadelmar.relay.DIAL``; 1
 where it names none, which every relay serves), ``min_version`` the oldest durin the relay still
-serves, and ``releases`` each platform's release, ``{"version", "url", "sha256", "bytes"}``.
+serves, ``releases`` each platform's release, ``{"version", "url", "sha256", "bytes"}``, and
+``git`` the Git host the computer's key opens, whose credential helper ``durin.rosadelmar.git``
+lays (none where it names none).
 So a move of the website or the relay changes no computer: the next read of the document names the
 new place.
 
 A read follows a redirect only to an origin of ours (``ALLOWED``) over HTTPS, or within the
 computer's own loopback, and takes a document only where the site and the relay it names are such
 origins too (``ours``, ``wss`` as ``https`` and ``ws`` as ``http``), so that no answer moves a
-computer to someone else's relay; a website its person names, as a development website is, may name
-any. A request that carries the computer's key, or a code that pairs it, follows no redirect at all
-(``KEYED``), since urllib sends every header on to wherever one points, ``http://`` too. Each good
-read is kept whole beside the computer's key (``KEPT``), by a rename, and a read that fails, the
-website out of reach or its answer not a document, goes on with that copy; with none, with the
-addresses the website held when this durin was built (``RELAY``).
+computer to someone else's relay, nor its key to someone else's Git host; a website its person
+names, as a development website is, may name any. A request that carries the computer's key, or a
+code that pairs it, follows no redirect at all (``KEYED``), since urllib sends every header on to
+wherever one points, ``http://`` too. Each good read is kept whole beside the computer's key
+(``KEPT``), by a rename, and a read that fails, the website out of reach or its answer not a
+document, goes on with that copy; with none, with the addresses the website held when this durin was
+built (``RELAY``).
 """
 
 from __future__ import annotations
@@ -61,13 +64,15 @@ class NotOurs(Exception):
 @dataclass(frozen=True)
 class Document:
     """What the website says a computer reaches: its page, its relay, the oldest durin the
-    relay serves, each platform's release, and the newest wire a computer may dial the relay by."""
+    relay serves, each platform's release, the newest wire a computer may dial the relay by, and
+    its Git host, where it names one."""
 
     site: str
     relay: str
     min_version: str = "0.0.0"
     releases: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     relay_wire: int = 1
+    git: str | None = None
 
     @classmethod
     def of(cls, said: Any) -> Document:
@@ -94,7 +99,14 @@ class Document:
         wire = said.get("relay_wire", 1)
         if not isinstance(wire, int) or wire < 1:
             raise ValueError(f"the document's relay_wire is not a wire's number: {wire!r}")
-        return cls(site.rstrip("/"), relay.rstrip("/"), least, releases, wire)
+        git = said.get("git")
+        if git is not None and (
+            not isinstance(git, str) or not git.startswith(("https://", "http://"))
+        ):
+            raise ValueError(f"the document's git is not an address: {git!r}")
+        return cls(
+            site.rstrip("/"), relay.rstrip("/"), least, releases, wire, git and git.rstrip("/")
+        )
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -103,6 +115,7 @@ class Document:
             "min_version": self.min_version,
             "releases": dict(self.releases),
             "relay_wire": self.relay_wire,
+            "git": self.git,
         }
 
     def outdated(self, version: str = __version__) -> bool:
@@ -181,9 +194,9 @@ KEYED = urllib.request.build_opener(_Stays)
 
 def fetch(origin: str = ORIGIN, *, named: bool = False) -> Document:
     """The document at ``origin``, read now: ``OSError`` where it is out of reach, ``ValueError``
-    where its answer is not a document, ``NotOurs`` where it was sent elsewhere or names a site or
-    a relay not ours. An origin its person ``named`` (a development website) need not be one of
-    ours, nor the addresses its document names; its redirects must."""
+    where its answer is not a document, ``NotOurs`` where it was sent elsewhere or names a site, a
+    relay or a Git host not ours. An origin its person ``named`` (a development website) need not
+    be one of ours, nor the addresses its document names; its redirects must."""
     if not named and not ours(origin):
         raise NotOurs(f"{origin} is not an origin of ours")
     request = urllib.request.Request(
@@ -196,6 +209,8 @@ def fetch(origin: str = ORIGIN, *, named: bool = False) -> Document:
     relay = f"http{document.relay.removeprefix('ws')}"
     if not named and not (ours(document.site) and ours(relay)):
         raise NotOurs(f"the document names {document.site} and {document.relay}, not both ours")
+    if not named and document.git is not None and not ours(document.git):
+        raise NotOurs(f"the document names {document.git} as its Git host, which is not ours")
     return document
 
 

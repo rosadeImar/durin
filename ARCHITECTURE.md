@@ -5,7 +5,8 @@ what `tests/test_durin_walls.py` allows:
 
 - `durin.rosadelmar` is all Durin knows of Rosadelmar: where the site and the relay are, this
   computer's pairing, the relay's connection, the fetcher of a file by the links a run signs
-  (`links`), releases and updates. It imports nothing else of Durin.
+  (`links`), releases and updates, and Git's credential helper for its Git host (`git`). It
+  imports nothing else of Durin.
 - `durin.harness` is all Durin knows of a harness: the record every harness is
   (`adapter.Adapter`), the harnesses added on this computer (`harnesses`), the facts of a few, as
   data (`facts/`), and our client of the Agent Client Protocol (`acp_client`). Nothing outside

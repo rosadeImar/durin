@@ -81,8 +81,14 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   harnesses and models it can run, never their folders, and how many logical CPUs and how much
   memory it has, which its agents are told.
 - **The key.** This computer's key, `~/.config/durin/computer-key`, is readable by you alone. It is
-  sent only to our site and relay, over HTTPS, and never on a redirect. An agent in no sandbox can
-  read it too, as it can anything of yours.
+  sent only to our site, our relay and our Git host, over HTTPS, and never on a redirect. Git
+  sends it to the Git host by `rosadelmar git-credential`, which answers for that host alone; the
+  two lines `rosadelmar` adds to your global Git configuration keep every helper of yours before
+  them from storing it. A credential helper you set after them, in a repository's own
+  configuration or with `git -c`, is sent the key to store, as Git sends one every password it
+  uses, and keeps it as that helper keeps passwords. Revoking the key (`rosadelmar uninstall`, or
+  Settings, Connections) ends whatever it opens at once. An agent in no sandbox can read it too,
+  as it can anything of yours.
 
 ## Releases
 

@@ -23,6 +23,7 @@ DOCUMENT = {
     "relay": "wss://relay.rosadelmar.com",
     "min_version": "0.0.0",
     "releases": {},
+    "git": "https://git.rosadelmar.com",
 }
 
 
@@ -62,6 +63,7 @@ def test_a_read_names_the_websites_places_and_keeps_them(tmp_path):
         read = site.read(origin, kept)
     assert read.source == "site" and read.failed is None
     assert read.document.relay == "wss://relay.rosadelmar.com"
+    assert read.document.git == "https://git.rosadelmar.com"
     assert site.kept(kept) == read.document
 
 
@@ -76,11 +78,15 @@ def test_a_redirect_is_followed_only_to_an_origin_of_ours(tmp_path):
             {"Location": "https://relay.example.net/.well-known/durin.json"},
             {},
         ),
+        "/git" + site.WELL_KNOWN: (200, {}, dict(DOCUMENT, git="https://git.example.net")),
     }
     with _website(moved) as origin:
         assert site.fetch(f"{origin}/old").site == "https://app.rosadelmar.com"
         with pytest.raises(site.NotOurs):
             site.fetch(f"{origin}/away")
+        # Nor is the computer's key sent to a Git host not ours.
+        with pytest.raises(site.NotOurs):
+            site.fetch(f"{origin}/git")
     assert site.ours("https://staging.app.rosadelmar.com")
     assert not site.ours("https://app.rosadelmar.org")
     assert not site.ours("http://app.rosadelmar.com")

@@ -39,7 +39,11 @@ updates itself to each release we sign, unless you turn that off (`rosadelmar up
 ## What it does on your computer
 
 - It keeps one key, `~/.config/durin/computer-key`, with which its service reaches our relay as
-  your computer, and `rosadelmar` reaches the site as you.
+  your computer, and `rosadelmar` reaches the site as you. Your Git takes it to our Git host,
+  `git.rosadelmar.com`, as you, so you and your agents clone and push your team's repositories
+  there: `rosadelmar login` and `rosadelmar computer setup` add two lines for that host alone to
+  your global Git configuration, which make `rosadelmar git-credential` its credential helper and
+  keep every other helper from storing the key. `rosadelmar uninstall` removes them.
 - It keeps the harnesses you add under `~/.local/share/durin/harnesses`, beside its releases.
 - When a run you take part in asks for an agent, its service starts a harness you added, as your
   own user, in a folder under `~/durin/runs`. An agent of Claude Code, Codex, Cursor, OpenCode or
@@ -92,7 +96,7 @@ source:
 
     src/durin/            Durin, one package
       rosadelmar/         all it knows of Rosadelmar: the site, this computer's pairing, the relay,
-                          the fetcher of a run's files, releases and updates
+                          the fetcher of a run's files, releases and updates, Git's helper
       harness/            all it knows of a harness: the record each is, the harnesses added here,
                           and the facts of a few (facts/)
       session/            where the two meet: one agent's session, its turns, its shell's commands

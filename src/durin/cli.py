@@ -36,6 +36,10 @@
         the site's `computer` tool, as any tool
     rosadelmar update [--now] [on|off]
         lay the newer release of this command, which our release key signed
+    rosadelmar git-credential ADDRESS get|store|erase
+        Git's credential helper for our Git host at ADDRESS, which `login` and `computer setup` set
+        in your global Git configuration: its `get` gives Git this computer's key for that host
+        alone
     rosadelmar --version
         the release this computer's service serves: after an update, the one on trial, with the
         kept one beside it on stderr until the one on trial keeps itself
@@ -48,8 +52,9 @@ agents of their runs: both are one release, one tar for each platform with its o
 site's one line installs into the person's home (https://app.rosadelmar.com/install.sh) and which
 updates itself (durin.rosadelmar.release and durin.rosadelmar.update). durin's service runs only
 once `computer setup` turns it on. It loads durin's `site` alone, for its version and the opener its
-key goes by, and the rest of durin only for a `computer` verb of durin's, `update` or
-`--version`.
+key goes by, durin's `git` at each command, which sets Git's credential helper at the first command
+a version runs (``durin.rosadelmar.git``), and the rest of durin only for a `computer` verb of
+durin's, `update` or `--version`.
 
 It is one more MCP client of `https://app.rosadelmar.com/mcp`, and nothing else: each call is the
 server's `tools/call`, so what a tool answers, who may read what and how a long answer is cut are
@@ -67,9 +72,10 @@ team, or, where they are in several, the one this computer was paired in), or in
 
 It signs in by this computer's key alone (``durin.rosadelmar.pair.KEY``), which `login` pairs and
 the site takes as its person's bearer, never in argv, the environment or the output, and which
-follows no redirect (``durin.rosadelmar.site.KEYED``). A site other than ours, named by
-``ROSADELMAR_SITE``, is one over HTTPS, or over HTTP on this computer's loopback, as a test's or a
-development website is.
+follows no redirect (``durin.rosadelmar.site.KEYED``). Our Git host takes it too, as Git's
+credential helper gives it there (`git-credential`), and no other host. A site other than ours,
+named by ``ROSADELMAR_SITE``, is one over HTTPS, or over HTTP on this computer's loopback, as a
+test's or a development website is.
 """
 
 from __future__ import annotations
@@ -139,7 +145,7 @@ def fetch(
 
 def computer_key() -> Path:
     """Where this computer's key is kept (``durin.rosadelmar.pair.KEY``): its one credential, which
-    opens the relay and acts as its person on the site."""
+    opens the relay and acts as its person on the site and on our Git host."""
     from durin.rosadelmar import pair
 
     return pair.KEY.expanduser()
@@ -864,16 +870,17 @@ def uninstall(argv: list[str]) -> int:
     """This computer's command and durin gone from it: its service off; its key revoked at the
     site, as the key itself asks (the `computer` tool's `revoke` with no id), and removed, so that a
     copy of it opens nothing; rosadelmar removed from each agent installed here, which would
-    otherwise start a command that is gone; and the releases and the links of ours to them. With
-    `--all`, also what durin
-    kept for its runs and labs: its runs' folders and cache, and durin's own folder of its key
-    and setups. Each step that fails is said, and the next goes on."""
+    otherwise start a command that is gone; Git's credential helper for our Git host removed from
+    the global Git configuration; and the releases and the links of ours to them. With `--all`,
+    also what durin kept for its runs and labs: its runs' folders and cache, and durin's own folder
+    of its key and setups. Each step that fails is said, and the next goes on."""
     from durin.computer import service
-    from durin.rosadelmar import pair, release
+    from durin.rosadelmar import git, pair, release, site
 
     if argv not in ([], ["--all"]):
         raise Refused("rosadelmar uninstall [--all]")
     key = pair.KEY.expanduser()
+    document = site.kept(key.parent / site.KEPT.name)
     steps = []
 
     def step(what: str, done) -> None:
@@ -896,6 +903,11 @@ def uninstall(argv: list[str]) -> int:
         step("this computer's key, removed", key.unlink)
     for agent in installed():
         step(f"rosadelmar, removed from {TITLES[agent]}", lambda agent=agent: removed(agent))
+    if document is not None and document.git is not None and git.present():
+        step(
+            f"Git's credential helper for {document.git}, removed",
+            lambda: git.remove(document.git),
+        )
     for named in release.links(release.BIN, release.ROOT):
         step(f"{shown_path(named)}, removed", named.unlink)
     if release.ROOT.exists():
@@ -907,6 +919,18 @@ def uninstall(argv: list[str]) -> int:
     for line in steps:
         print(f"  - {line}")
     return 0 if all(line.endswith(": done") for line in steps) else 1
+
+
+def git_credential(argv: list[str]) -> int:
+    """Git's credential helper for our Git host at ``ADDRESS``, which Git runs with its verb and
+    the request on stdin: ``get`` answers this computer's key for that host alone, and ``store``
+    and ``erase`` do nothing (``durin.rosadelmar.git.answer``)."""
+    if len(argv) != 2:
+        raise Refused("rosadelmar git-credential ADDRESS get|store|erase")
+    from durin.rosadelmar import git
+
+    sys.stdout.write(git.answer(argv[0], argv[1], sys.stdin))
+    return 0
 
 
 def version() -> int:
@@ -1108,6 +1132,9 @@ def upload(argv: list[str]) -> int:
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--version"]:
         return version()
+    if argv[:1] == ["git-credential"]:
+        # Git runs it on every request and shows what it says on stderr: no notice, no lay.
+        return git_credential(argv[1:])
     if not argv or argv[0] in {"-h", "--help", "help"}:
         print(__doc__)
         print(f"This is rosadelmar {__version__}.")
@@ -1122,6 +1149,10 @@ def main(argv: list[str]) -> int:
             f"ROSADELMAR_SITE is {SITE}: this computer's key goes only to a site over https://, "
             "or over http:// on this computer's loopback"
         )
+    from durin.rosadelmar import git
+
+    if said := git.first():
+        print(f"rosadelmar: {said}", file=sys.stderr)
     if argv[0] not in ("mcp", "update"):
         from durin.computer.cli import notice
 

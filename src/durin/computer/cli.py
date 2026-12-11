@@ -4,8 +4,9 @@ Mac and on Linux:
 - ``durin setup [--code CODE] [--name NAME] [--wait SECONDS] [--json]``: pairs the computer
   where it keeps no key, by the setup ``CODE`` the website's line carries where it has one and that
   code may pair (``pair.redeem``, no approval), else by its person's one browser step (``durin
-  pair``); adds the harness whose chat runs it where it is not added yet, beside each one
-  installed here (``_added``); serves as its person's service from its folders (``durin service
+  pair``); lays Git's credential helper for the Git host its key opens (``durin.rosadelmar.git``);
+  adds the harness whose chat runs it where it is not added yet, beside each one installed here
+  (``_added``); serves as its person's service from its folders (``durin service
   on``); and reads the doctor while it fails on what passes by itself (the service starting, the
   relay out of reach) until ``--wait`` has gone, exiting with its code. It reads no stdin, which
   under ``curl | sh`` is the script, and says each step as it begins, a line, or with ``--json`` as
@@ -53,7 +54,7 @@ from pathlib import Path
 from durin import _json as json
 from durin.computer import doctor, host, sandbox, service
 from durin.harness import harnesses
-from durin.rosadelmar import pair, release, site, update
+from durin.rosadelmar import git, pair, release, site, update
 from durin.rosadelmar.relay import Unpaired
 
 # How often setup reads the doctor again while it waits for it to pass, and the checks it waits on:
@@ -80,7 +81,8 @@ VERBS = {"doctor": doctor.main, "pair": _pair, "service": service.main, "host": 
 
 def paired(name: str, code: str | None, as_json: bool) -> Path:
     """This computer paired where it keeps no key, by the setup ``code`` where one is given and it
-    may pair (``pair.redeem``, no approval), else by its person's one browser step; its key's path.
+    may pair (``pair.redeem``, no approval), else by its person's one browser step, then Git's
+    credential helper for the Git host its key opens laid (``git.configure``); its key's path.
     ``rosadelmar login`` is this alone, its service left as it is."""
     key = pair.KEY.expanduser()
     if not key.is_file():
@@ -100,6 +102,8 @@ def paired(name: str, code: str | None, as_json: bool) -> Path:
         pair.said(answer, key, lines=as_json)
     elif code:
         _step(as_json, "pair", f"paired already, by the key in {key}: the code is not used")
+    if said := git.configure():
+        _step(as_json, "git", said)
     return key
 
 
