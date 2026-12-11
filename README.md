@@ -16,6 +16,9 @@ These pages say *agent*; the code calls one agent's folder, session and turns a 
 
 ## Install
 
+Rosadelmar is admitting early batches ahead of general access on 25 December; join the waitlist at
+[rosadelmar.com](https://rosadelmar.com/r/gh-durin) before pairing.
+
 One line, on a Mac on Apple silicon or on Linux on x86-64 or ARM64:
 
     curl -fsSL https://app.rosadelmar.com/install.sh | sh
@@ -25,9 +28,11 @@ computer takes, downloads it from this repository's releases, checks it by its S
 your home with no root, and runs `rosadelmar computer setup`, which pairs the computer with your
 account by one approval in your browser, adds the harness you ran the line from, if any, and turns
 its service on. `rosadelmar computer harness add WORD` adds another (`claude`, `codex`, `cursor`,
-`opencode`, `hermes`, or any word ACP's registry lists). The service then updates itself to each
-release we sign, unless you turn that off (`rosadelmar update off`). `rosadelmar uninstall` removes
-it.
+`opencode`, `hermes`, or any word ACP's registry lists); to wire in a local or custom ACP harness,
+pass its command after `--` (and `--login PATH` before `--` so its agents run inside the sandbox):
+`rosadelmar computer harness add my-agent --login ~/.my-agent/auth -- ./my-acp`. The service then
+updates itself to each release we sign, unless you turn that off (`rosadelmar update off`).
+`rosadelmar uninstall` removes it.
 
 ## What it does on your computer
 
