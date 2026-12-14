@@ -3,6 +3,20 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.4.0
+
+- **Several accounts for any harness, with automatic failover at a plan's limit.**
+  `rosadelmar computer account add HARNESS NAME [--dir PATH]`, `list`, `remove` and `check`
+  keep named accounts for any harness beside your default login, each in its own folder under
+  `~/.local/state/durin/accounts` (or the directory you name). When an agent's turn hits its
+  plan's usage limit, the host marks that account cooling down until the limit resets, picks
+  another ready account for the same harness, and restarts the lab on a fresh thread without
+  dropping the run; transient burst errors no longer trigger a cooldown.
+- **Sanitized quota reporting from the computer.** The host reads each account's usage window
+  on the machine (never sending credentials or personal data) and includes folded per-harness
+  usage percentages and reset times in its `offer` and `.serving.json` so the website can show
+  plan headroom across computers.
+
 ## 2.3.3
 
 - **Your Git reaches your team's repositories on our Git host with your computer's key.**
