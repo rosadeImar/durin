@@ -155,6 +155,8 @@ def working(cwd: str | None, own: Path, home: Path | None = None) -> Path:
     found = home.joinpath(*parts).resolve()
     if found == home or not found.is_relative_to(home):
         raise ValueError(f"{cwd!r} leads out of your home: give a folder of it")
+    if any(part.startswith(".") for part in found.relative_to(home).parts):
+        raise ValueError(f"{cwd!r} leads to a hidden folder of your home, where no thread works")
     found.mkdir(parents=True, exist_ok=True)
     return found
 

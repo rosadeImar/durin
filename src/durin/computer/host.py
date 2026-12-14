@@ -1970,8 +1970,8 @@ class _Control:
         self._running: set[asyncio.Task[None]] = set()
 
     def busy(self) -> bool:
-        """Whether a thread's turn runs here now."""
-        return bool(self.turns)
+        """Whether a thread's turn or a sign-in runs here now."""
+        return bool(self.turns or self.signing)
 
     async def take(self, said: Mapping[str, Any]) -> None:
         """One message of ``CONTROL``, acted on: what takes long started, and this returned."""
@@ -2217,6 +2217,16 @@ class _Standing:
             "awake": {"held": self.awake.held, "refused": self.awake.refused},
             "resources": self.resources,
             **({} if self.limits is None else self.limits.document()),
+            **(
+                {"threads": sorted(self.control.turns)}
+                if self.control is not None and self.control.turns
+                else {}
+            ),
+            **(
+                {"signing": len(self.control.signing)}
+                if self.control is not None and self.control.signing
+                else {}
+            ),
             "runs": [
                 {
                     **{key: run.get(key) for key in ("id", "label", "task", "by", "standing")},
@@ -2248,7 +2258,10 @@ class _Standing:
         ``STANDING_SECONDS``; the computer let sleep as it stops."""
         try:
             while True:
-                await asyncio.to_thread(self.awake.want, any(self.sessions.values()))
+                active = any(self.sessions.values()) or (
+                    self.control is not None and self.control.busy()
+                )
+                await asyncio.to_thread(self.awake.want, active)
                 await asyncio.to_thread(self.write)
                 await asyncio.sleep(STANDING_SECONDS)
         finally:
@@ -2673,13 +2686,19 @@ def _turning(standing: _Standing) -> bool:
 
 
 def turning(serving: Path) -> int:
-    """How many sessions the host whose ``SERVING`` is ``serving`` said are opening or mid-turn,
-    as it last wrote it; none where it wrote none."""
+    """How many sessions or thread turns the host whose ``SERVING`` is ``serving`` said are opening
+    or mid-turn, as it last wrote it; none where it wrote none."""
     try:
         document = json.loads(serving.read_text())
     except FileNotFoundError:
         return 0
-    return sum(told["state"] != "resting" for run in document["runs"] for told in run["sessions"])
+    sessions = sum(
+        told["state"] != "resting"
+        for run in document.get("runs", ())
+        for told in run.get("sessions", ())
+    )
+    threads = document.get("threads")
+    return sessions + (len(threads) if isinstance(threads, list) else 0)
 
 
 def memory(serving: Path) -> dict[str, Any] | None:

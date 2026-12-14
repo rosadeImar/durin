@@ -239,6 +239,12 @@ def test_a_turns_folder_is_made_in_its_persons_home_and_no_link_leads_it_out(per
     with pytest.raises(ValueError, match="leads out of your home"):
         threads.working("elsewhere/work", tmp_path / "own", person)
     assert not (outside / "work").exists()
+    secret = person / ".ssh"
+    secret.mkdir()
+    (person / "sneaky").symlink_to(secret)
+    with pytest.raises(ValueError, match="hidden folder"):
+        threads.working("sneaky/work", tmp_path / "own", person)
+    assert not (secret / "work").exists()
     assert threads.working("projects/demo", tmp_path / "own", person) == person / "projects/demo"
     assert (person / "projects/demo").is_dir()
     assert threads.working(None, tmp_path / "own", person) == tmp_path / "own"
@@ -525,3 +531,33 @@ def test_a_control_message_a_computer_cannot_read_is_passed_over(tmp_path, capsy
     ]
     printed = capsys.readouterr().err
     assert "thread_turn names nothing" in printed and "sign_in_input could not be read" in printed
+
+
+def test_standing_and_turning_reflect_active_threads_and_signin(tmp_path):
+    """Active thread turns and sign-ins keep `_Control.busy()` true and land in `.serving.json`
+    so `host.turning()` (and Brain Box reclaim quiesce) waits for them."""
+    serving = tmp_path / host.SERVING
+    standing = host._Standing(serving)
+    control = host._Control(_Told(), tmp_path / "root")
+    standing.control = control
+
+    assert not control.busy()
+    assert "threads" not in standing.document()
+    assert "signing" not in standing.document()
+
+    control.turns["t1"] = host._Asked(("t1", "u1"))
+    control.signing["s1"] = host._Asked(("codex", None))
+    assert control.busy()
+    standing.write()
+    written = json.loads(serving.read_text())
+    assert written["threads"] == ["t1"]
+    assert written["signing"] == 1
+    assert host.turning(serving) == 1
+
+    del control.turns["t1"]
+    assert control.busy()  # still signing in
+    standing.write()
+    assert host.turning(serving) == 0
+
+    del control.signing["s1"]
+    assert not control.busy()
