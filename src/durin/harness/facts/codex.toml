@@ -13,6 +13,8 @@ fails = 'exceeded retry limit, last status: (?:429|5\d\d)\b'
 # Its login, its file, which its agents hold a copy of (`durin.harness.logins`), and not the rest of its person's folder,
 # whose settings their own Codex runs commands from.
 login = ["~/.codex/auth.json"]
+# A turn its plan's limit ended, in Codex's words ("You've hit your usage limit. ... try again at 3:05 PM.").
+limited = '(?i)hit your usage limit|usage_?limit_?(?:reached|exceeded)'
 
 # And before every error of Codex's it says that its thread failed (codex-acp 2.13.0 on Codex 0.172, which ends a 400, 403, 404,
 # 500 and 503 so in words `fails` does not name), so that its words fail the turn whatever they are. Both go once codex-acp
@@ -43,3 +45,10 @@ lacking = 'its agents read its login from ~/.codex/auth.json, which is not there
 
 [runs]
 CODEX_PATH = "codex"
+
+# Its plan's windows as Codex itself says them, with no model call: its app server, asked `account/rateLimits/read`, on a
+# folder of its own that links the copy of its login alone (`own`), so that it reads and refreshes the one its agents share
+# (`durin.computer.quota`).
+[quota]
+command = ["codex", "app-server"]
+method = "account/rateLimits/read"

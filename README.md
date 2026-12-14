@@ -53,6 +53,13 @@ updates itself to each release we sign, unless you turn that off (`rosadelmar up
   computer sandbox`), on a Mac and on Linux; any other runs with no container around it.
 - It keeps a copy of each harness's login file under `~/.local/state/durin/logins`, which its
   agents use and its service keeps in step with yours.
+- A harness may hold more than your own login: `rosadelmar computer harness add codex --account
+  work --sign-in WAY` signs Codex in again in a folder of its own (under
+  `~/.local/state/durin/accounts` unless you give `--folder DIR`), as Codex itself does, and its
+  agents run on that login apart from yours. Each account is a setup of its own: an agent whose
+  turn meets its plan's limit goes on at once, from where it was, on another account of its
+  harness that can take it, and Durin tells the run each setup's plan's limits as the harness's own
+  program says them (Codex's app server), numbers alone, never a token, address or account id.
 - That agent's shell holds the run's commands (`grade`, `work`, `post`, `board` and a few more),
   which reach Rosadelmar through Durin, and a Git remote for the run's repository.
 - Where the run's task names toolchains, a compiler and its tools, that shell holds them too: on

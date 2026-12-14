@@ -15,8 +15,17 @@ the name a harness says of itself: above all what keeps its person's own setting
 accounts out of a lab, which is granted everything it asks. One with no facts is added only with
 ``--yes``.
 
+A harness may hold more logins than its person's own, each an account (``logins.Account``) its
+person names (``add_account``): a folder of its own, which holds that login where its person's home
+holds theirs, as the harness's own program writes it, signed in there (``sign_in``). They are kept
+in ``ROOT/WORD/accounts.json`` (``ACCOUNTS``), its folder ``FOLDERS/WORD/NAME`` unless its person
+names another. Each is started, kept and shown to a lab as its person's own is, on its own folder
+alone, so that one program runs on several of its person's plans, nothing of a login passing
+through Durin; and none is written where its person names none, as durin 2.3.3 and before have it.
+
 ``start`` is a lab's one launch on a person's computer (``session_program.one_launch``): the client
-of a turn (``durin.harness.acp_client``) around the harness's command, with its facts.
+of a turn (``durin.harness.acp_client``) around the harness's command, with its facts, on its
+person's own login or one of its accounts.
 """
 
 from __future__ import annotations
@@ -53,6 +62,16 @@ from durin.session import isolation
 ROOT = Path("~/.local/share/durin/harnesses")
 REGISTRY = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
 FILE = "harness.json"
+# The file beside it that names its accounts, and where an account's folder is unless its person
+# names one: out of ``ROOT``'s folder, which every agent reads (``reach``).
+ACCOUNTS = "accounts.json"
+FOLDERS = Path("~/.local/state/durin/accounts")
+# The words a turn that failed on its plan's limit ends with, where a harness's facts say none
+# (``Facts.limited``): a plan, session or usage window limit, not a transient burst 429.
+LIMITED = (
+    r"(?i)\b(?:usage|plan|session|weekly|daily|monthly)[ _-]?limit|hit your [\w -]*limit"
+    r"|\b(?:usage|plan|quota)[ _-]?(?:limit[ _-]?)?(?:reached|exceeded)\b"
+)
 # The Node an npm package of the registry runs on, fetched the first time one needs it, by its
 # platform in Node's own words: its archive's SHA-256.
 NODE_VERSION = "v22.23.5"
@@ -99,7 +118,9 @@ class Facts:
     person's home its login is, each file, which its agents hold a copy of (``logins``), or folder,
     ending in ``/``, which a sandbox lets them reach (``login``: ``reach``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
-    one does (``failing``); and whether the models
+    one does (``failing``); the words of a turn that failed on its plan's limit (``limited``, else
+    ``LIMITED``); the program of its own that says its plan's limits, and the method it is asked
+    by (``quota``: ``command`` and ``method``, ``quota_program``); and whether the models
     it lists are all it takes (``whole``)."""
 
     word: str
@@ -116,6 +137,8 @@ class Facts:
     login: tuple[str, ...] | None = None
     fails: str | None = None
     failing: Mapping[str, Any] | None = None
+    limited: str | None = None
+    quota: Mapping[str, Any] | None = None
     whole: bool = True
 
 
@@ -196,10 +219,141 @@ def login(harness: Harness) -> tuple[str, ...] | None:
 
 
 def kept() -> None:
-    """The copies of each added harness's login in step with its person's (``logins.keep``)."""
+    """The copies of each added harness's login in step with its person's, and of each of its
+    accounts' with the account's (``logins.keep``)."""
     for each in added():
         if (named := login(each)) is not None:
-            logins.keep(each.word, named)
+            for account in (None, *accounts(each)):
+                logins.keep(each.word, named, account)
+
+
+def accounts(harness: Harness) -> tuple[logins.Account, ...]:
+    """The accounts of ``harness`` its person added beside their own login, by their names."""
+    path = ROOT.expanduser() / harness.word / ACCOUNTS
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ()
+    return tuple(logins.Account(each["name"], Path(each["folder"])) for each in held)
+
+
+def account(harness: Harness, name: str | None) -> logins.Account | None:
+    """The account of ``harness`` named ``name``; None for its person's own (``name`` None).
+    A name it holds no account by is refused."""
+    if name is None:
+        return None
+    found = next((each for each in accounts(harness) if each.name == name), None)
+    if found is None:
+        raise Refused(f"{harness.word} holds no account {name} here")
+    return found
+
+
+def add_account(word: str, name: str, folder: str | Path | None = None) -> logins.Account:
+    """An account of the harness ``word`` added, or its folder renamed: its login in ``folder``, a
+    folder of its person's home that is not the home itself, else ``FOLDERS/WORD/NAME``, made
+    theirs alone where it is not there. Refused where the harness is not added, where its login is
+    not known, which keeps one account's apart from another's (``login``), and where the name is
+    no word."""
+    harness = named_by(word)
+    if harness is None:
+        raise Refused(f"no harness {word} is added here: add it first")
+    if not _WORD.fullmatch(name):
+        raise Refused(f"{name!r} is no account's name: give one of small letters, digits, - and .")
+    if login(harness) is None:
+        raise Refused(
+            f"Durin does not know where {word}'s login is, which keeps one account apart from "
+            f"another: add it again with --login PATH, a file or a folder ending in / for each"
+        )
+    home = Path.home()
+    place = FOLDERS.expanduser() / word / name if folder is None else Path(folder).expanduser()
+    place = Path(os.path.abspath(place))
+    if place == home or not place.is_relative_to(home):
+        raise Refused(f"{folder} is not a folder of your home: an account's login is in one")
+    place.mkdir(mode=0o700, parents=True, exist_ok=True)
+    added = logins.Account(name, place)
+    _accounts(harness, [*(each for each in accounts(harness) if each.name != name), added])
+    return added
+
+
+def remove_account(word: str, name: str) -> logins.Account:
+    """The account ``name`` of the harness ``word`` gone from Durin, and its agents' copies of its
+    login; its folder, its person's login, stays where it is."""
+    harness = named_by(word)
+    if harness is None:
+        raise Refused(f"no harness {word} is added here")
+    gone = account(harness, name)
+    assert gone is not None
+    _accounts(harness, [each for each in accounts(harness) if each.name != name])
+    shutil.rmtree(logins.folder(word, gone), ignore_errors=True)
+    return gone
+
+
+def _accounts(harness: Harness, held: Sequence[logins.Account]) -> None:
+    """``held`` as the accounts of ``harness``, in its file whole; the file gone where none is."""
+    path = ROOT.expanduser() / harness.word / ACCOUNTS
+    if not held:
+        path.unlink(missing_ok=True)
+        return
+    document = [{"name": each.name, "folder": str(each.folder)} for each in held]
+    temporary = path.with_name(f".{ACCOUNTS}.{os.getpid()}")
+    temporary.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def limited(harness: Harness | None, words: str) -> bool:
+    """Whether ``words``, a failed turn's as ``harness``'s program said them, say its plan's limit
+    was reached: in the words its facts name (``Facts.limited``), else in any agent's
+    (``LIMITED``)."""
+    held = None if harness is None else harness.facts
+    pattern = LIMITED if held is None or held.limited is None else held.limited
+    return re.search(pattern, words) is not None
+
+
+def quota_program(
+    harness: Harness, account: logins.Account | None, folder: Path
+) -> tuple[list[str], dict[str, str], str] | None:
+    """How ``harness``'s own program says the limits of its person's plan, or its ``account``'s,
+    where its facts name one (``Facts.quota``) and it is on this computer: its command, found as
+    its programs are (``_path``), and its variables, as a lab's are, in a home of its own in
+    ``folder`` that shows its login's copies alone and on the folder of its own that links them
+    (``_own``), so that it reads and refreshes the login its agents share and nothing else of its
+    person's; and the method it is asked by. None where it has none."""
+    held = harness.facts
+    if held is None or held.quota is None or (named := login(harness)) is None:
+        return None
+    command = list(held.quota["command"])
+    program = shutil.which(command[0], path=_path(harness))
+    if program is None:
+        return None
+    logins.keep(harness.word, named, account)
+    own_home = folder / "home"
+    own_home.mkdir(parents=True, exist_ok=True)
+    # A fence that reaches nothing: the home shows the copies of its login, and no more.
+    home(own_home, isolation.Fence(Path.home(), (), ()), harness, account)
+    kept = (
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "USER",
+        "LOGNAME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+    )
+    environment = {
+        **{key: os.environ[key] for key in kept if key in os.environ},
+        "PATH": _path(harness),
+        **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(folder)),
+        "HOME": str(own_home),
+        **_environment(harness, held, account, session=str(folder)),
+        **_own(harness, folder / "own", account),
+    }
+    return [program, *command[1:]], environment, str(held.quota["method"])
 
 
 def named(command: str) -> Harness | None:
@@ -225,9 +379,14 @@ class Checked:
     signed_out: bool = False
 
 
-def _environment(harness: Harness, held: Facts | None, **given: str | None) -> dict[str, str]:
+def _environment(
+    harness: Harness,
+    held: Facts | None,
+    account: logins.Account | None = None,
+    **given: str | None,
+) -> dict[str, str]:
     """The variables ``harness`` is started with beside its lab's shell's: the registry's and its
-    facts'."""
+    facts', a place of ``~`` there being in ``account``'s folder where it runs on one."""
     if held is None:
         return dict(harness.env)
 
@@ -240,7 +399,7 @@ def _environment(harness: Harness, held: Facts | None, **given: str | None) -> d
         if value in ("{model}", "{effort}"):
             return given.get(value.strip("{}"))
         if value.startswith("~"):
-            return str(Path(value).expanduser())
+            return str(logins.rooted(Path(value).expanduser(), account))
         return value.replace("{session}", given.get("session") or "")
 
     tables = {name: filled(value) for name, value in held.env.items()}
@@ -258,11 +417,14 @@ def _path(harness: Harness) -> str:
     return os.pathsep.join((harness.path, str(Path.home() / ".local/bin")))
 
 
-def reach(harness: Harness) -> tuple[tuple[Path, ...], tuple[Path, ...]] | None:
+def reach(
+    harness: Harness, account: logins.Account | None = None
+) -> tuple[tuple[Path, ...], tuple[Path, ...]] | None:
     """What of its person's home an agent of ``harness`` reaches in a sandbox
     (``isolation.Fence``): to read, the folder of Durin's own harnesses and their Node (``ROOT``'s),
     the installation of each program its start and its facts name, and each folder of its PATH;
-    to read and write, the folder of its login's copies and each folder of its login. None where
+    to read and write, the folder of its login's copies and each folder of its login, its
+    ``account``'s where it runs on one, and no other account's. None where
     neither its person nor its facts say what its login is: it runs in no sandbox, which would keep
     its login from it."""
     held, home, named = harness.facts, Path.home(), login(harness)
@@ -282,7 +444,8 @@ def reach(harness: Harness) -> tuple[tuple[Path, ...], tuple[Path, ...]] | None:
             if folder and Path(folder).is_relative_to(home)
         ),
     )
-    return tuple(dict.fromkeys(readable)), (logins.folder(harness.word), *logins.folders(named))
+    writable = (logins.folder(harness.word, account), *logins.folders(named, account))
+    return tuple(dict.fromkeys(readable)), writable
 
 
 def _installation(program: Path) -> Path:
@@ -297,39 +460,46 @@ def _installation(program: Path) -> Path:
     return resolved if home.is_relative_to(folder) else folder
 
 
-# The fence an agent of a harness runs in on this computer, None where it runs in none
-# (`durin.computer.sandbox.fence`, which this module cannot import).
-Fenced = Callable[[Harness], isolation.Fence | None]
+# The fence an agent of a harness runs in on this computer, on its person's login or an account,
+# None where it runs in none (`durin.computer.sandbox.fence`, which this module cannot import).
+Fenced = Callable[..., isolation.Fence | None]
 
 
-def check(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
+def check(
+    harness: Harness, fence: isolation.Fence | None = None, account: logins.Account | None = None
+) -> Checked:
     """Start ``harness`` in an empty folder and a home of its own, as a lab of it starts, within
-    ``fence`` where given, so that it meets what a lab of it meets, and open a session, with no
+    ``fence`` where given, so that it meets what a lab of it meets, on its person's login or its
+    ``account``, and open a session, with no
     model call: signed out where its person lacks an entry its own folder links, saying what its
     facts say of that (``own``'s ``lacking``), which its sign-in alone may not mend."""
-    said, held = _started(harness, fence), harness.facts
+    said, held = _started(harness, fence, account), harness.facts
     if not said.signed_out or held is None or held.own is None or "lacking" not in held.own:
         return said
-    theirs = Path(held.own["from"]).expanduser()
+    theirs = logins.rooted(Path(held.own["from"]).expanduser(), account)
     if all((theirs / name).exists() for name in held.own["link"]):
         return said
     return dataclasses.replace(said, why=f"{said.why}; {held.own['lacking']}")
 
 
-def _started(harness: Harness, fence: isolation.Fence | None = None) -> Checked:
+def _started(
+    harness: Harness, fence: isolation.Fence | None = None, account: logins.Account | None = None
+) -> Checked:
     """``harness`` started in an empty folder and a home of its own, as a lab of it starts, a
     session opened as a lab's is, its login's copies kept before it starts and after it ends."""
     named = login(harness)
     if named is not None:
-        logins.keep(harness.word, named)
+        logins.keep(harness.word, named, account)
     try:
-        return _opening(harness, fence)
+        return _opening(harness, fence, account)
     finally:
         if named is not None:
-            logins.keep(harness.word, named)
+            logins.keep(harness.word, named, account)
 
 
-def _opening(harness: Harness, fence: isolation.Fence | None) -> Checked:
+def _opening(
+    harness: Harness, fence: isolation.Fence | None, account: logins.Account | None = None
+) -> Checked:
     """``harness`` started in an empty folder and a home of its own, a session opened as a lab's
     is; and all it started gone before the folder goes."""
     held = harness.facts
@@ -337,15 +507,15 @@ def _opening(harness: Harness, fence: isolation.Fence | None) -> Checked:
         empty, own_home = Path(folder) / "empty", Path(folder) / "home"
         empty.mkdir()
         own_home.mkdir()
-        home(own_home, fence, harness)
+        home(own_home, fence, harness, account)
         environment = {
             **os.environ,
             "PATH": _path(harness),
             # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
             **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
             "HOME": str(own_home),
-            **_environment(harness, held, session=folder),
-            **_own(harness, Path(folder) / "own"),
+            **_environment(harness, held, account, session=folder),
+            **_own(harness, Path(folder) / "own", account),
         }
         try:
             process = subprocess.Popen(
@@ -663,18 +833,24 @@ UNKNOWN = (
 )
 
 
-def sign_in(word: str, way: str) -> None:
+def sign_in(word: str, way: str, name: str | None = None) -> None:
     """The harness ``word`` signed in by one of its own ways (``Checked.sign_in``), as ACP has it:
     asked of it, which opens its person's browser, or, for a way of its terminal's, run in this
-    one."""
+    one; on its account ``name`` where given, its folder its home, so that it writes that login
+    there as it writes its person's in theirs."""
     harness = named_by(word)
     if harness is None:
         raise Refused(f"no harness {word} is added here: add it first")
-    held = harness.facts
-    environment = {**os.environ, "PATH": _path(harness), **_environment(harness, held)}
+    held, on = harness.facts, account(harness, name)
+    environment = {**os.environ, "PATH": _path(harness), **_environment(harness, held, on)}
+    if on is not None:
+        environment["HOME"] = str(on.folder)
     if held is not None and held.own is not None:
         # In its person's own folder, whose entries its agents' own folders link.
-        environment[held.own["variable"]] = str(Path(held.own["from"]).expanduser())
+        theirs = logins.rooted(Path(held.own["from"]).expanduser(), on)
+        if on is not None:
+            theirs.mkdir(mode=0o700, parents=True, exist_ok=True)
+        environment[held.own["variable"]] = str(theirs)
     process = subprocess.Popen(
         harness.start,
         stdin=subprocess.PIPE,
@@ -709,10 +885,12 @@ def named_by(word: str) -> Harness | None:
 def remove(word: str) -> None:
     """The harness ``word`` gone from this computer; one of its person's own stays installed."""
     folder = ROOT.expanduser() / word
-    if not (folder / FILE).is_file():
+    harness = named_by(word)
+    if harness is None or not (folder / FILE).is_file():
         raise Refused(f"no harness {word} is added here")
+    for account in (None, *accounts(harness)):
+        shutil.rmtree(logins.folder(word, account), ignore_errors=True)
     shutil.rmtree(folder)
-    shutil.rmtree(logins.folder(word), ignore_errors=True)
 
 
 def installed(fence: Fenced) -> list[Harness]:
@@ -746,12 +924,16 @@ def chat(environ: Mapping[str, str]) -> str | None:
 
 
 def home(
-    directory: Path, fence: isolation.Fence | None = None, harness: Harness | None = None
+    directory: Path,
+    fence: isolation.Fence | None = None,
+    harness: Harness | None = None,
+    account: logins.Account | None = None,
 ) -> None:
     """The lab's home at ``directory`` shows its person's: a link to each entry of theirs it does
     not hold itself, but their shell's startup files, so that a harness finds its login where its
     person signed in; within a ``fence``, only what it lets the lab reach;
-    and where a file of its ``harness``'s login lies, the folder of its copy (``logins.places``).
+    and where a file of its ``harness``'s login lies, the folder of its copy (``logins.places``),
+    its ``account``'s where it runs on one.
     A folder that holds some of those is a folder of links to them alone, so that nothing else of
     theirs is there, neither to be refused nor to set a harness up: no server, hook or rule of its
     person's own. On a Mac, its ``Library`` is a folder whose entries are links, since the
@@ -760,7 +942,7 @@ def home(
     made itself where a copy now shows stays."""
     reached = None if fence is None else (*fence.readable, *fence.writable)
     named = None if harness is None else login(harness)
-    copied = {} if harness is None or named is None else logins.places(harness.word, named)
+    copied = {} if harness is None or named is None else logins.places(harness.word, named, account)
 
     def shown(theirs: Path, ours: Path) -> None:
         for entry in theirs.iterdir():
@@ -789,11 +971,16 @@ def home(
 
 
 def start(
-    harness: Harness, model: str | None, effort: str | None, directory: Path
+    harness: Harness,
+    model: str | None,
+    effort: str | None,
+    directory: Path,
+    account: logins.Account | None = None,
 ) -> tuple[list[str], dict[str, str], str]:
     """A lab's one launch of ``harness``: the client of a turn around its command, given where the
     session's record lies in its ``directory`` and the ``model`` (its harness's word off) and
-    ``effort`` its session names; the variables its facts set; and where else its programs are, the
+    ``effort`` its session names; the variables its facts set, on its person's login or its
+    ``account``; and where else its programs are, the
     PATH of the shell that added it, which comes last on the lab's."""
     held, record = harness.facts, adapter.on(harness.program)
     named, word = adapter.unworded(model), record.prefix or ""
@@ -820,19 +1007,20 @@ def start(
         *harness.start,
     ]
     environment = _environment(
-        harness, held, model=named, effort=effort, session=str(directory / acp.HOME)
+        harness, held, account, model=named, effort=effort, session=str(directory / acp.HOME)
     )
     # Its login's copies as they stand, which its own folder links.
     if (signed := login(harness)) is not None:
-        logins.keep(harness.word, signed)
-    own = _own(harness, directory / acp.HOME / "own")
+        logins.keep(harness.word, signed, account)
+    own = _own(harness, directory / acp.HOME / "own", account)
     environment.update(own)
     # A thread its harness began in its person's folder, before its session had one of its own
     # (Durin 2.3 and before), goes on there, linked into its own once: by a hard link, which Codex
     # finds where it looks first, or across disks by a symbolic one, which it finds later.
     inner, thread = adapter.harness_of(record), record.thread_of(directory)
     if held is not None and held.own is not None and inner is not None and thread is not None:
-        ours, theirs = Path(own[held.own["variable"]]), Path(held.own["from"]).expanduser()
+        ours = Path(own[held.own["variable"]])
+        theirs = logins.rooted(Path(held.own["from"]).expanduser(), account)
         for path in () if inner.thread_files(ours, thread) else inner.thread_files(theirs, thread):
             (ours / path).parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -842,16 +1030,17 @@ def start(
     return command, environment, _path(harness)
 
 
-def _own(harness: Harness, folder: Path) -> dict[str, str]:
-    """The folder of the session's own its facts name, at ``folder``, in place of its person's: a
-    link to each entry of theirs it names that they have, a file of its login's to the copy
-    (``logins.copies``), so that a lab of it signs in as they do and loads nothing else of theirs;
-    the variable that names it, or none. A link laid before that leads elsewhere goes."""
+def _own(harness: Harness, folder: Path, account: logins.Account | None = None) -> dict[str, str]:
+    """The folder of the session's own its facts name, at ``folder``, in place of its person's (or
+    its ``account``'s): a link to each entry of theirs it names that they have, a file of its
+    login's to the copy (``logins.copies``), so that a lab of it signs in as they do and loads
+    nothing else of theirs; the variable that names it, or none. A link laid before that leads
+    elsewhere goes."""
     held, named = harness.facts, login(harness)
     if held is None or held.own is None:
         return {}
-    theirs = Path(held.own["from"]).expanduser()
-    copied = {} if named is None else logins.copies(harness.word, named)
+    theirs = logins.rooted(Path(held.own["from"]).expanduser(), account)
+    copied = {} if named is None else logins.copies(harness.word, named, account)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     for name in held.own["link"]:
         here, source = folder / name, copied.get(theirs / name, theirs / name)

@@ -2,16 +2,25 @@
 ``durin.computer.host``, ``durin doctor`` and ``durin status``.
 
 A row is a ``name``; a ``harness``, the command of the program it runs (``codex``, ``claude``,
-``hermes``); and, where it names them, a ``model`` and an ``effort``; and, on a run's machine alone,
-the ``folder`` its login is in. A row that names no folder there runs its harness on the model its
-service's environment names.
+``hermes``); and, where it names them, a ``model`` and an ``effort``; and the ``folder`` its login
+is in: on a run's machine, the home its program shares, and on a person's computer, the folder of
+the ``account`` it runs on. A row that names no folder runs, on a run's machine, its harness on the
+model its service's environment names, and on a person's computer on its person's own login.
 
 A person's computer has one row for each harness its person added (``durin.harness.harnesses``),
-named for its program's command, naming no model and no effort (``persons``): the run sets every
+named for its program's command, on their own login, and one for each account of it, named
+``COMMAND/ACCOUNT`` (``persons``), each naming no model and no effort: the run sets every
 agent's, which its host passes on as given, and none where it gives none, so that its harness runs
 at its own default. Beside its rows it says of each harness its name, its version and the models it
 lists (``persons``), so that a run that names a model it does not have is refused before any agent
-is seated (``word``).
+is seated (``word``); and, where it has read them, the limits of each row's plan (``quota``,
+``durin.computer.quota``), none of its login.
+
+A session runs on the row it names (``chosen``), but where that row cannot run a lab now, or its
+plan's limit holds it until a time to come (``limited``), on another of its harness's that runs
+what it runs and can (``failover``), which a lab whose turn met its limit goes on on too
+(``durin.computer.host``); so a run's end, which reads the limits it says, deals its labs first to
+rows that can (``serving``).
 
 A computer offers a row (``offered``), which its host says to the relay as its name, harness, model
 and effort and never its folder (``said``), where a model it names is one its harness runs
@@ -33,6 +42,7 @@ host reads (``read``).
 from __future__ import annotations
 
 import os
+import time
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -40,7 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from durin import _json as json
-from durin.harness import adapter, harnesses
+from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar.relay import LABS, WIRE
 
 # The name of the file of rows our end writes for its run's machine.
@@ -64,6 +74,9 @@ class Setup:
     effort: str | None = None
     # Why its computer cannot run a lab on it now, in words its person acts on, or None.
     why: str | None = None
+    # On a person's computer, the account of its harness it runs on (``harnesses.accounts``), by
+    # its name, which ``folder`` holds; None for its person's own login.
+    account: str | None = None
 
     @property
     def said(self) -> dict[str, str | None]:
@@ -96,25 +109,35 @@ class Setup:
 
 def persons(
     checked: Iterable[tuple[harnesses.Harness, harnesses.Checked | None]],
+    accounts: Mapping[str, Sequence[tuple[logins.Account, harnesses.Checked | None]]] | None = None,
 ) -> tuple[tuple[Setup, ...], list[dict[str, Any]]]:
-    """A person's computer's rows, one for each harness its person added, with why it cannot run a
-    lab now as it said when it was last started (``harnesses.check``; None before it was); and what
-    the computer says of each it has started: its program's command, the name and version it says
-    of itself, the models it lists, as a run names them after its word, and whether those are all it
-    takes (``whole``)."""
+    """A person's computer's rows, one for each harness its person added, named for its program's
+    command, then one for each of its ``accounts`` (by the harness's word), named
+    ``COMMAND/ACCOUNT``, its folder the account's; each with why it cannot run a lab now as it said
+    when it was last started (``harnesses.check``; None before it was). And what the computer says
+    of each it has started, as the first of its logins that can run a lab said it, else its
+    person's own: its program's command, the name and version it says of itself, the models it
+    lists, as a run names them after its word, and whether those are all it takes (``whole``)."""
     rows, said = [], []
     for harness, held in checked:
         command = harness.program.command
         rows.append(Setup(command, command, None, why=None if held is None else held.why))
-        if held is not None:
+        more = tuple((accounts or {}).get(harness.word, ()))
+        for account, its in more:
+            why = None if its is None else its.why
+            name = f"{command}/{account.name}"
+            rows.append(Setup(name, command, account.folder, why=why, account=account.name))
+        started = [each for each in (held, *(its for _, its in more)) if each is not None]
+        if started:
+            listing = next((each for each in started if each.why is None), started[0])
             facts = harness.facts
             said.append(
                 {
                     "harness": command,
-                    "name": held.name or harness.name,
-                    "version": held.version,
-                    "models": list(held.models),
-                    "whole": bool(held.models) and (facts is None or facts.whole),
+                    "name": listing.name or harness.name,
+                    "version": listing.version,
+                    "models": list(listing.models),
+                    "whole": bool(listing.models) and (facts is None or facts.whole),
                 }
             )
     return tuple(rows), said
@@ -162,22 +185,30 @@ def said(rows: Iterable[Setup]) -> list[dict[str, str | None]]:
 
 
 def word(
-    rows: Iterable[Setup], room: bool, harnesses: Sequence[Mapping[str, Any]] = ()
+    rows: Iterable[Setup],
+    room: bool,
+    harnesses: Sequence[Mapping[str, Any]] = (),
+    quota: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """What a computer says beside its presence, one message: each row it offers, as it says it
     (``setups``); of those, each it cannot run a lab on now, by its name, with why (``unready``);
     whether it holds its labs in a ``room`` of ours; and, where it holds them in none, as a
     person's does, its logical CPUs and memory (``size``), which its labs share with its person and
     are told of, since no room of ours divides it among them, and what it says of each harness its
-    person added (``harnesses``, ``persons``); and the oldest and newest wire whose labs its host
-    serves (``wire``)."""
+    person added (``harnesses``, ``persons``); the oldest and newest wire whose labs its host
+    serves (``wire``); and, where it has read any, the limits of the plan of each row it offers, by
+    its name (``quota``, ``durin.computer.quota.reading``): said only then, so that what an older
+    relay reads stays as it was."""
     offering = offered(rows)
+    names = {row.name for row in offering}
+    readings = {name: dict(each) for name, each in (quota or {}).items() if name in names}
     return {
         "setups": [row.said for row in offering],
         "unready": {row.name: why for row in offering if (why := row.unready()) is not None},
         "room": room,
         "wire": [LABS, WIRE],
         **({} if room else {"size": size(), "harnesses": list(harnesses)}),
+        **({"quota": readings} if readings else {}),
     }
 
 
@@ -201,7 +232,9 @@ def runs(
 
 
 def serving(
-    rows: Iterable[Mapping[str, str | None]], model: str, effort: str
+    rows: Iterable[Mapping[str, str | None]],
+    model: str,
+    effort: str,
 ) -> Mapping[str, str | None] | None:
     """The row of ``rows``, as a computer says them (``said``), that a lab of ``model`` at
     ``effort`` runs on: of the rows of the program that runs ``model`` (``adapter.of``) that run it
@@ -213,19 +246,62 @@ def serving(
         for row in rows
         if row["harness"] == harness and runs(row, model, effort) == (model, effort)
     ]
-    return min(fits, key=lambda row: (row["model"] is None, row["effort"] is None), default=None)
+    return min(
+        fits,
+        key=lambda row: (row["model"] is None, row["effort"] is None),
+        default=None,
+    )
 
 
-def chosen(rows: Sequence[Setup], named: str | None, program: adapter.Adapter) -> Setup | None:
+def chosen(
+    rows: Sequence[Setup],
+    named: str | None,
+    program: adapter.Adapter,
+    limited: Mapping[str, float] | None = None,
+    now: float | None = None,
+) -> Setup | None:
     """The row a session runs on: the one it names; where it names none (an older end's, or a
-    run's own session), the one named for its program that runs it; else None."""
+    run's own session), the one named for its program that runs it; else None. Given ``limited``,
+    until when each row's plan's limit holds it (seconds since 1970), where that row cannot run a
+    lab now (``Setup.why``) or its limit holds it past ``now``, another that can (``failover``),
+    where there is one."""
     if named is not None:
-        return next((row for row in rows if row.name == named), None)
+        row = next((row for row in rows if row.name == named), None)
+    else:
+        row = next(
+            (
+                row
+                for row in rows
+                if row.name == row.harness and program in (row.program, row.program.acp)
+            ),
+            None,
+        )
+    if row is None or limited is None:
+        return row
+    now = time.time() if now is None else now
+    if row.why is None and limited.get(row.name, 0.0) <= now:
+        return row
+    return failover(rows, row, limited, now) or row
+
+
+def failover(
+    rows: Iterable[Setup], row: Setup, limited: Mapping[str, float], now: float | None = None
+) -> Setup | None:
+    """The row a lab on ``row`` goes on on while ``row`` cannot run it: the first other of
+    ``rows`` of its harness at its model and effort that its computer offers, that can run a lab
+    now (``Setup.why``) and that no limit holds past ``now`` (``limited``, until when, in seconds
+    since 1970), which a limit that has passed holds no more; None where none is."""
+    now = time.time() if now is None else now
     return next(
         (
-            row
-            for row in rows
-            if row.name == row.harness and program in (row.program, row.program.acp)
+            each
+            for each in rows
+            if each.name != row.name
+            and each.harness == row.harness
+            and (each.model, each.effort) == (row.model, row.effort)
+            and each.why is None
+            and each.unoffered() is None
+            and limited.get(each.name, 0.0) <= now
         ),
         None,
     )
@@ -255,6 +331,7 @@ __all__ = [
     "FILE",
     "Setup",
     "chosen",
+    "failover",
     "offered",
     "persons",
     "read",

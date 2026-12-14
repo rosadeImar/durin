@@ -310,6 +310,10 @@ class Session:
     # The setup of its computer's it runs on, by its name (``durin.computer.setups``), which its
     # computer's host runs it on; None for the one named for its program, else none.
     setup: str | None = None
+    # On a person's computer, the account of its harness it runs on there, by its name
+    # (``durin.harness.harnesses.accounts``), as its setup names it; None for its person's own
+    # login. It stays here, as its home does.
+    account: str | None = None
 
     def __post_init__(self) -> None:
         if self.lab is None and (self.instructions is None or self.task_brief is not None):
@@ -731,16 +735,21 @@ def _persons_launch(
     session: Session, lab: Lab, harness: harnesses.Harness, fence: Fence | None
 ) -> tuple[list[str], dict[str, str]]:
     """A lab's one launch on a person's computer: the ``harness`` its person added there
-    (``durin.harness.harnesses``), with its facts, in a home that shows its person's, or what its
-    ``fence`` lets it reach of theirs, its programs' folders last on the lab's PATH."""
+    (``durin.harness.harnesses``), with its facts, on its person's login or the account its session
+    names (``Session.account``), in a home that shows its person's, or what its
+    ``fence`` lets it reach of theirs, its programs' folders last on the lab's PATH. An account its
+    harness no longer holds is refused."""
     from durin.harness import harnesses
 
-    command, own, path = harnesses.start(harness, session.model, session.effort, session.directory)
+    account = harnesses.account(harness, session.account)
+    command, own, path = harnesses.start(
+        harness, session.model, session.effort, session.directory, account
+    )
     (session.directory / "command.json").write_text(
         json.dumps(command, indent=2) + "\n", encoding="utf-8"
     )
     environment = {**shell(lab, session.directory), **own}
-    harnesses.home(Path(environment["HOME"]), fence, harness)
+    harnesses.home(Path(environment["HOME"]), fence, harness, account)
     return command, {**environment, "PATH": f"{environment['PATH']}:{path}"}
 
 
@@ -752,6 +761,7 @@ async def turns(
     again: Message | None = None,
     wall: Sequence[str] | None = None,
     fence: Callable[[], Fence | None] | None = None,
+    failover: Callable[[Session, str], Session | None] | None = None,
 ) -> Ended:
     """Run one session's turns to their end or its deadline, and say how they ended. Its texts are
     in its folder (``write_texts``), and what it left is read by whoever runs it (``record``).
@@ -766,10 +776,14 @@ async def turns(
     With ``wake`` given, no failed turn ends a lab. One that
     stopped on the provider's momentary refusal, a 429 or a 5xx, goes on after a pause with the
     session's ``retry`` (or, before its thread is named, from its start), each pause in
-    ``lab-retries.jsonl``. Any other failed turn is given to ``wake`` as why it failed, in its
-    program's words: its lab rests until a person brings it back. A provider's flag of what it was
-    sent is such a failure: nothing here sends a flagged request again, nor rewords it to get past
-    the provider's check, and only a person decides whether its lab goes on.
+    ``lab-retries.jsonl``. Before either, a failed turn whose words ``failover`` takes, as its
+    host's does a turn its plan's limit ended (with a 429 too) where another of its computer's
+    setups can run it, goes on at once on the session it gives, with the session's ``retry``, from
+    its thread, which its own folder holds whatever login it runs on. Any other failed turn is
+    given to ``wake`` as why it failed, in its program's words: its lab rests until a person brings
+    it back. A provider's flag of what it was sent is such a failure: nothing here sends a flagged
+    request again, nor rewords it to get past the provider's check, and only a person decides
+    whether its lab goes on.
 
     The first message is the session's ``prompt.txt``, or a lab's (``one_launch``) charter, brief
     and prompt joined (``first_message``); each message after it is a line of ``SENT`` as it is
@@ -856,6 +870,16 @@ async def turns(
                 command, resumed = program.resume(command, thread), True
         failed = None
         if outcome != 0:
+            failed = program.failure(directory) or f"{program.name} exited with {outcome}"
+            # Its failover first, which takes a plan's limit its program may say with a 429 too.
+            moved = None if failover is None else failover(session, failed)
+            if moved is not None:
+                # On another login, from this turn on, from its thread.
+                session = moved
+                command, environment = launch(session, thread if resumed else None)
+                message = session.retry if resumed else message
+                refused = 0
+                continue
             error = program.refusal(directory)
             delay = _REFUSED_DELAY_SECONDS * 2 ** min(refused, _REFUSED_DOUBLINGS)
             if error is not None and (session.clock is None or delay < session.clock.remaining):
@@ -877,7 +901,6 @@ async def turns(
                 # A first turn refused before its program named its thread is asked again.
                 message = session.retry if resumed else message
                 continue
-            failed = program.failure(directory) or f"{program.name} exited with {outcome}"
         refused = 0
         try:
             woke = await woken(failed)

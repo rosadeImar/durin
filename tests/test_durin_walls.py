@@ -120,3 +120,28 @@ def test_only_a_launcher_imports_the_command():
         if _within(target, "durin.cli", "durin.play")
     ]
     assert importers == []
+
+
+# What a remote shell is made of: the modules that make a terminal and the calls that open one.
+# Durin serves its person's agents and never a terminal, whoever asks; ``termios`` stays, which
+# Durin asks only how much of a socket's writing has left the computer
+# (``durin.rosadelmar.relay._queued``).
+TERMINALS = ("pty", "tty")
+OPENED = ("openpty", "forkpty", "login_tty")
+
+
+def test_durin_serves_no_terminal():
+    """No module of Durin imports what makes a terminal or calls what opens one, so that what runs
+    on a person's computer holds no remote shell."""
+    served = [
+        f"{name} imports {target}"
+        for name, path in DURIN.items()
+        for target in _imports(path)
+        if target.split(".")[0] in TERMINALS
+    ] + [
+        f"{name} calls {node.attr}"
+        for name, path in DURIN.items()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Attribute) and node.attr in OPENED
+    ]
+    assert served == []

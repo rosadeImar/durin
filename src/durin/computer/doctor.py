@@ -213,13 +213,15 @@ ADD = (
 )
 
 
-def stood(harness: harnesses.Harness, said: harnesses.Checked) -> str:
-    """How ``harness`` stands as it ``said`` when it was started, as its person reads it."""
+def stood(harness: harnesses.Harness, said: harnesses.Checked, account: str | None = None) -> str:
+    """How ``harness`` stands as it ``said`` when it was started, on its person's own login or its
+    ``account``, as its person reads it."""
     name = " ".join(part for part in (said.name or harness.name, said.version) if part)
+    on = "" if account is None else f" --account {account}"
     if said.why is not None:
         lines = [f"blocked: {said.why} ({name})"]
         lines += [
-            f"sign in: rosadelmar computer harness add {harness.word} --sign-in {way} ({words})"
+            f"sign in: rosadelmar computer harness add {harness.word}{on} --sign-in {way} ({words})"
             for way, words in said.sign_in
         ]
         return "\n".join(lines)

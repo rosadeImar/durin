@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from durin import _json as json
-from durin.computer import setups
+from durin.computer import quota, setups
 from durin.rosadelmar.relay import BEAT, Computer, Relay
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/relay"
@@ -54,7 +54,49 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
     monkeypatch.setattr(setups, "size", lambda: {"cores": 8, "memory_bytes": 17179869184})
     up, down = _newest("computer/up"), _examples("computer/down")
     said = {"harness": "codex", "name": "codex-acp", "version": "0.9.0", "models": ["gpt-6"]}
-    word = setups.word([setups.Setup("codex", "codex", None)], False, [{**said, "whole": True}])
+    # Its person's own login of Codex and an account of it, each with its plan's limits as read.
+    rows = [
+        setups.Setup("codex", "codex", None),
+        setups.Setup("codex/work", "codex", Path("/home/person/work"), account="work"),
+    ]
+    readings = {
+        name: quota.reading("codex", name, {"rateLimits": limits}, 1765101600)
+        for name, limits in (
+            (
+                "codex",
+                {
+                    "primary": {
+                        "usedPercent": 100,
+                        "windowDurationMins": 300,
+                        "resetsAt": 1765105200,
+                    },
+                    "secondary": {
+                        "usedPercent": 63,
+                        "windowDurationMins": 10080,
+                        "resetsAt": 1765620000,
+                    },
+                    "planType": "plus",
+                },
+            ),
+            (
+                "codex/work",
+                {
+                    "primary": {
+                        "usedPercent": 12.5,
+                        "windowDurationMins": 300,
+                        "resetsAt": 1765112400,
+                    },
+                    "secondary": {
+                        "usedPercent": 4,
+                        "windowDurationMins": 10080,
+                        "resetsAt": 1765620000,
+                    },
+                    "planType": "pro",
+                },
+            ),
+        )
+    }
+    word = setups.word(rows, False, [{**said, "whole": True}], readings)
 
     async def scripted():
         came: list[dict] = []

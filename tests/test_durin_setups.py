@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from durin.computer import setups
-from durin.harness import adapter, harnesses
+from durin.computer import quota, setups
+from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar import relay
 
 CODEX = setups.Setup("luna", "codex", Path("/logins/codex"), "gpt-6-luna", "high")
@@ -151,3 +151,66 @@ def test_a_persons_computer_says_a_row_of_each_harness_and_what_each_says_of_its
     for model in ("hermes:gemma4:12b", "hermes:"):
         assert setups.serving(word["setups"], model, "high")["name"] == "hermes"
     assert setups.serving(word["setups"], "claude-haiku-5-5", "high")["name"] == "claude"
+
+
+def test_a_persons_computer_says_a_row_of_each_account_and_never_its_folder():
+    """Each account of a harness its person added is a row of its own, named for the harness's
+    command and the account, which our end deals labs to as it does any row and its host runs on
+    that account's login; what goes to the relay never names its folder. What the computer says of
+    the harness is what the first of its logins that runs a lab said."""
+    codex = harnesses.Harness("codex", "codex-acp", None, "codex-acp", ("/c",), "")
+    work = logins.Account("work", Path("/home/person/.local/state/durin/accounts/codex/work"))
+    home = logins.Account("home", Path("/home/person/codex-home"))
+    out = harnesses.Checked("it is not signed in", "codex-acp", "1")
+    works = harnesses.Checked(None, "codex-acp", "1", models=("gpt-6-luna",))
+    rows, said = setups.persons([(codex, out)], {"codex": [(work, works), (home, None)]})
+    assert [(row.name, row.folder, row.account, row.why) for row in rows] == [
+        ("codex", None, None, "it is not signed in"),
+        ("codex/work", work.folder, "work", None),
+        ("codex/home", home.folder, "home", None),
+    ]
+    word = setups.word(rows, False, said)
+    assert [row["name"] for row in word["setups"]] == ["codex", "codex/work", "codex/home"]
+    assert "folder" not in str(word) and str(work.folder) not in str(word)
+    assert word["unready"] == {"codex": "it is not signed in"}
+    assert said == [
+        {
+            "harness": "codex",
+            "name": "codex-acp",
+            "version": "1",
+            "models": ["gpt-6-luna"],
+            "whole": True,
+        }
+    ]
+
+
+def test_a_session_opens_on_a_row_that_can_run_it():
+    """Where the row a session names cannot run a lab now, or its plan's limit holds it, it opens
+    on the first other row of its harness at its model and effort that can and that no limit holds
+    (``failover``), else on the one it names; a limit holds no more once its time has come."""
+    codex = adapter.harness("codex")
+    out = setups.Setup("codex", "codex", None, why="it is not signed in")
+    work = setups.Setup("codex/work", "codex", Path("/w"), account="work")
+    home = setups.Setup("codex/home", "codex", Path("/h"), account="home")
+    luna = setups.Setup("luna", "codex", None, "gpt-6-luna", "high")
+    rows = (out, luna, work, home)
+    assert setups.chosen(rows, "codex", codex) == out
+    assert setups.chosen(rows, "codex", codex, {}) == work
+    assert setups.chosen(rows, None, codex, {"codex/work": 20.0}, 10.0) == home
+    assert setups.chosen(rows, None, codex, {"codex/work": 20.0}, 30.0) == work
+    assert setups.chosen(rows, "codex/home", codex, {"codex/work": 9.0, "codex/home": 9.0}, 0) == (
+        home
+    )
+    assert setups.failover(rows, luna, {}) is None
+    said = setups.said(rows)
+    assert setups.serving(said, "gpt-6.2-sol", "high")["name"] == "codex"
+
+
+def test_a_computer_says_each_offered_rows_quota_and_nothing_where_it_read_none():
+    """A computer says the quota it read of each row it offers beside its setups, and says no
+    ``quota`` at all where it read none, so that what an older relay reads stays as it was."""
+    rows = (setups.Setup("codex", "codex", None), setups.Setup("codex/work", "codex", Path("/w")))
+    reading = quota.folded("codex", "codex/work", 2000.0, 1000.0)
+    assert "quota" not in setups.word(rows, False, [], {})
+    word = setups.word(rows, False, [], {"codex/work": reading, "gone": reading})
+    assert word["quota"] == {"codex/work": reading}

@@ -266,7 +266,7 @@ def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path
     is told only that it is signed out."""
     monkeypatch.setenv("HOME", str(tmp_path))
     out = harnesses.Checked("it refuses: Authentication required", signed_out=True)
-    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None: out)
+    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None, account=None: out)
     codex = harnesses.Harness(
         "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
     )
