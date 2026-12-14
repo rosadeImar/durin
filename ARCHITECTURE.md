@@ -105,6 +105,28 @@ Codex's app server); `durin.computer.quota` asks it on the login its agents shar
 of its answer numbers and one short word alone, which the host says beside its setups and keeps in
 `.serving.json` with each failover.
 
+## A computer asked from afar
+
+On the relay's second wire a person's computer is asked, beside its runs' sessions, for what is no
+run's (`durin.rosadelmar.relay.CONTROL`), which its host acts on (`durin.computer.host._Control`)
+and answers as it goes, every text masked as what leaves the computer is:
+
+- **A harness signed in with no screen** (`sign_in`): `harnesses.sign_in_headless` signs it in as
+  `--sign-in` does, but each program that opens a link is one in a folder first on its PATH that
+  opens nothing and says the link; what it prints is said a line at a time, a device's code beside
+  the link it is entered at; and a way of its terminal's runs the harness's own command alone,
+  with pipes and no terminal, given the lines its person pastes (`sign_in_input`). One sign-in of
+  each login runs at a time. The command says the same with no relay: `rosadelmar computer
+  harness sign-in WORD WAY --headless`, a JSON line an event.
+- **A thread's turn** (`thread_turn`, `durin.session.threads`): a message to an agent of an added
+  harness, outside any run, run as a lab's turn is (our ACP client around its command, its facts,
+  a home that shows its login alone, the sandbox), in a folder of the thread's own under the
+  host's root, which keeps its sessions so that a later turn goes on with one, and working in a
+  folder of its person's home the turn names, or the thread's own. It says the agent's words and
+  tools as they come and its session and usage at its end, goes on on another account as one's
+  plan's limit is met, and stops as it is cancelled (`thread_cancel`). One turn of each thread
+  runs at a time.
+
 ## A host can be given a wall
 
 Durin ships no wall. On a person's computer an agent runs as its person's own process, in its

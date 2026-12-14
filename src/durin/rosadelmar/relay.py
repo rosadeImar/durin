@@ -64,6 +64,16 @@ mended so, and one on a slow link that is still moving what it holds is left alo
 the relay's that this end does not know, as a newer relay's may be, is written on stderr with how
 many there have been, and passed over.
 
+On its one connection a computer is asked too what is no run's (``CONTROL``), each a message of one
+key, which its host acts on (``Computer.control``): a harness of its signed in with no person at
+its screen, ``{"sign_in": {"session", "word", "way", "account"}}``, the lines its person pastes,
+``{"sign_in_input": {"session", "text"}}``, and its cancel, ``{"sign_in_cancel": {"session"}}``;
+and a thread's turn, ``{"thread_turn": {"thread", "turn", "harness", "model", "session_id",
+"prompt", "cwd", "system"}}``, and its cancel, ``{"thread_cancel": {"thread", "turn"}}``. Its host
+answers each as it goes, ``{"sign_in_event": {"session", "event", ...}}`` and ``{"thread_event":
+{"thread", "turn", "event", ...}}``, up the connection now, or, while it is down, as it opens
+again (``Computer.tell``), at most ``TOLD`` of them.
+
 A computer beats on its one connection (``BEAT``), as it opens and every ``BEAT_SECONDS`` after:
 a computer asleep closes nothing, so the relay learns it went by its silence alone, and takes one
 that has beaten and then misses three beats as gone, telling each run it held that it is away and
@@ -81,7 +91,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from socket import SOL_SOCKET
 from typing import Any
 from urllib.parse import quote
@@ -159,6 +170,11 @@ SLOW_SECONDS = 5.0
 # sent leaving it, before its connection is closed and dialled again: well within the websockets
 # library's keepalive, the one other thing that would notice a socket the relay no longer has.
 RECEIPT_SECONDS = 20.0
+# What a computer is asked on its one connection that is no run's, each the one key of its message,
+# which its host acts on (``Computer.control``), and the most of what its host says of them that it
+# keeps while its connection is down (``Computer.tell``).
+CONTROL = ("sign_in", "sign_in_input", "sign_in_cancel", "thread_turn", "thread_cancel")
+TOLD = 4096
 # The kernel's count of what a socket holds unsent or unacknowledged, by its system's name for it:
 # Linux's TIOCOUTQ (SIOCOUTQ) and a Mac's SO_NWRITE.
 _SO_NWRITE = 0x1024
@@ -754,7 +770,8 @@ class Computer:
     """A computer's one connection to the relay at ``url`` (wire 2), with its key ``token``, for
     every run it holds: ``relay`` gives a run's frames on it, held while they run, and the relay
     sends down it the runs that want this computer, as ``runs`` answers them, as it connects and as
-    they change (``listed``, ``changed``)."""
+    they change (``listed``, ``changed``); and what it is asked that is no run's (``CONTROL``),
+    each given to ``control``, which its host sets and answers by ``tell``."""
 
     def __init__(self, url: str, token: str) -> None:
         self.address = f"{url}{SOCKET}"
@@ -770,6 +787,11 @@ class Computer:
         self._socket: ClientConnection | None = None
         # What this computer says of its setups, as it last said it; None until its host says it.
         self.word: dict[str, Any] | None = None
+        # What acts on each message of ``CONTROL``, as it comes, one at a time with the rest, so
+        # that it starts what takes long and returns; its message dropped where none is set.
+        self.control: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+        # What its host told while the connection was down, oldest first.
+        self._told: deque[dict[str, Any]] = deque(maxlen=TOLD)
 
     def relay(self, run: str) -> _Held:
         """The frames of the run ``run`` on this connection."""
@@ -818,6 +840,9 @@ class Computer:
                         await socket.send(_text(self.word))
                     for run in list(self._runs):
                         await socket.send(_text({"hold": run}))
+                    while self._told:
+                        await socket.send(_text(self._told[0]))
+                        self._told.popleft()
                     async for message in socket:
                         # One message at a time for every run it holds: one that waits holds up
                         # the rest, receipts among them.
@@ -850,6 +875,16 @@ class Computer:
         self.word = dict(word)
         await self._send(self.word)
 
+    async def tell(self, document: Mapping[str, Any]) -> None:
+        """What this computer's host says of what it was asked that is no run's (``CONTROL``), up
+        its connection now, or, while that is down, as it opens again, after what was told
+        before it; at most ``TOLD`` kept, the oldest gone first."""
+        if self._socket is not None and not self._told:
+            with contextlib.suppress(ConnectionClosed):
+                await self._socket.send(_text(document))
+                return
+        self._told.append(dict(document))
+
     async def _send(self, document: Mapping[str, Any]) -> None:
         """To the relay now, if it is connected; what it holds is asked for again as it opens."""
         if self._socket is not None:
@@ -859,6 +894,10 @@ class Computer:
     async def _take(self, message: str | bytes) -> None:
         said = json.loads(message)
         if "pong" in said:
+            return
+        if any(key in said for key in CONTROL):
+            if self.control is not None:
+                await self.control(said)
             return
         if "runs" in said:
             self.listed = said
@@ -885,12 +924,14 @@ class Computer:
 __all__ = [
     "ADDRESS",
     "COMPUTER",
+    "CONTROL",
     "DIAL",
     "PIECE",
     "RELEASE",
     "RUNS",
     "SITE",
     "SOCKET",
+    "TOLD",
     "WHOLE",
     "timed",
     "Computer",
