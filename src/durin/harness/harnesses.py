@@ -946,7 +946,7 @@ def _opener(folder: Path, path: str) -> bool:
         opens = 'exec wslview "$1"'
     else:
         opens = (
-            'DURIN_LINK="$1" WSLENV="${WSLENV:+$WSLENV:}DURIN_LINK/u" exec powershell.exe '
+            'DURIN_LINK="$1" WSLENV="${WSLENV:+$WSLENV:}DURIN_LINK/w" exec powershell.exe '
             "-NoProfile -NonInteractive -Command 'Start-Process $env:DURIN_LINK'"
         )
     opener = folder / "xdg-open"

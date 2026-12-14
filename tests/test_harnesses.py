@@ -352,7 +352,7 @@ def test_on_wsl_a_sign_in_opens_its_link_in_windows_browser_reading_none_of_it_a
         "-Command",
         "Start-Process $env:DURIN_LINK",
         link,
-        "USERPROFILE/p:DURIN_LINK/u",
+        "USERPROFILE/p:DURIN_LINK/w",
     ]
     assert not (tmp_path / "pwned").exists()
     (windows / "xdg-open").symlink_to(windows / "powershell.exe")
