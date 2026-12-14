@@ -76,6 +76,13 @@ def fence(
     )
 
 
+def checked(harness: harnesses.Harness, name: str | None = None) -> harnesses.Checked:
+    """How ``harness`` stands on its account ``name``, or its own login (``harnesses.account``),
+    started as its agents start there, within the fence they run in (``harnesses.check``)."""
+    account = harnesses.account(harness, name)
+    return harnesses.check(harness, fence(harness, account=account), account)
+
+
 def _unmade() -> str | None:
     """Why Durin makes no sandbox on this computer, or None where it makes one."""
     if sys.platform not in MADE:
@@ -93,7 +100,7 @@ def said(harness: harnesses.Harness) -> str:
         return f"outside any sandbox: {unmade}"
     if not on():
         return "outside any sandbox, which is off here: `rosadelmar computer sandbox on`"
-    if harnesses.reach(harness) is None:
+    if harnesses.reach(harness, harnesses.account(harness, None)) is None:
         return (
             "outside any sandbox: Durin does not know where its login is, which "
             f"`rosadelmar computer harness add {harness.word} --login PATH` says, a file or a "
@@ -102,4 +109,4 @@ def said(harness: harnesses.Harness) -> str:
     return "in the sandbox: it reads only its run's folders of your home"
 
 
-__all__ = ["MADE", "OFF", "READS", "fence", "on", "reads", "said", "turn"]
+__all__ = ["MADE", "OFF", "READS", "checked", "fence", "on", "reads", "said", "turn"]

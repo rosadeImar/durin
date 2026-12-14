@@ -975,10 +975,9 @@ def _unready(named: str | None, row: setups.Setup | None) -> str | None:
         why = row.why
     else:
         try:
-            account = harnesses.account(harness, row.account)
+            why = sandbox.checked(harness, row.account).why
         except harnesses.Refused as refused:
             return f"{row.name}: {refused}."
-        why = harnesses.check(harness, sandbox.fence(harness, account=account), account).why
     # `rosadelmar computer harness` on its computer says the same, and what to do.
     return None if why is None else f"{row.name}: {why}."
 
@@ -2341,10 +2340,10 @@ def _checked() -> tuple[tuple[setups.Setup, ...], list[dict[str, Any]]]:
     (``harnesses.check``), and what it says of each harness (``setups.persons``)."""
     added = harnesses.added()
     return setups.persons(
-        [(each, harnesses.check(each, sandbox.fence(each))) for each in added],
+        [(each, sandbox.checked(each)) for each in added],
         {
             each.word: [
-                (account, harnesses.check(each, sandbox.fence(each, account=account), account))
+                (account, sandbox.checked(each, account.name))
                 for account in harnesses.accounts(each)
             ]
             for each in added

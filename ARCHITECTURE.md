@@ -79,23 +79,29 @@ add WORD` (`durin.harness.harnesses`): Durin fetches what ACP's registry lists f
 the version it lists, or takes a command already on the computer (`add WORD -- COMMAND...`),
 checks that it opens a session, and keeps it as one file under `~/.local/share/durin/harnesses`,
 beside what it fetched. What Durin knows of a few harnesses is a file of data each,
-`src/durin/harness/facts/WORD.toml`: the names a harness says of itself and, above all, what keeps
+`src/durin/harness/facts/WORD.toml`, found by the registry's id a harness was added by, else by the
+names it says of itself: above all, what keeps
 its person's own settings and connected accounts out of an agent, which is granted everything it
 asks. A harness with no facts is added only with `--yes`; facts for another are one file and a pull
 request. Where its login is, which facts say and its person may say as they add it (`--login
-PATH`), is what runs its agents in the sandbox: each file of it a copy its agents share, which the
-host keeps in step with its person's (`durin.harness.logins`), and each folder its person's own.
+PATH`), is what runs its agents in the sandbox on its person's own login: each file of it a copy its
+agents share, which the host keeps in step with its person's (`durin.harness.logins`), and each
+folder its person's own. A sandboxed check that finds it signed out, where it is signed in outside
+the sandbox, says that its login is where Durin keeps no copy of it.
 
-A harness whose login is known may hold accounts beside its person's own (`harness add WORD
---account NAME`): each a folder that holds another login where its person's home holds theirs,
-which the harness's own program signs in to there, and whose copies its agents on it alone are
-shown and fenced to. Each account is a setup of its own (`WORD/NAME`, `durin.computer.setups`), so
+A harness Durin signs in (`harness add WORD --sign-in WAY`), its person declaring no login of
+theirs, keeps its login in a folder of Durin's own, `~/.local/state/durin/accounts/WORD/default`,
+and any harness may hold accounts beside it (`harness add WORD --account NAME`): each a folder that
+holds a login where its person's home holds theirs, which the harness's own program signs in to
+there. A login in a folder of its own is run on that folder itself, whatever files its program
+keeps: its agents' home shows the folder's entries in place of their person's, and their sandbox
+lets them write it and no other login. Each account is a setup of its own (`WORD/NAME`, `durin.computer.setups`), so
 a run deals labs among them as among any rows. The host keeps until when each setup's plan's limit
 holds it, as a lab's turn meets it in its harness's words (facts' `limited`) and as its quota
 reading says it: a lab opens on a setup no limit holds, and one whose turn met its limit goes on at
 once, from its thread, on another of its harness's that can run it (`host._Limits`). A harness
 whose own program says its plan's limits with no model call names it in its facts (`quota`,
-Codex's app server); `durin.computer.quota` asks it on the account's copy of its login and keeps
+Codex's app server); `durin.computer.quota` asks it on the login its agents share and keeps
 of its answer numbers and one short word alone, which the host says beside its setups and keeps in
 `.serving.json` with each failover.
 
