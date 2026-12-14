@@ -69,15 +69,27 @@ as it starts, as one is added and every ``LISTING_SECONDS`` (``durin.computer.se
 says them, which of them it can run a lab on now and why not each other, what each harness says of
 itself, its models among it, and that it holds its labs in no room of ours
 (``durin.computer.setups.word``), on each run's connection, or once up its one connection, as each
-opens and again as they change. It keeps the copies of each harness's login its agents hold in step
-with its person's, each ``logins.SECONDS`` (``durin.harness.logins``). The key is the one the
+opens and again as they change. Its setups are its person's own login of each harness and each
+account of it they added (``durin.harness.harnesses.accounts``), and it keeps until when each
+one's plan's limit holds it (``_Limits``), as a lab's turn meets it in its program's words
+(``harnesses.limited``, ``durin.computer.quota.reset``) and as its quota readings say it, which it
+reads every ``QUOTA_SECONDS`` and as a limit is met (``durin.computer.quota.read``) and says beside
+its setups (``quota``): a session opens on a row no limit holds (``setups.chosen``), and a lab
+whose turn met its limit goes on at once, from its thread, on another of its harness's rows that
+runs what it runs, where one can (``setups.failover``), else rests on its program's words, as any
+failed turn does. It keeps the copies of each harness's login its agents hold in step
+with its person's, and each account's with the account's, each ``logins.SECONDS``
+(``durin.harness.logins``). The key is the one the
 website gave the computer as its person paired it (``durin.rosadelmar.pair``), which opens the
 relay, the site and our Git host. It keeps how it stands in ``ROOT/.serving.json`` (``SERVING``),
 replaced whole as it changes, for its person to read: the computer's name as the website keeps it,
 each run it was listed and where its connection stands, each session it holds and whether it is
 opening, working or resting, and why, what keeps the computer awake, and how much memory the
 computer has left and each session holds of it, read each time it looks at its list
-(``durin.computer.resources``), for ``durin status`` to print and nothing here to act on. While it
+(``durin.computer.resources``), for ``durin status`` to print and nothing here to act on; and until
+when a limit holds each setup, the last quota reading of each, and the last ``FAILOVERS`` labs that
+went on on another setup, from which to which, for its harness, until when, and how many labs the
+one it left held (``_Limits``). While it
 holds a session it keeps the computer from sleeping, and lets it sleep once it holds none
 (``durin.computer.awake``), since a run's clock runs on while its computer sleeps.
 It ends, exiting ``UNPAIRED``, when the relay refuses its key, which its person revoked: at the
@@ -143,6 +155,7 @@ import traceback
 import urllib.request
 import uuid
 import venv
+from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -154,7 +167,7 @@ from websockets.exceptions import InvalidStatus
 
 from durin import __version__
 from durin import _json as json
-from durin.computer import awake, carriage, erofs, resources, sandbox, setups
+from durin.computer import awake, carriage, erofs, quota, resources, sandbox, setups
 from durin.harness import harnesses, logins
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
@@ -221,8 +234,13 @@ LIST_SECONDS = 30.0
 # How often a person's computer starts each of its harnesses again, with no model call, for what it
 # says of them (``durin.computer.setups.persons``).
 LISTING_SECONDS = 600.0
-# How often it looks whether a harness was added, renewed or removed.
+# How often it looks whether a harness was added, renewed or removed, or an account of one.
 HARNESS_SECONDS = 2.0
+# How often it reads the limits of each setup's plan (``durin.computer.quota``), and how long a
+# limit a lab met holds its setup where its words name no reset; the most failovers it keeps.
+QUOTA_SECONDS = 900.0
+LIMITED_SECONDS = 900.0
+FAILOVERS = 64
 # How long a run the list says ended is served on: a person who leaves a run is listed it as ended
 # at once, before our end, which hears of it in seconds, has ended their labs, so those labs end
 # from our end, as a drain's do, and their ends come up before the run is let go: else a leaver's
@@ -805,15 +823,143 @@ def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | 
 
 def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None:
     """What a lab that is not walled reaches of its person's home here (``sandbox``): its run's
-    folder, which it writes, and the cache, beside what every agent of its harness reaches; None
-    where it runs in no sandbox."""
+    folder, which it writes, and the cache, beside what every agent of its harness reaches on the
+    login it runs on, its person's or an account's; None where it runs in no sandbox."""
     lab = session.lab
     if lab is None or lab.walled or session.harness is None:
         return None
     harness = harnesses.named(session.harness)
     if harness is None:
         return None
-    return sandbox.fence(harness, writable=(root,), readable=(store.root,))
+    account = harnesses.account(harness, session.account)
+    return sandbox.fence(harness, writable=(root,), readable=(store.root,), account=account)
+
+
+def _seated(session: Session, row: setups.Setup | None) -> Session:
+    """``session`` on ``row``: on a person's computer, on the account it names
+    (``Setup.account``), else on the home its folder is, the one its program shares on a run's
+    machine; on none of either where there is no row."""
+    if row is not None and row.account is not None:
+        return replace(session, home=None, account=row.account)
+    return replace(session, home=None if row is None else row.folder, account=None)
+
+
+class _Limits:
+    """This computer's setups as their plans' limits hold them, which its sessions share
+    (``serve``'s ``limits``): until when each one's limit holds it (``until``, seconds since
+    1970, a limit gone once that has come), how many labs it holds on each now (``held``), each
+    one's last quota reading (``readings``, ``durin.computer.quota``), and the last ``FAILOVERS``
+    labs that went on on another (``failovers``), each also given to ``told`` where it is set.
+    ``rows`` are the setups it offers now, as the host last listed them; ``asked`` is set as a
+    limit is met, so that the quota is read again at once."""
+
+    def __init__(self, rows: Sequence[setups.Setup] = ()) -> None:
+        self.rows: Sequence[setups.Setup] = rows
+        self.until: dict[str, float] = {}
+        self.held: dict[str, int] = {}
+        self.readings: dict[str, dict[str, Any]] = {}
+        self.failovers: deque[dict[str, Any]] = deque(maxlen=FAILOVERS)
+        self.told: Callable[[Mapping[str, Any]], None] | None = None
+        self.asked = asyncio.Event()
+
+    def limited(self, now: float | None = None) -> dict[str, float]:
+        """Each setup a limit holds at ``now``, and until when."""
+        now = time.time() if now is None else now
+        return {name: at for name, at in self.until.items() if at > now}
+
+    def limit(self, name: str, until: float) -> None:
+        """The setup ``name`` held by its plan's limit until ``until``, or later where it was."""
+        self.until[name] = max(self.until.get(name, 0.0), until)
+
+    def met(self, row: setups.Setup, words: str, now: float | None = None) -> float | None:
+        """Where ``words``, a failed turn's on ``row`` as its program said them, say its plan's
+        limit was reached (``harnesses.limited``), ``row`` held until the reset they name, else
+        ``LIMITED_SECONDS`` on, its reading folded (``quota.folded``) and the quota asked again;
+        until when. None where they say no limit."""
+        if not harnesses.limited(harnesses.named(row.harness), words):
+            return None
+        now = time.time() if now is None else now
+        back = quota.reset(words, now)
+        self.limit(row.name, now + LIMITED_SECONDS if back is None else back)
+        self.readings[row.name] = quota.folded(row.harness, row.name, back, now)
+        self.asked.set()
+        return self.until[row.name]
+
+    def failover(
+        self,
+        row: setups.Setup,
+        words: str,
+        rows: Sequence[setups.Setup],
+        now: float | None = None,
+    ) -> setups.Setup | None:
+        """Where a lab's turn on ``row`` failed on its plan's limit, as its program's ``words`` say
+        (``met``), the other of ``rows`` it goes on on (``setups.failover``), the move kept
+        (``moved``); None where its words say no limit or no other row can run it."""
+        now = time.time() if now is None else now
+        if self.met(row, words, now) is None:
+            return None
+        other = setups.failover(rows, row, self.limited(now), now)
+        if other is not None:
+            self.moved(row, other, now)
+        return other
+
+    def read(self, readings: Mapping[str, Mapping[str, Any]], now: float | None = None) -> None:
+        """Each setup's new quota ``readings``, and each that says its limit is reached held until
+        it resets, else ``LIMITED_SECONDS`` on."""
+        now = time.time() if now is None else now
+        for name, said in readings.items():
+            self.readings[name] = dict(said)
+            if said.get("limit_reached"):
+                back = quota.until(said)
+                self.limit(name, now + LIMITED_SECONDS if back is None or back <= now else back)
+
+    def seat(self, name: str, by: int = 1) -> None:
+        """A lab more on the setup ``name``, or less (``by``)."""
+        self.held[name] = self.held.get(name, 0) + by
+        if self.held[name] <= 0:
+            del self.held[name]
+
+    def moved(
+        self, left: setups.Setup, to: setups.Setup, now: float | None = None
+    ) -> dict[str, Any]:
+        """A lab gone on from ``left``, whose limit held it, to ``to``: kept, and told."""
+        now = time.time() if now is None else now
+        back = self.until.get(left.name)
+        reading = {
+            "from_setup": left.name,
+            "to_setup": to.name,
+            "harness": left.harness,
+            "back_at": None if back is None else int(back),
+            "concurrent_labs": self.held.get(left.name, 0),
+            "at": int(now),
+        }
+        self.seat(left.name, -1)
+        self.seat(to.name)
+        self.failovers.append(reading)
+        if self.told is not None:
+            self.told(reading)
+        return reading
+
+    def quota(self, now: float | None = None) -> dict[str, dict[str, Any]]:
+        """The last reading of each setup, one that says its limit is reached saying so until it
+        resets, or, where it names no reset, while this computer holds the setup limited."""
+        now = time.time() if now is None else now
+        found = {}
+        for name, said in self.readings.items():
+            back = quota.until(said)
+            back = self.until.get(name, 0.0) if back is None else back
+            gone = said.get("limit_reached") and back <= now
+            found[name] = {**said, "limit_reached": False} if gone else dict(said)
+        return found
+
+    def document(self, now: float | None = None) -> dict[str, Any]:
+        """What ``.serving.json`` keeps of them (``_Standing``)."""
+        now = time.time() if now is None else now
+        return {
+            "limited": {name: int(at) for name, at in sorted(self.limited(now).items())},
+            "quota": self.quota(now),
+            "failovers": list(self.failovers),
+        }
 
 
 def _unready(named: str | None, row: setups.Setup | None) -> str | None:
@@ -825,7 +971,14 @@ def _unready(named: str | None, row: setups.Setup | None) -> str | None:
     if row is None or row.why is None:
         return None
     harness = harnesses.named(row.harness)
-    why = row.why if harness is None else harnesses.check(harness, sandbox.fence(harness)).why
+    if harness is None:
+        why = row.why
+    else:
+        try:
+            account = harnesses.account(harness, row.account)
+        except harnesses.Refused as refused:
+            return f"{row.name}: {refused}."
+        why = harnesses.check(harness, sandbox.fence(harness, account=account), account).why
     # `rosadelmar computer harness` on its computer says the same, and what to do.
     return None if why is None else f"{row.name}: {why}."
 
@@ -1263,13 +1416,17 @@ async def serve(
     holding: asyncio.Event | None = None,
     wall: Sequence[str] | None = None,
     newer: asyncio.Event | None = None,
+    limits: _Limits | None = None,
 ) -> None:
     """Run the one session our end opens on ``frames``, under ``root``, to its end: on the login
     in the folder of the one of this computer's setups, ``rows``, it names (its document's
     ``setup``), else of the one named for its program (``durin.computer.setups.chosen``), at the
     model and effort its session names, none where it names none, which no setup overrides; with
-    none, in a home of its own, as a session on the run's machine runs. What our end lays by its
-    link, the task's image among it, is fetched into this computer's
+    none, in a home of its own, as a session on the run's machine runs. Given ``limits``, which the
+    computer's sessions share, it opens on another row of its harness where that one cannot run a
+    lab or its plan's limit holds it, and a turn that meets its plan's limit goes on at once on
+    another that runs what it runs, where one can (``setups.failover``), each move kept there.
+    What our end lays by its link, the task's image among it, is fetched into this computer's
     ``cache`` (``Cache``), ``ROOT/.cache`` unless given, and laid from it. A failure of its own
     ends it at our end too, with why, before it is raised here.
 
@@ -1309,7 +1466,7 @@ async def serve(
     Where its run speaks a newer wire than this durin (``_spoken``), ``newer`` is set, so that its
     host asks for a newer release now rather than at its next turn of ``update.SECONDS``."""
     say = told or (lambda state, why: None)
-    opened, given = None, (provider, rows, held, cache, say, holding, wall, newer)
+    opened, given = None, (provider, rows, held, cache, say, holding, wall, newer, limits)
     while why := await _serve(frames, root, opened, *given):
         print(why, file=sys.stderr, flush=True)
         say("resting", why)
@@ -1408,6 +1565,7 @@ async def _serve(
     holding: asyncio.Event | None,
     wall: Sequence[str] | None,
     newer: asyncio.Event | None,
+    limits: _Limits | None = None,
 ) -> str | None:
     """``serve``'s session from its open, ``opened`` where our end opened it again after it rested
     on why: None once it has ended, else why the first turn of its lab could not start here."""
@@ -1501,12 +1659,14 @@ async def _serve(
     session = Session.of(opened["session"], root, clock=clock, provider=provider)
     program = session_program.program_of(session)
     named = opened["session"].get("setup")
-    row = setups.chosen(rows, named, program)
+    # The rows as its computer offers them now, where it shares its limits.
+    rows = rows if limits is None or not limits.rows else limits.rows
+    row = setups.chosen(rows, named, program, None if limits is None else limits.limited())
     if session.one_launch and row is not None:
         # Started the one way, it runs the harness its setup names, as a lab of it starts here.
         session = replace(session, harness=row.program.command)
         program = session_program.program_of(session)
-    session = replace(session, home=None if row is None else row.folder)
+    session = _seated(session, row)
     if session.lab is not None:
         lab = session.lab
         if bridge is not None:
@@ -1551,7 +1711,25 @@ async def _serve(
     # found in its cache too, and fetched into it where its run sends them, and what it kept of
     # them when this computer last stopped, which goes up again.
     def fence() -> isolation.Fence | None:
-        return _fence(session, root, store)
+        # On the login of the row it runs on now, which a failover moves.
+        return _fence(_seated(session, row), root, store)
+
+    def failover(now: Session, failed: str) -> Session | None:
+        """The session on another row, where its turn on this one met its plan's limit and another
+        can run it (``_Limits.failover``); None where not."""
+        nonlocal row
+        if limits is None or row is None:
+            return None
+        other = limits.failover(row, failed, limits.rows or rows)
+        if other is None:
+            return None
+        print(
+            f"{session.directory.name}: {row.name}'s limit is reached: it goes on on {other.name}",
+            file=sys.stderr,
+            flush=True,
+        )
+        row = other
+        return _seated(now, other)
 
     runs = (
         None
@@ -1677,6 +1855,9 @@ async def _serve(
             held.write_text(json.dumps({"ended": frame}))
         await up(frame)
 
+    seat = None if limits is None or row is None else row.name
+    if seat is not None:
+        limits.seat(seat)
     try:
         again: Message | None = None
         if not fresh:
@@ -1703,6 +1884,7 @@ async def _serve(
                 again=again,
                 wall=wall,
                 fence=fence,
+                failover=failover if opened["wakes"] else None,
             )
         except Exception as error:
             why = f"{type(error).__name__}: {error}"
@@ -1711,6 +1893,8 @@ async def _serve(
         await end({key: getattr(ended, key) for key in ("ended", "exit_code", "error")})
         return None
     finally:
+        if limits is not None and seat is not None and row is not None:
+            limits.seat(row.name, -1)
         receiver.cancel()
         living.cancel()
         if runs is not None:
@@ -1727,10 +1911,13 @@ class _Standing:
     stands (``there``; ``waiting``, the relay's why in ``waiting``, while it dials again by itself;
     ``refused``, its why in ``refused``, until the next list; else ``connecting``), each session
     it holds, by its name, with its state and why (``serve``'s ``told``), what keeps the computer
-    awake while it holds one (``awake``), and its memory as last read (``resources.sample``)."""
+    awake while it holds one (``awake``), its memory as last read (``resources.sample``), and its
+    setups' limits, quota and failovers (``_Limits.document``) where it keeps them."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        # This computer's setups' limits, where its host keeps them (``_serving``).
+        self.limits: _Limits | None = None
         self.computer: str | None = None
         self.login: str | None = None
         self.listed: float | None = None
@@ -1782,6 +1969,7 @@ class _Standing:
             "unlisted": self.unlisted,
             "awake": {"held": self.awake.held, "refused": self.awake.refused},
             "resources": self.resources,
+            **({} if self.limits is None else self.limits.document()),
             "runs": [
                 {
                     **{key: run.get(key) for key in ("id", "label", "task", "by", "standing")},
@@ -1848,6 +2036,7 @@ async def _served(
                 holding=holding,
                 wall=arguments.wall,
                 newer=newer,
+                limits=getattr(arguments, "limits", None),
             )
         except Exception:  # noqa: BLE001 - one session's failure is its own, the others go on
             traceback.print_exc()
@@ -1935,6 +2124,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     # Its runs' folders are its person's alone.
     arguments.root.mkdir(mode=0o700, parents=True, exist_ok=True)
     standing = _Standing(arguments.root / SERVING)
+    standing.limits = arguments.limits = _Limits()
     computer = None if arguments.wire < 2 else Computer(arguments.relay, token)
     connection = None if computer is None else asyncio.ensure_future(computer.run())
     served: dict[str, asyncio.Task[None]] = {}
@@ -1951,14 +2141,22 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     # Its setups, one for each program and then one for each lab model each lists (`_listing`),
     # and what it last said of them and of what it can run now. A person's computer holds its labs
     # in no room of ours.
-    arguments.setups, _ = setups.persons((each, None) for each in harnesses.added())
+    added = harnesses.added()
+    arguments.setups, _ = setups.persons(
+        ((each, None) for each in added),
+        {each.word: [(account, None) for account in harnesses.accounts(each)] for each in added},
+    )
+    arguments.limits.rows = arguments.setups
     arguments.harnesses, arguments.word = [], None
     listing = asyncio.ensure_future(_listing(arguments))
     copying = asyncio.ensure_future(_keeping())
+    quoting = asyncio.ensure_future(_quoting(arguments))
     try:
         while True:
             standing.resources = await asyncio.to_thread(resources.sample, arguments.root)
-            now = setups.word(arguments.setups, False, arguments.harnesses)
+            now = setups.word(
+                arguments.setups, False, arguments.harnesses, arguments.limits.quota()
+            )
             if now != arguments.word:
                 arguments.word = now
                 if computer is not None:
@@ -2063,6 +2261,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
         keeping.cancel()
         listing.cancel()
         copying.cancel()
+        quoting.cancel()
         for task in served.values():
             task.cancel()
         if connection is not None:
@@ -2076,12 +2275,50 @@ async def _listing(arguments: argparse.Namespace) -> None:
     loop says them as they change."""
     held, since = None, 0.0
     while True:
-        files = sorted(harnesses.ROOT.expanduser().glob(f"*/{harnesses.FILE}"))
-        now = [(str(path), path.stat().st_mtime_ns) for path in files]
+        root = harnesses.ROOT.expanduser()
+        files = sorted([*root.glob(f"*/{harnesses.FILE}"), *root.glob(f"*/{harnesses.ACCOUNTS}")])
+        now = [(str(path), path.stat().st_mtime_ns) for path in files if path.exists()]
         if now != held or time.monotonic() - since >= LISTING_SECONDS:
             held, since = now, time.monotonic()
             arguments.setups, arguments.harnesses = await asyncio.to_thread(_checked)
+            if getattr(arguments, "limits", None) is not None:
+                arguments.limits.rows = arguments.setups
         await asyncio.sleep(HARNESS_SECONDS)
+
+
+async def _quoting(arguments: argparse.Namespace) -> None:
+    """Each setup's quota read (``_quotas``) every ``QUOTA_SECONDS``, and at once as a lab meets
+    its limit (``_Limits.asked``), into the limits the host's sessions share; what goes wrong said
+    once, as it changes."""
+    limits, said = arguments.limits, None
+    while True:
+        limits.asked.clear()
+        try:
+            limits.read(await asyncio.to_thread(_quotas, arguments.setups))
+            said = None
+        except (OSError, ValueError) as error:
+            if str(error) != said:
+                said = str(error)
+                print(f"durin: a quota is not read: {said}", file=sys.stderr, flush=True)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(limits.asked.wait(), QUOTA_SECONDS)
+
+
+def _quotas(rows: Sequence[setups.Setup]) -> dict[str, dict[str, Any]]:
+    """The quota reading of each of ``rows`` whose harness's own program says one
+    (``quota.read``), on its person's login or its account, by its name."""
+    found = {}
+    for row in setups.offered(rows):
+        harness = harnesses.named(row.harness)
+        if harness is None or harness.facts is None or harness.facts.quota is None:
+            continue
+        try:
+            account = harnesses.account(harness, row.account)
+        except harnesses.Refused:
+            continue
+        if (said := quota.read(harness, account, row.name)) is not None:
+            found[row.name] = said
+    return found
 
 
 async def _keeping() -> None:
@@ -2100,8 +2337,18 @@ async def _keeping() -> None:
 
 
 def _checked() -> tuple[tuple[setups.Setup, ...], list[dict[str, Any]]]:
+    """This computer's rows, each harness and each account of it started once
+    (``harnesses.check``), and what it says of each harness (``setups.persons``)."""
+    added = harnesses.added()
     return setups.persons(
-        [(each, harnesses.check(each, sandbox.fence(each))) for each in harnesses.added()]
+        [(each, harnesses.check(each, sandbox.fence(each))) for each in added],
+        {
+            each.word: [
+                (account, harnesses.check(each, sandbox.fence(each, account=account), account))
+                for account in harnesses.accounts(each)
+            ]
+            for each in added
+        },
     )
 
 

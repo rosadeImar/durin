@@ -86,6 +86,19 @@ request. Where its login is, which facts say and its person may say as they add 
 PATH`), is what runs its agents in the sandbox: each file of it a copy its agents share, which the
 host keeps in step with its person's (`durin.harness.logins`), and each folder its person's own.
 
+A harness whose login is known may hold accounts beside its person's own (`harness add WORD
+--account NAME`): each a folder that holds another login where its person's home holds theirs,
+which the harness's own program signs in to there, and whose copies its agents on it alone are
+shown and fenced to. Each account is a setup of its own (`WORD/NAME`, `durin.computer.setups`), so
+a run deals labs among them as among any rows. The host keeps until when each setup's plan's limit
+holds it, as a lab's turn meets it in its harness's words (facts' `limited`) and as its quota
+reading says it: a lab opens on a setup no limit holds, and one whose turn met its limit goes on at
+once, from its thread, on another of its harness's that can run it (`host._Limits`). A harness
+whose own program says its plan's limits with no model call names it in its facts (`quota`,
+Codex's app server); `durin.computer.quota` asks it on the account's copy of its login and keeps
+of its answer numbers and one short word alone, which the host says beside its setups and keeps in
+`.serving.json` with each failover.
+
 ## A host can be given a wall
 
 Durin ships no wall. On a person's computer an agent runs as its person's own process, in its

@@ -18,7 +18,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from durin.harness import harnesses
+from durin.harness import harnesses, logins
 from durin.rosadelmar.pair import KEY
 from durin.session import isolation, session_program
 
@@ -55,11 +55,15 @@ def reads() -> tuple[Path, ...]:
 
 
 def fence(
-    harness: harnesses.Harness, writable: Sequence[Path] = (), readable: Sequence[Path] = ()
+    harness: harnesses.Harness,
+    writable: Sequence[Path] = (),
+    readable: Sequence[Path] = (),
+    account: logins.Account | None = None,
 ) -> isolation.Fence | None:
-    """The fence an agent of ``harness`` runs in here, writing ``writable`` and reading
-    ``readable`` beside what every agent of it reaches; None where it runs in none."""
-    reached = harnesses.reach(harness)
+    """The fence an agent of ``harness`` runs in here, on its person's login or its ``account``,
+    writing ``writable`` and reading ``readable`` beside what every agent of it reaches on that
+    login; None where it runs in none."""
+    reached = harnesses.reach(harness, account)
     if not on() or reached is None or _unmade() is not None:
         return None
     reaches, login = reached

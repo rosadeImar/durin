@@ -15,6 +15,9 @@ Mac and on Linux:
 - ``durin harness [add WORD [--yes] [--sign-in WAY] [--login PATH]... [-- COMMAND...] | remove
   WORD]``: the harnesses this computer's agents run on (``durin.harness.harnesses``), each as it
   stands, one added, renewed or removed, on the login its person declares where they declare one;
+  with ``--account NAME``, an account of the harness ``WORD`` added beside its person's own login,
+  its folder ``--folder DIR`` or Durin's, signed in by ``--sign-in WAY`` there, or removed, each a
+  setup of its own that its agents fail over to as one's plan's limit is reached;
 - ``durin status [--json]``: the doctor's reading, its service's beside it;
 - ``durin update [--now] [on|off]``: the newer release the relay names to this computer's key,
   which a key durin carries signed, laid, one set aside here tried again, and left for its
@@ -154,7 +157,10 @@ def _added(as_json: bool) -> None:
 
 
 def harness(arguments: argparse.Namespace) -> int:
-    """This computer's harnesses: each as it stands, one added, or one removed."""
+    """This computer's harnesses: each as it stands, with its accounts, one added, or one removed;
+    or, with ``--account``, one account of one."""
+    if arguments.account is not None:
+        return _account(arguments)
     if arguments.act == "remove":
         harnesses.remove(arguments.word)
         print(f"rosadelmar: {arguments.word} is removed", flush=True)
@@ -171,18 +177,52 @@ def harness(arguments: argparse.Namespace) -> int:
         )
         print(f"rosadelmar: {added.word} is added\n{doctor.stood(added, said)}", flush=True)
         return 0 if said.why is None else doctor.UNRUNNABLE
-    here = [(each, harnesses.check(each, sandbox.fence(each))) for each in harnesses.added()]
+    here = [
+        (each, account, harnesses.check(each, sandbox.fence(each, account=account), account))
+        for each in harnesses.added()
+        for account in (None, *harnesses.accounts(each))
+    ]
     if arguments.json:
-        for each, said in here:
+        for each, account, said in here:
             row = {"word": each.word, "works": said.why is None, "why": said.why}
             row |= {"name": said.name or each.name, "version": said.version}
+            row |= {} if account is None else {"account": account.name}
             print(json.dumps({**row, "models": list(said.models)}), flush=True)
     else:
-        for each, said in here:
-            print(f"{each.word}: " + doctor.stood(each, said).replace("\n", "\n     "))
+        for each, account, said in here:
+            word = each.word if account is None else f"{each.word}/{account.name}"
+            stood = doctor.stood(each, said, None if account is None else account.name)
+            print(f"{word}: " + stood.replace("\n", "\n     "))
         if not here:
             print(f"no harness is added: {doctor.ADD}")
     return 0
+
+
+def _account(arguments: argparse.Namespace) -> int:
+    """An account of an added harness: added beside its person's own login, in the folder they
+    name or Durin's, signed in there by one of its ways where they name one, and started as its
+    agents are; or removed, its folder kept."""
+    word, name = arguments.word, arguments.account
+    if arguments.act == "remove":
+        gone = harnesses.remove_account(word, name)
+        print(f"rosadelmar: {word}/{name} is removed; its login stays in {gone.folder}", flush=True)
+        return 0
+    if arguments.act != "add":
+        raise ValueError("--account goes with add WORD or remove WORD")
+    if arguments.command or arguments.login or arguments.yes:
+        raise ValueError("an account is its harness's: add the harness first, then its account")
+    account = harnesses.add_account(word, name, arguments.folder)
+    if arguments.sign_in is not None:
+        harnesses.sign_in(word, arguments.sign_in, name)
+    harness = harnesses.named_by(word)
+    assert harness is not None
+    said = harnesses.check(harness, sandbox.fence(harness, account=account), account)
+    print(
+        f"rosadelmar: {word}/{name} is added, its login in {account.folder}\n"
+        f"{doctor.stood(harness, said, name)}",
+        flush=True,
+    )
+    return 0 if said.why is None else doctor.UNRUNNABLE
 
 
 def status(arguments: argparse.Namespace) -> int:
@@ -386,7 +426,10 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         description="The programs your agents run on here, each one that speaks the Agent Client "
         "Protocol (ACP). With nothing: each as it stands, with its models. `add claude` fetches "
         "one from ACP's registry; `add hermes -- hermes acp` adds one installed here already, by "
-        "its own command; adding one again renews it.",
+        "its own command; adding one again renews it. `add codex --account work --sign-in WAY` "
+        "adds another account of an added harness, signed in in a folder of its own, which its "
+        "agents go on on as another's plan's limit is reached; `remove codex --account work` "
+        "removes it.",
     )
     has.add_argument("act", nargs="?", choices=["add", "remove"])
     has.add_argument("word", nargs="?", help="its word: claude, codex, cursor, opencode, any other")
@@ -400,6 +443,18 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         metavar="PATH",
         help="where its login is in your home, a file or a folder ending in /, each once: its "
         "agents then run in the sandbox, on a copy of each file",
+    )
+    has.add_argument(
+        "--account",
+        metavar="NAME",
+        help="an account of the harness WORD beside your own login, its own setup: add or "
+        "remove it",
+    )
+    has.add_argument(
+        "--folder",
+        metavar="DIR",
+        help="with --account, the folder of your home its login is in, laid out as your home is "
+        "(Durin's own unless given)",
     )
     has.add_argument("--json", action="store_true", help="JSON lines for an agent")
     # Its own command after `--`, whose options are its own; an option of ours after its word, ours.

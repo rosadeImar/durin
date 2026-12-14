@@ -11,6 +11,9 @@ whole = false
 # Its login: the Keychain's on a Mac, which it reads and writes in a sandbox, and elsewhere its file, which its agents hold a
 # copy of (`durin.harness.logins`).
 login = ["~/Library/Keychains/", "~/.claude/.credentials.json"]
+# A turn its plan's limit ended, in Claude Code's words ("You've hit your session limit · resets 1:10am (America/Toronto)"),
+# or its error's kind for one.
+limited = '(?i)hit your [\w -]*limit|"errorKind":\s*"rate_limit"'
 
 [meta.claudeCode.options]
 settingSources = []
