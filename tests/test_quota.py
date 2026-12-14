@@ -103,10 +103,10 @@ def test_a_codex_plan_is_read_by_its_own_app_server_on_its_accounts_login_and_ke
     codex,
 ):
     """Codex's own app server is asked ``initialize``, then told ``initialized``, then asked
-    ``account/rateLimits/read``, on a folder of its own that links the copy of the account's login
-    alone, in a home that is not its person's; its answer, past what else it prints, is kept as
-    each window's length, use and reset, its plan's kind, and whether its limit is reached, and
-    nothing of the secrets beside them."""
+    ``account/rateLimits/read``, on a folder of its own that links the account's login alone, in
+    its account's folder, in a home that is not its person's; its answer, past what else it
+    prints, is kept as each window's length, use and reset, its plan's kind, and whether its limit
+    is reached, and nothing of the secrets beside them."""
     harness, work, seen = codex
     said = quota.read(harness, work, "codex/work")
     asked = json.loads(seen.read_text())
@@ -118,7 +118,7 @@ def test_a_codex_plan_is_read_by_its_own_app_server_on_its_accounts_login_and_ke
     ]
     assert "id" not in asked["asked"][1]
     assert asked["login"] == SECRETS[3] and asked["entries"] == ["auth.json"]
-    assert asked["login_at"].startswith(str(logins.folder("codex", work).resolve()))
+    assert asked["login_at"] == str((work.folder / ".codex/auth.json").resolve())
     assert asked["home"] != os.environ["HOME"]
     assert asked["leaked"] is False
     assert said is not None and said.pop("at") == pytest.approx(time.time(), abs=60)

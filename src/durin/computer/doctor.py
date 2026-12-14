@@ -164,7 +164,7 @@ def check(key: Path, service: bool = False) -> Report:
             return report
         report.passed("service", f"{name} is active")
     for harness in harnesses.added():
-        said = harnesses.check(harness, sandbox.fence(harness))
+        said = sandbox.checked(harness)
         report.harnesses.append(
             {
                 "word": harness.word,
@@ -176,9 +176,9 @@ def check(key: Path, service: bool = False) -> Report:
             }
         )
         report.noted(f"harness {harness.word}", said.why is None, stood(harness, said))
-        report.noted(
-            f"sandbox {harness.word}", sandbox.fence(harness) is not None, sandbox.said(harness)
-        )
+        own = harnesses.account(harness, None)
+        fenced = sandbox.fence(harness, account=own) is not None
+        report.noted(f"sandbox {harness.word}", fenced, sandbox.said(harness))
     if not any(each["works"] for each in report.harnesses):
         words = [each["word"] for each in report.harnesses]
         why = "no harness is added on this computer: an agent runs on one"

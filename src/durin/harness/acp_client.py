@@ -22,8 +22,10 @@ harness's word, its effort and its mode (``--mode``: a lab's, the one whose appr
 are off; a single-shot session's, the one in which it asks before it acts) among the session's
 options: as it opens the session, where the agent takes them so (ACP's session options,
 ``session/options``), else once it is open (``session/set_config_option``), or the model by
-``session/set_model`` where only that is offered, failing the turn in the agent's words where it
-refuses one; sends the message (``session/prompt``); and grants every permission the agent asks
+``session/set_model`` and the mode by ``session/set_mode`` where only those are offered, failing the
+turn in the agent's words where it refuses one; a lab's mode only where its agent offers it, which
+otherwise runs in its own, every permission it asks granted all the same; sends the message
+(``session/prompt``); and grants every permission the agent asks
 (``session/request_permission``), always where it may, as a lab's own sandbox is off and its wall is
 the room on our machines and its person's computer elsewhere, or, with ``--refuse``, a single-shot
 session's, refuses every one, so that no tool it asks for runs. A turn whose agent ended it as
@@ -72,6 +74,20 @@ _SAID = 400
 _MODEL = ("model", ("model",))
 _EFFORT = ("thought_level", ("effort", "reasoning_effort", "thought_level"))
 _MODE = ("mode", ("mode",))
+# The list a session offers a model or a mode in apart from its options (ACP's older ``models`` and
+# ``modes``): its key and its entries', an entry's id, the current one's, and the method that sets
+# one with its parameter.
+_LISTED = {
+    _MODEL: (
+        "models",
+        "availableModels",
+        "modelId",
+        "currentModelId",
+        "session/set_model",
+        "modelId",
+    ),
+    _MODE: ("modes", "availableModes", "id", "currentModeId", "session/set_mode", "modeId"),
+}
 # The updates that are a session's history, which a replay of it repeats; any other says where the
 # session stands now (its context, its modes).
 _HISTORY = frozenset(
@@ -174,8 +190,8 @@ class _Connection:
         self.echo.start()
 
     def _echo(self) -> None:
-        assert self.process.stderr is not None
-        for line in self.process.stderr:
+        # None where the agent prints on this process's own stderr (``harnesses.sign_in``).
+        for line in self.process.stderr or ():
             if not self.quiet:
                 sys.stderr.buffer.write(line)
                 sys.stderr.flush()
@@ -336,6 +352,11 @@ def _option(options: Sequence[Mapping[str, Any]], kind: tuple[str, tuple[str, ..
     )
 
 
+def _offers(choices: Sequence[tuple[str, str | None]], wanted: str) -> bool:
+    """Whether ``choices`` hold the value ``wanted`` names (``_chosen``)."""
+    return _chosen(choices, wanted) in (value for value, _ in choices)
+
+
 def _set(
     connection: _Connection,
     session: str,
@@ -343,28 +364,34 @@ def _set(
     kind: tuple[str, tuple[str, ...]],
     wanted: str | None,
     what: str,
+    needed: bool = True,
 ) -> str | None:
     """Set the session's ``what`` (its model, its effort, its mode) to ``wanted``, among its
-    options, or by ``session/set_model`` for a model where only that is offered; the value it then
-    holds, None where it names none. The agent says whether it takes a value, which may be one it
-    lists under another name (Claude Code's `opus` for `claude-opus-5-5`); one it refuses fails the
-    turn in its words, beside those it offers."""
-    options = list(opened.get("configOptions") or ())
-    option = _option(options, kind)
-    models = opened.get("models") if kind is _MODEL else None
-    if wanted is None:
-        if option is not None:
-            return option.get("currentValue")
-        return None if not models else models.get("currentModelId")
+    options, else by its own list's method where only that offers it (``_LISTED``); the value it
+    then holds, None where it names none. The agent says whether it takes a value, which may be one
+    it lists under another name (Claude Code's `opus` for `claude-opus-5-5`); one it refuses fails
+    the turn in its words, beside those it offers. One not ``needed`` is set only where it is
+    offered, the session's own held otherwise: a lab's mode, whose every permission is granted
+    whatever mode asks it."""
+    option = _option(list(opened.get("configOptions") or ()), kind)
+    key, entries, identity, current, method, parameter = _LISTED.get(kind, ("",) * 6)
+    listed = opened.get(key) if key else None
     if option is not None:
-        choices = _choices(option)
-        value = _chosen(choices, wanted)
-        method, params = "session/set_config_option", {"configId": option["id"], "value": value}
-    elif models:
-        choices = [(each["modelId"], each.get("name")) for each in models["availableModels"]]
-        method, params = "session/set_model", {"modelId": _chosen(choices, wanted)}
+        choices, now = _choices(option), option.get("currentValue")
+    elif listed:
+        choices = [(each[identity], each.get("name")) for each in listed.get(entries) or ()]
+        now = listed.get(current)
     else:
+        choices, now = None, None
+    if wanted is None or (not needed and (choices is None or not _offers(choices, wanted))):
+        return now
+    if choices is None:
         raise _Refused({"message": f"it offers no choice of {what}"})
+    value = _chosen(choices, wanted)
+    if option is not None:
+        method, params = "session/set_config_option", {"configId": option["id"], "value": value}
+    else:
+        params = {parameter: value}
     offered = [name or value for value, name in choices]
     try:
         connection.call(method, {"sessionId": session, **params})
@@ -439,10 +466,12 @@ def main(argv: Sequence[str]) -> int:
         capabilities = started.get("agentCapabilities") or {}
         sessions = capabilities.get("sessionCapabilities") or {}
         named = (args.model.removeprefix(args.word) or None) if args.model else None
+        # A lab's mode is set where its agent offers it, and a single-shot session's always: it is
+        # the one in which the agent asks before it acts, and so is refused (``--refuse``).
         wanted = (
-            (_MODEL, named, "model"),
-            (_EFFORT, args.effort, "effort"),
-            (_MODE, args.mode, "mode"),
+            (_MODEL, named, "model", True),
+            (_EFFORT, args.effort, "effort", True),
+            (_MODE, args.mode, "mode", args.refuse),
         )
         opening = {
             "cwd": cwd,
@@ -472,9 +501,9 @@ def main(argv: Sequence[str]) -> int:
                 {"cwd": cwd, **({"sessionId": args.thread} if args.thread else {})},
             )
             previewed = list(preview.get("configOptions") or ())
-            for kind, value, what in wanted:
+            for kind, value, what, needed in wanted:
                 option = None if value is None else _option(previewed, kind)
-                if option is not None:
+                if option is not None and (needed or _offers(_choices(option), value)):
                     given[what] = value
                     opening.setdefault("configOptions", []).append(
                         {"configId": option["id"], "value": _chosen(_choices(option), value)}
@@ -500,8 +529,8 @@ def main(argv: Sequence[str]) -> int:
         held = {
             what: given[what]
             if what in given
-            else _set(connection, session, opened, kind, value, what)
-            for kind, value, what in wanted
+            else _set(connection, session, opened, kind, value, what, needed)
+            for kind, value, what, needed in wanted
         }
         model, effort = held["model"], held["effort"]
         connection.keep(

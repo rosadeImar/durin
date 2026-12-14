@@ -14,6 +14,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -69,7 +70,7 @@ def test_a_word_that_means_several_or_none_is_refused_with_what_to_do():
         harnesses.find("hermes", AGENTS)
 
 
-def _bare(harness: harnesses.Harness) -> None:
+def _bare(harness: harnesses.Harness, **given) -> None:
     """No fence: what a harness is added as, not where its agents run."""
 
 
@@ -205,9 +206,164 @@ def test_the_doctor_opens_a_harness_as_its_labs_are_opened(scripted, tmp_path, m
     assert [each["_meta"] for each in opened] == [harnesses.facts("claude").meta]
 
 
+class _Spoken:
+    """A session's agent as a client speaks to it: each call kept, each answered with nothing."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    def call(self, method, params):
+        self.calls.append((method, dict(params)))
+        return {}
+
+
+MODES = {
+    "id": "mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [{"value": "default", "name": "Default"}, {"value": "auto", "name": "Auto"}],
+}
+
+
+def test_a_labs_mode_is_set_where_its_agent_offers_it_and_a_single_shots_always():
+    """A lab's mode, the one whose approvals are off, is set where its agent offers it, among its
+    options or in its older list of modes, and otherwise left as its agent's own, every permission
+    it asks being granted all the same (Antigravity 1.5.29 dropped the `yolo` our facts named); a
+    single-shot session's asking mode, without which a tool might run unasked, is always set, and
+    one its agent offers no choice of fails its turn."""
+    for opened, method, given in (
+        ({"configOptions": [MODES]}, "session/set_config_option", {"configId": "mode"}),
+        (
+            {"modes": {"currentModeId": "default", "availableModes": [{"id": "auto"}]}},
+            "session/set_mode",
+            {},
+        ),
+    ):
+        spoken = _Spoken()
+        assert acp_client._set(spoken, "s", opened, acp_client._MODE, "auto", "mode", False) == (
+            "auto"
+        )
+        value = {"value": "auto"} if "configId" in given else {"modeId": "auto"}
+        assert spoken.calls == [(method, {"sessionId": "s", **given, **value})]
+        spoken = _Spoken()
+        assert acp_client._set(spoken, "s", opened, acp_client._MODE, "yolo", "mode", False) == (
+            "default"
+        )
+        assert spoken.calls == []
+    assert acp_client._set(_Spoken(), "s", {}, acp_client._MODE, "yolo", "mode", False) is None
+    with pytest.raises(acp_client._Refused, match="offers no choice of mode"):
+        acp_client._set(_Spoken(), "s", {}, acp_client._MODE, "ask", "mode")
+
+
+def test_the_doctor_sets_a_harness_in_its_facts_mode_as_its_labs_are_set(
+    scripted, tmp_path, monkeypatch
+):
+    """A harness is checked in the mode its facts name, as a lab's turn sets it, so that one it
+    refuses (Antigravity's `auto` on Linux without a terminal sandbox) blocks it here rather than
+    every turn of its labs; one it does not offer is left as its own."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    offered: list[dict] = [MODES]
+    call = acp_client._Connection.call
+
+    def spied(self, method, params):
+        if method == "session/set_config_option" and params["configId"] == "mode":
+            raise acp_client._Refused({"message": "it needs a terminal sandbox"})
+        said = call(self, method, params)
+        if method == "session/new":
+            said = {**said, "configOptions": [*said["configOptions"], *offered]}
+        return said
+
+    monkeypatch.setattr(acp_client._Connection, "call", spied)
+    claude = harnesses.Harness(
+        "claude", "@agentclientprotocol/claude-agent-acp", "1", "claude-acp", (str(scripted),), "/"
+    )
+    claude = dataclasses.replace(claude, path=os.environ["PATH"])
+    assert harnesses.check(claude).why is None
+    offered[0] = {**MODES, "options": [*MODES["options"], {"value": "bypassPermissions"}]}
+    said = harnesses.check(claude).why
+    assert said is not None and "it needs a terminal sandbox" in said
+    assert "it offers the modes Default, Auto, bypassPermissions" in said
+
+
+def test_one_signed_out_in_its_sandbox_but_in_outside_it_is_told_where_its_login_is(monkeypatch):
+    """A harness signed out within its sandbox on its person's own login, but signed in outside
+    it, keeps its login where Durin keeps no copy of it (a vendor that moved its token, as
+    Antigravity 1.5.29 did): it is told so, and how to sign it in by Durin, rather than to sign in
+    again in a loop; on an account, or signed out outside it too, it is told only that it is
+    signed out."""
+    out = harnesses.Checked("it is not signed in", signed_out=True)
+    started = []
+
+    def opened(harness, fence=None, account=None):
+        started.append(fence)
+        return out if fence is not None else harnesses.Checked(None)
+
+    monkeypatch.setattr(harnesses, "_started", opened)
+    mine = harnesses.Harness("mine", "mine", "1", None, ("/m",), "/bin")
+    fence = isolation.Fence(Path.home(), (), ())
+    said = harnesses.check(mine, fence)
+    assert said.signed_out and said.why.startswith(out.why)
+    assert "signed in outside the sandbox" in said.why and "add mine --sign-in WAY" in said.why
+    assert started == [fence, None]
+    assert harnesses.check(mine, fence, logins.Account("work", Path("/w"))) == out
+    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None, account=None: out)
+    assert harnesses.check(mine, fence) == out
+
+
+def test_on_wsl_a_sign_in_opens_its_link_in_windows_browser_reading_none_of_it_as_words(
+    tmp_path, monkeypatch
+):
+    """On WSL, where nothing opens a link, a harness signing in opens it in Windows' browser: by
+    wslview where it is, else by PowerShell, given the link in a variable that WSL passes on, so
+    that no word of the link is read as PowerShell's or the shell's. Elsewhere, or where a link
+    opens already, nothing is laid."""
+    kernel = tmp_path / "version"
+    kernel.write_text("Linux version 6.6.87.2-microsoft-standard-WSL2\n")
+    monkeypatch.setattr(harnesses, "KERNEL", kernel)
+    windows, seen = tmp_path / "windows", tmp_path / "seen"
+    windows.mkdir()
+    for name in ("powershell.exe", "wslview"):
+        program = windows / name
+        program.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$0" "$@" "$DURIN_LINK" "$WSLENV" > {seen}\n'
+        )
+        program.chmod(0o755)
+    link = "https://accounts.example/o?a=1&b=$(touch {pwned});'\"`id`"
+    link = link.format(pwned=tmp_path / "pwned")
+
+    def opened(path: str) -> list[str]:
+        laid = tmp_path / "laid"
+        shutil.rmtree(laid, ignore_errors=True)
+        laid.mkdir()
+        assert harnesses._opener(laid, path)
+        environment = {"PATH": f"{laid}:{path}", "WSLENV": "USERPROFILE/p"}
+        subprocess.run(["xdg-open", link], env=environment, check=True)
+        return seen.read_text().splitlines()
+
+    said = opened(str(windows))
+    assert Path(said[0]).name == "wslview" and said[1] == link
+    (windows / "wslview").unlink()
+    said = opened(str(windows))
+    assert Path(said[0]).name == "powershell.exe"
+    assert said[1:] == [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Start-Process $env:DURIN_LINK",
+        link,
+        "USERPROFILE/p:DURIN_LINK/w",
+    ]
+    assert not (tmp_path / "pwned").exists()
+    (windows / "xdg-open").symlink_to(windows / "powershell.exe")
+    assert not harnesses._opener(tmp_path, str(windows))
+    kernel.write_text("Linux version 6.12.115+deb13.1-cloud-amd64\n")
+    assert not harnesses._opener(tmp_path, "/nowhere")
+
+
 def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
     out = harnesses.Checked("it is not signed in", "x", "1", (("web", "Browser"),), signed_out=True)
-    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: out)
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None, account=None: out)
     _, said = harnesses.add("mine", (sys.executable,), yes=True, fence=_bare)
     assert said.sign_in == (("web", "Browser"),) and len(harnesses.added()) == 1
 
@@ -370,30 +526,36 @@ def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini
     tmp_path, monkeypatch
 ):
     """Antigravity's ACP server keeps the way it signs in and its token in
-    ``~/.gemini/antigravity-acp``, beside the hooks and conversations of its person's own, and
-    every Gemini program's settings, skills and plugins in the rest of ``~/.gemini``. A lab of it
-    finds that folder as the copies' (``durin.harness.logins``), holding the way and the token
-    alone, sees nothing else of ``~/.gemini`` within its fence, and runs every tool unasked."""
+    ``~/.gemini/antigravity-cli`` (``antigravity-acp`` before 1.5.29), beside the hooks and
+    conversations of its person's own, and every Gemini program's settings, skills and plugins in
+    the rest of ``~/.gemini``. Found by its registry id whatever name it says of itself, a lab of
+    it finds that folder as the copies' (``durin.harness.logins``), holding the way and the token
+    alone, sees nothing else of ``~/.gemini`` within its fence, and runs in its own mode, which
+    asks before each tool and is granted each."""
     theirs, ours = tmp_path / "theirs", tmp_path / "ours"
-    for path in (".gemini/antigravity-acp/conversations", ".gemini/config"):
+    for path in (".gemini/antigravity-cli/conversations", ".gemini/config"):
         (theirs / path).mkdir(parents=True)
-    for name in ("settings.json", "acp_token.json", "hooks.json"):
-        (theirs / ".gemini/antigravity-acp" / name).write_text("theirs\n")
+    for name in ("settings.json", "antigravity-oauth-token", "hooks.json"):
+        (theirs / ".gemini/antigravity-cli" / name).write_text("theirs\n")
     (theirs / ".gemini/config/GEMINI.md").write_text("theirs\n")
     ours.mkdir()
     monkeypatch.setenv("HOME", str(theirs))
     google = harnesses.Harness(
-        "antigravity", "antigravity-acp", "1.5.2", "antigravity-acp", ("/a", "--uid="), "/bin"
+        "antigravity", "Antigravity ACP Server", "1.5.29", "antigravity-acp", ("/a",), "/bin"
     )
-    assert google.facts == harnesses.facts("antigravity")
+    renamed = dataclasses.replace(google, name="Google's Next Name")
+    assert google.facts == renamed.facts == harnesses.facts("antigravity")
     logins.keep("antigravity", harnesses.login(google))
-    copy = logins.folder("antigravity") / ".gemini/antigravity-acp"
+    copy = logins.folder("antigravity") / ".gemini/antigravity-cli"
     harnesses.home(ours, isolation.Fence(theirs, (), harnesses.reach(google)[1]), google)
-    assert [path.name for path in (ours / ".gemini").iterdir()] == ["antigravity-acp"]
-    assert (ours / ".gemini/antigravity-acp").readlink() == copy
-    assert sorted(path.name for path in copy.iterdir()) == ["acp_token.json", "settings.json"]
+    assert [path.name for path in (ours / ".gemini").iterdir()] == ["antigravity-cli"]
+    assert (ours / ".gemini/antigravity-cli").readlink() == copy
+    assert sorted(path.name for path in copy.iterdir()) == [
+        "antigravity-oauth-token",
+        "settings.json",
+    ]
     command, _, _ = harnesses.start(google, "antigravity:gemini-4-neon", None, tmp_path / "a")
-    assert command[command.index("--mode") + 1] == "yolo"
+    assert "--mode" not in command
     assert command[command.index("--model") + 1] == "antigravity:gemini-4-neon"
 
 
@@ -430,7 +592,9 @@ def test_a_login_its_person_declares_is_kept_and_must_be_in_their_home(tmp_path,
     it is added again without one, and runs its agents in the sandbox (``reach``); a path outside
     their home is refused."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: harnesses.Checked(None))
+    monkeypatch.setattr(
+        harnesses, "check", lambda harness, fence=None, account=None: harnesses.Checked(None)
+    )
     declared = ("~/.mine/auth.json", "~/.mine/data/")
     harnesses.add("mine", (sys.executable,), yes=True, login=declared, fence=_bare)
     login = (f"{tmp_path}/.mine/auth.json", f"{tmp_path}/.mine/data/")
@@ -448,10 +612,12 @@ def test_a_harness_is_added_on_its_words_facts_before_it_says_its_name(tmp_path,
     checked on none, Claude Code, Codex and OpenCode were started outside any sandbox, on their
     person's own settings, so the MCP servers named there started and outlived the check."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: harnesses.Checked(None))
+    monkeypatch.setattr(
+        harnesses, "check", lambda harness, fence=None, account=None: harnesses.Checked(None)
+    )
     checked = {}
 
-    def fence(harness: harnesses.Harness) -> None:
+    def fence(harness: harnesses.Harness, **given) -> None:
         checked[harness.word] = harness.facts
 
     named = [each for each in harnesses.known() if each.names]

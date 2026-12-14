@@ -178,20 +178,20 @@ def harness(arguments: argparse.Namespace) -> int:
         print(f"rosadelmar: {added.word} is added\n{doctor.stood(added, said)}", flush=True)
         return 0 if said.why is None else doctor.UNRUNNABLE
     here = [
-        (each, account, harnesses.check(each, sandbox.fence(each, account=account), account))
+        (each, name, sandbox.checked(each, name))
         for each in harnesses.added()
-        for account in (None, *harnesses.accounts(each))
+        for name in (None, *(account.name for account in harnesses.accounts(each)))
     ]
     if arguments.json:
-        for each, account, said in here:
+        for each, name, said in here:
             row = {"word": each.word, "works": said.why is None, "why": said.why}
             row |= {"name": said.name or each.name, "version": said.version}
-            row |= {} if account is None else {"account": account.name}
+            row |= {} if name is None else {"account": name}
             print(json.dumps({**row, "models": list(said.models)}), flush=True)
     else:
-        for each, account, said in here:
-            word = each.word if account is None else f"{each.word}/{account.name}"
-            stood = doctor.stood(each, said, None if account is None else account.name)
+        for each, name, said in here:
+            word = each.word if name is None else f"{each.word}/{name}"
+            stood = doctor.stood(each, said, name)
             print(f"{word}: " + stood.replace("\n", "\n     "))
         if not here:
             print(f"no harness is added: {doctor.ADD}")
@@ -216,7 +216,7 @@ def _account(arguments: argparse.Namespace) -> int:
         harnesses.sign_in(word, arguments.sign_in, name)
     harness = harnesses.named_by(word)
     assert harness is not None
-    said = harnesses.check(harness, sandbox.fence(harness, account=account), account)
+    said = sandbox.checked(harness, name)
     print(
         f"rosadelmar: {word}/{name} is added, its login in {account.folder}\n"
         f"{doctor.stood(harness, said, name)}",

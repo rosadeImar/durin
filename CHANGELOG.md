@@ -3,6 +3,31 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.5.0
+
+- **A harness you sign in through Durin keeps its login in a folder of Durin's own.**
+  `rosadelmar computer harness add WORD --sign-in WAY` signs it in in
+  `~/.local/state/durin/accounts/WORD/default`, where it is checked, sandboxed and run as it is,
+  whatever files the harness keeps its login in: a harness that moves its token, as Antigravity
+  1.5.29 did, keeps working, and none of your own settings, hooks or conversations is there. A
+  harness you signed in yourself runs on your login as before, and one you added with `--login
+  PATH` signs in and runs on that.
+- **Accounts run on their folder itself.** An agent on an account (`--account NAME`) is shown and
+  sandboxed to its folder, with no copy of its login, so an account can be added of any harness,
+  whether or not Durin knows where its login is. The copies 2.4.0 kept of an account's login under
+  `~/.local/state/durin/logins/WORD@NAME` are no longer used, and can be removed.
+- **Signed out in the sandbox, signed in outside it, is said so.** A harness that keeps its login
+  where Durin keeps no copy of it is told so, and how to sign it in through Durin, instead of
+  being told to sign in again.
+- **A harness is known by its registry id.** A harness its vendor renames (Antigravity's
+  `Antigravity ACP Server`, from `antigravity-acp`) keeps what Durin knows of it.
+- **A lab's mode is set where its harness offers it.** A harness that no longer offers the mode
+  Durin names (Antigravity's `yolo`) runs its agents in its own, each tool they ask granted; the
+  doctor sets the mode as their turns do, so one a harness refuses blocks it there. Antigravity
+  1.5.29's login, in `~/.gemini/antigravity-cli`, is kept.
+- **Signing in on a computer with no browser shows the link at once,** and on WSL opens it in
+  Windows' browser, by `wslview` or PowerShell.
+
 ## 2.4.0
 
 - **Several accounts for any harness, with automatic failover at a plan's limit.**

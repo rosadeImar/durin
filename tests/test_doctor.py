@@ -39,7 +39,7 @@ def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     key.parent.mkdir(parents=True)
     key.write_text(f"{KEY}\n")
     monkeypatch.setattr(harnesses, "added", lambda: (HERMES,))
-    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: WORKS)
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None, account=None: WORKS)
     monkeypatch.setattr(
         site, "fetch", lambda origin, **_: site.Document("https://app.test", "wss://relay.test")
     )
@@ -95,7 +95,7 @@ def test_each_harness_says_whether_it_works_and_its_models_on_lines_of_its_own(
         }
     ]
     out = harnesses.Checked("it is not signed in", sign_in=(("web", "Browser"),), signed_out=True)
-    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None: out)
+    monkeypatch.setattr(harnesses, "check", lambda harness, fence=None, account=None: out)
     report = doctor.check(computer)
     assert report.code == doctor.UNRUNNABLE and report.reach == len(doctor.CHECKS) - 1
     assert report.failed["reason"] == "no agent can run here yet: hermes blocked"
@@ -368,6 +368,7 @@ def test_setup_pairs_a_computer_with_no_key_serves_and_waits_only_for_what_passe
     monkeypatch.setattr(cli.doctor, "check", check)
     added = []
     monkeypatch.setattr(harnesses, "add", lambda word, fence: added.append(word))
+    monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
     monkeypatch.setenv("CLAUDECODE", "1")
     folders = [tmp_path / name for name in ("runs", "cache")]
     monkeypatch.setattr(cli.service, "ROOT", folders[0])
@@ -395,6 +396,7 @@ def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(mo
     monkeypatch.setattr(harnesses, "installed", installed)
     monkeypatch.setattr(harnesses, "named_by", lambda word: held or None)
     monkeypatch.setattr(harnesses, "add", lambda word, fence: done.append(word))
+    monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
     monkeypatch.setenv("CLAUDECODE", "1")
     cli._added(False)
     assert done == ["opencode"] + ([] if held else ["claude"])
