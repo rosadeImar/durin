@@ -3,6 +3,19 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.0
+
+- **Headless harness sign-in for Brain Boxes and remote hosts (`durin harness sign-in WORD WAY [--account NAME] --headless`).**
+  Runs a harness's own sign-in flow without a PTY or browser, capturing its OAuth URL and device
+  code on stdout/events, relaying verification codes over stdin, masking secret tokens, and writing
+  directly into Durin's account folder.
+- **Non-Git multiplayer Thread sessions over the relay (`thread_turn` / `thread_cancel` + `sign_in*`).**
+  The host serves interactive multi-turn agent threads outside a run (`durin.session.threads`) with
+  egress token masking, symlink-safe working-directory confinement, multi-account failover, and
+  active-thread visibility in `.serving.json` and the computer's sleep lock.
+- **Clean non-Git lab endings.** A lab without a `.git` folder finishes without trying to push its
+  end commit.
+
 ## 2.5.0
 
 - **A harness you sign in through Durin keeps its login in a folder of Durin's own.**
