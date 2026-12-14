@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from durin import _json as json
-from durin.computer import quota, setups
+from durin.computer import host, quota, setups
 from durin.rosadelmar.relay import BEAT, Computer, Relay
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/relay"
@@ -46,11 +46,13 @@ def _text(document) -> str:
     return json.dumps(document, separators=(",", ":"))
 
 
-def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monkeypatch):
+def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monkeypatch, tmp_path):
     """A computer holding a run on its one connection says its word, beats, holds the run, sends a
     frame, says it has seen and had what came, and lets the run go, each as its newest example
     says; and reads every example the relay says down it, the list of its runs, a run held and one
-    refused, a pong, a frame and a receipt, passing none over."""
+    refused, a pong, a frame and a receipt, passing none over. Asked what is no run's, a sign-in
+    and a thread's turn of a harness it does not have, with what follows each, its host answers
+    each as its newest example says (``host._Control``)."""
     monkeypatch.setattr(setups, "size", lambda: {"cores": 8, "memory_bytes": 17179869184})
     up, down = _newest("computer/up"), _examples("computer/down")
     said = {"harness": "codex", "name": "codex-acp", "version": "0.9.0", "models": ["gpt-6"]}
@@ -100,14 +102,21 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
 
     async def scripted():
         came: list[dict] = []
-        done = asyncio.Event()
+        done, answered = asyncio.Event(), asyncio.Event()
 
         async def handler(socket):
             for listed in down["listed"]:
                 await socket.send(_text(listed))
+            for kind in ("signin", "signininput", "signincancel", "threadturn", "threadcancel"):
+                for each in down[kind]:
+                    await socket.send(_text(each))
             async for message in socket:
                 said = json.loads(message)
                 came.append(said)
+                if all(
+                    any(kind in one for one in came) for kind in ("sign_in_event", "thread_event")
+                ):
+                    answered.set()
                 if said.get("hold") == RUN:
                     for held in down["held"]:
                         await socket.send(_text(held))
@@ -121,6 +130,8 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
 
         server, address = await _listening(handler)
         computer = Computer(address, "key")
+        control = host._Control(computer, tmp_path)
+        computer.control = control.take
         await computer.say(word)
         running = asyncio.ensure_future(computer.run())
         one, other = computer.relay(RUN), computer.relay(OTHER)
@@ -136,7 +147,9 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
         following.cancel()
         held[0].cancel()
         await asyncio.wait_for(done.wait(), 5)
+        await asyncio.wait_for(answered.wait(), 30)
         held[1].cancel()
+        control.close()
         running.cancel()
         server.close()
         return came, opened, computer.listed, one._unknown + other._unknown

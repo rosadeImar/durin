@@ -142,6 +142,7 @@ import gzip
 import hashlib
 import os
 import platform
+import queue
 import re
 import shlex
 import shutil
@@ -171,6 +172,7 @@ from durin.computer import awake, carriage, erofs, quota, resources, sandbox, se
 from durin.harness import harnesses, logins
 from durin.rosadelmar import links, release, site, update
 from durin.rosadelmar.relay import (
+    CONTROL,
     DIAL,
     LABS,
     WIRE,
@@ -182,7 +184,7 @@ from durin.rosadelmar.relay import (
     runs,
     timed,
 )
-from durin.session import isolation, jobs, lab_cli, mask, session_mcp, session_program
+from durin.session import isolation, jobs, lab_cli, mask, session_mcp, session_program, threads
 from durin.session.clone import ENVIRONMENT
 from durin.session.frames import BEFORE_UP, Frames, decoded, encoded, lab_git, up_files
 from durin.session.session_program import SENT, Message, Provider, Session, below, system_path
@@ -246,6 +248,8 @@ FAILOVERS = 64
 # from our end, as a drain's do, and their ends come up before the run is let go: else a leaver's
 # computer cuts its labs before our end knows.
 ENDING_SECONDS = 120.0
+# How long a sign-in its person started from afar may take before it is stopped (``_Control``).
+SIGN_IN_SECONDS = 600.0
 STANDING_SECONDS = 1.0
 # A run's id, which names its folder under the computer's root.
 _RUN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -1383,10 +1387,14 @@ def _push_end(session: Session) -> None:
     ``lab_cli.ENDS`` and its session's folder's name, its proposal id, through its clone's
     ``origin``, the session's socket (``git-remote-durin``): the tree the run keeps of a folder
     whose working tree and ``.git`` stay here, in the run's repository. It runs no hook the lab
-    planted, and no longer than ``END_SECONDS``. What Git says of a push that fails, as of a clone
-    with no commit or a folder that is none, is printed, and the lab ends as it would have."""
+    planted, and no longer than ``END_SECONDS``. A lab whose folder holds no Git at all, as one
+    that works in no repository of the run's, has no end to push, and nothing is said. What Git
+    says of a push that fails, as of a clone with no commit, is printed, and the lab ends as it
+    would have."""
     assert session.lab is not None
     git, configured = lab_git(session), lab_cli.config(session.directory)
+    if git is None or not git.exists():
+        return
     ref = f"HEAD:{lab_cli.ENDS}{session.directory.name}"
     try:
         pushed = subprocess.run(
@@ -1902,6 +1910,244 @@ async def _serve(
             bridge.close()
 
 
+def _unshaped(said: Mapping[str, Any]) -> dict[str, Any]:
+    """An event of ``_Control``'s with each text in it masked, as what leaves the computer is."""
+    return {
+        key: mask.masked(value.encode(), mask.SHAPES).decode()
+        if key in ("text", "why", "name") and isinstance(value, str)
+        else value
+        for key, value in said.items()
+    }
+
+
+class _Asked:
+    """One sign-in or thread's turn ``_Control`` runs: what it is of (a harness's word and account,
+    or a thread's turn), what stops it (``cancel``), and the lines its person pastes (``given``,
+    None at their end)."""
+
+    def __init__(self, of: tuple[str | None, ...]) -> None:
+        self.of = of
+        self.cancel = threading.Event()
+        self.given: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+
+    def stop(self) -> None:
+        self.cancel.set()
+        self.given.put(None)
+
+
+class _Control:
+    """What a person's computer is asked on its one connection beside its runs' sessions
+    (``durin.rosadelmar.relay.CONTROL``), each answered up it as it goes (``Computer.tell``), every
+    text and why of it masked as what leaves the computer is (``durin.session.mask``):
+
+    - a harness signed in with no person at its screen (``sign_in``: its ``session``, the
+      harness's ``word``, the ``way`` and the ``account``, its own login's where null), as
+      ``harnesses.sign_in_headless`` signs it in, one at a time of each login, given what its
+      person pastes (``sign_in_input``) and stopped as they cancel it (``sign_in_cancel``) or after
+      ``SIGN_IN_SECONDS``, each event said as ``{"sign_in_event": {"session", "event", ...}}``, and
+      the computer's rows started again once it is signed in (``relist``);
+    - a thread's turn (``thread_turn``, ``durin.session.threads``), one at a time of each thread,
+      under ``root``, on the row of its harness no plan's limit holds and gone on on another as
+      one's does (``limits``), within the sandbox its harness's agents run in here
+      (``durin.computer.sandbox``), stopped as it is cancelled (``thread_cancel``), each event said
+      as ``{"thread_event": {"thread", "turn", "event", ...}}``.
+
+    A message it cannot act on, one whose session, thread or turn is no text, is passed over."""
+
+    def __init__(
+        self,
+        computer: Computer,
+        root: Path,
+        limits: _Limits | None = None,
+        relist: asyncio.Event | None = None,
+    ) -> None:
+        self.computer, self.root, self.limits, self.relist = computer, root, limits, relist
+        # What runs, by its sign-in's session, and by its turn's thread.
+        self.signing: dict[str, _Asked] = {}
+        self.turns: dict[str, _Asked] = {}
+        self._out: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._sending: asyncio.Task[None] | None = None
+        self._running: set[asyncio.Task[None]] = set()
+
+    def busy(self) -> bool:
+        """Whether a thread's turn runs here now."""
+        return bool(self.turns)
+
+    async def take(self, said: Mapping[str, Any]) -> None:
+        """One message of ``CONTROL``, acted on: what takes long started, and this returned."""
+        if self._sending is None:
+            self._sending = asyncio.ensure_future(self._send())
+        key = next(key for key in CONTROL if key in said)
+        asked = said[key]
+        if not isinstance(asked, Mapping):
+            print(f"durin: {key} names nothing", file=sys.stderr, flush=True)
+            return
+        try:
+            {
+                "sign_in": self._sign_in,
+                "sign_in_input": self._sign_in_input,
+                "sign_in_cancel": self._sign_in_cancel,
+                "thread_turn": self._thread_turn,
+                "thread_cancel": self._thread_cancel,
+            }[key](asked)
+        except Exception:  # noqa: BLE001 - a message it cannot read ends nothing of the connection
+            print(f"durin: {key} could not be read", file=sys.stderr, flush=True)
+            traceback.print_exc()
+
+    def close(self) -> None:
+        """Every sign-in and turn stopped, and nothing more said."""
+        for each in (*self.signing.values(), *self.turns.values()):
+            each.stop()
+        for task in (*self._running, *((self._sending,) if self._sending else ())):
+            task.cancel()
+
+    async def _send(self) -> None:
+        while True:
+            await self.computer.tell(await self._out.get())
+
+    def _said(self, kind: str, tags: Mapping[str, str]) -> Callable[[dict[str, Any]], None]:
+        """What says each event of one sign-in or turn as ``kind``, with its ``tags``, from any
+        thread, in the order they come."""
+        loop = asyncio.get_running_loop()
+
+        def said(event: dict[str, Any]) -> None:
+            document = {kind: {**tags, **_unshaped(event)}}
+            loop.call_soon_threadsafe(self._out.put_nowait, document)
+
+        return said
+
+    def _started(self, running: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(running)
+        self._running.add(task)
+        task.add_done_callback(self._running.discard)
+
+    def _sign_in(self, asked: Mapping[str, Any]) -> None:
+        session = asked.get("session")
+        if not isinstance(session, str) or not session:
+            print("durin: a sign-in names no session", file=sys.stderr, flush=True)
+            return
+        said = self._said("sign_in_event", {"session": session})
+        word, way, name = asked.get("word"), asked.get("way"), asked.get("account")
+        if not (isinstance(word, str) and isinstance(way, str)) or not (
+            name is None or isinstance(name, str)
+        ):
+            why = "a sign-in names its harness's word and one of its ways"
+            said({"event": "error", "why": why})
+            return
+        if session in self.signing:
+            said({"event": "error", "why": "this sign-in is under way already"})
+            return
+        if any(each.of == (word, name) for each in self.signing.values()):
+            login = word if name is None else f"{word}/{name}"
+            said({"event": "error", "why": f"a sign-in of {login} is under way here already"})
+            return
+        signing = self.signing[session] = _Asked((word, name))
+
+        async def signed() -> None:
+            try:
+                await asyncio.to_thread(
+                    harnesses.sign_in_headless,
+                    word,
+                    way,
+                    name,
+                    emit=said,
+                    read_input=signing.given.get,
+                    timeout=SIGN_IN_SECONDS,
+                    cancel=signing.cancel,
+                )
+            finally:
+                signing.stop()
+                self.signing.pop(session, None)
+                if self.relist is not None:
+                    self.relist.set()
+
+        self._started(signed())
+
+    def _sign_in_input(self, asked: Mapping[str, Any]) -> None:
+        signing = self.signing.get(asked.get("session"))  # type: ignore[arg-type]
+        if signing is not None and isinstance(asked.get("text"), str):
+            signing.given.put(asked["text"])
+
+    def _sign_in_cancel(self, asked: Mapping[str, Any]) -> None:
+        signing = self.signing.get(asked.get("session"))  # type: ignore[arg-type]
+        if signing is not None:
+            signing.stop()
+
+    def _thread_turn(self, asked: Mapping[str, Any]) -> None:
+        thread, turn = asked.get("thread"), asked.get("turn")
+        if not isinstance(thread, str) or not isinstance(turn, str):
+            print("durin: a thread's turn names no thread or turn", file=sys.stderr, flush=True)
+            return
+        said = self._said("thread_event", {"thread": thread, "turn": turn})
+        try:
+            one = threads.Turn.of(asked)
+        except ValueError as error:
+            said({"event": "error", "why": str(error)})
+            return
+        if thread in self.turns:
+            said({"event": "error", "why": "a turn of this thread is under way here already"})
+            return
+        running = self.turns[thread] = _Asked((thread, turn))
+        loop = asyncio.get_running_loop()
+        harness = harnesses.named_by(one.harness) or harnesses.named(one.harness)
+        limits = self.limits
+        row = None
+        if harness is not None and limits is not None:
+            row = setups.chosen(limits.rows, None, harness.program, limits.limited())
+        seated = [row]
+        if row is not None and limits is not None:
+            limits.seat(row.name)
+
+        async def moved(words: str) -> threads.Moved | None:
+            # On the loop, where its limits are kept.
+            now = seated[0]
+            if now is None or limits is None:
+                return None
+            other = limits.failover(now, words, limits.rows)
+            if other is None:
+                return None
+            seated[0] = other
+            return threads.Moved(other.account)
+
+        def failover(account: str | None, words: str) -> threads.Moved | None:
+            try:
+                return asyncio.run_coroutine_threadsafe(moved(words), loop).result(LIVE_SECONDS)
+            except Exception:  # noqa: BLE001 - a host that is ending moves no turn
+                return None
+
+        def fence(harness: harnesses.Harness, login: Any, writable: tuple[Path, ...]):
+            return sandbox.fence(harness, writable=writable, account=login)
+
+        async def turned() -> None:
+            try:
+                await asyncio.to_thread(
+                    threads.run,
+                    one,
+                    self.root,
+                    emit=said,
+                    cancel=running.cancel,
+                    fence=fence,
+                    account=None if row is None else row.account,
+                    failover=failover,
+                )
+            except Exception as error:  # noqa: BLE001 - one turn's failure is its own
+                traceback.print_exc()
+                said({"event": "error", "why": f"{type(error).__name__}: {error}"})
+            finally:
+                running.stop()
+                if self.turns.get(thread) is running:
+                    del self.turns[thread]
+                if seated[0] is not None and limits is not None:
+                    limits.seat(seated[0].name, -1)
+
+        self._started(turned())
+
+    def _thread_cancel(self, asked: Mapping[str, Any]) -> None:
+        running = self.turns.get(asked.get("thread"))  # type: ignore[arg-type]
+        if running is not None and running.of == (asked.get("thread"), asked.get("turn")):
+            running.stop()
+
+
 class _Standing:
     """How this computer stands, kept whole in its root's ``SERVING`` for its person to
     read: its name as the website keeps it and its person's login, as the relay's last list said;
@@ -1935,6 +2181,8 @@ class _Standing:
         self.newer = asyncio.Event()
         self.awake = awake.Awake()
         self.resources: dict[str, Any] | None = None
+        # What it is asked beside its runs, on the relay's second wire (``_Control``).
+        self.control: _Control | None = None
         self._written: str | None = None
 
     def list(self, said: Mapping[str, Any]) -> None:
@@ -2125,6 +2373,11 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     standing = _Standing(arguments.root / SERVING)
     standing.limits = arguments.limits = _Limits()
     computer = None if arguments.wire < 2 else Computer(arguments.relay, token)
+    # Set as a harness is signed in from afar, so that its rows are started again at once.
+    arguments.relist = asyncio.Event()
+    if computer is not None:
+        standing.control = _Control(computer, arguments.root, arguments.limits, arguments.relist)
+        computer.control = standing.control.take
     connection = None if computer is None else asyncio.ensure_future(computer.run())
     served: dict[str, asyncio.Task[None]] = {}
     # Each run the list says ended that is still served, and when it is let go.
@@ -2263,6 +2516,8 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
         quoting.cancel()
         for task in served.values():
             task.cancel()
+        if standing.control is not None:
+            standing.control.close()
         if connection is not None:
             connection.cancel()
 
@@ -2273,16 +2528,24 @@ async def _listing(arguments: argparse.Namespace) -> None:
     every ``LISTING_SECONDS``: each session it opens from then on is served on them, and its list
     loop says them as they change."""
     held, since = None, 0.0
+    relist: asyncio.Event | None = getattr(arguments, "relist", None)
     while True:
         root = harnesses.ROOT.expanduser()
         files = sorted([*root.glob(f"*/{harnesses.FILE}"), *root.glob(f"*/{harnesses.ACCOUNTS}")])
         now = [(str(path), path.stat().st_mtime_ns) for path in files if path.exists()]
-        if now != held or time.monotonic() - since >= LISTING_SECONDS:
+        asked = relist is not None and relist.is_set()
+        if asked or now != held or time.monotonic() - since >= LISTING_SECONDS:
+            if relist is not None:
+                relist.clear()
             held, since = now, time.monotonic()
             arguments.setups, arguments.harnesses = await asyncio.to_thread(_checked)
             if getattr(arguments, "limits", None) is not None:
                 arguments.limits.rows = arguments.setups
-        await asyncio.sleep(HARNESS_SECONDS)
+        if relist is None:
+            await asyncio.sleep(HARNESS_SECONDS)
+        else:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(relist.wait(), HARNESS_SECONDS)
 
 
 async def _quoting(arguments: argparse.Namespace) -> None:
@@ -2396,9 +2659,16 @@ def _updating(arguments: argparse.Namespace) -> Path | None:
 
 
 def _turning(standing: _Standing) -> bool:
-    """Whether a session this computer holds is opening or mid-turn, or it holds a lab's job."""
-    return jobs.busy() or any(
-        told["state"] != "resting" for run in standing.sessions.values() for told in run.values()
+    """Whether a session this computer holds is opening or mid-turn, it holds a lab's job, or a
+    thread's turn runs here (``_Control``)."""
+    return (
+        jobs.busy()
+        or (standing.control is not None and standing.control.busy())
+        or any(
+            told["state"] != "resting"
+            for run in standing.sessions.values()
+            for told in run.values()
+        )
     )
 
 

@@ -32,6 +32,7 @@ person's own login or one of its accounts.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import dataclasses
 import fcntl
@@ -40,13 +41,17 @@ import hashlib
 import io
 import os
 import platform
+import queue
 import re
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
+import time
 import tomllib
 import urllib.request
 import zipfile
@@ -59,7 +64,7 @@ from typing import Any
 from durin import __version__
 from durin import _json as json
 from durin.harness import acp, acp_client, adapter, logins
-from durin.session import isolation
+from durin.session import isolation, mask
 
 ROOT = Path("~/.local/share/durin/harnesses")
 REGISTRY = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
@@ -888,20 +893,28 @@ def sign_in(word: str, way: str, name: str | None = None) -> None:
         raise
 
 
-def _signing_in(harness: Harness, way: str, on: logins.Account | None) -> None:
-    """``harness`` signed in by ``way`` on the account ``on``, or its person's login: what it
-    prints on its stderr (a link to open, where no browser opens) shown as it comes, and on WSL a
-    link it opens opened in Windows' browser (``_opener``)."""
-    held, word = harness.facts, harness.word
+def _signing(harness: Harness, on: logins.Account | None) -> dict[str, str]:
+    """The environment ``harness`` signs in with on the account ``on``, or its person's login: its
+    PATH and its variables, the account's folder its home, and the folder its own variable names
+    its person's own (or the account's), whose entries its agents' own folders link."""
+    held = harness.facts
     environment = {**os.environ, "PATH": _path(harness), **_environment(harness, held, on)}
     if on is not None:
         environment["HOME"] = str(on.folder)
     if held is not None and held.own is not None:
-        # In its person's own folder, whose entries its agents' own folders link.
         theirs = logins.rooted(Path(held.own["from"]).expanduser(), on)
         if on is not None:
             theirs.mkdir(mode=0o700, parents=True, exist_ok=True)
         environment[held.own["variable"]] = str(theirs)
+    return environment
+
+
+def _signing_in(harness: Harness, way: str, on: logins.Account | None) -> None:
+    """``harness`` signed in by ``way`` on the account ``on``, or its person's login: what it
+    prints on its stderr (a link to open, where no browser opens) shown as it comes, and on WSL a
+    link it opens opened in Windows' browser (``_opener``)."""
+    word = harness.word
+    environment = _signing(harness, on)
     with tempfile.TemporaryDirectory(prefix="durin-sign-in-") as opening:
         if _opener(Path(opening), environment["PATH"]):
             environment["PATH"] = f"{opening}{os.pathsep}{environment['PATH']}"
@@ -953,6 +966,365 @@ def _opener(folder: Path, path: str) -> bool:
     opener.write_text(f"#!/bin/sh\n{opens}\n", encoding="utf-8")
     opener.chmod(0o755)
     return True
+
+
+# A sign-in with no person at this computer's screen (``sign_in_headless``).
+
+# The programs a harness opens a link with, each laid in their place for a headless sign-in, which
+# writes what it is given to a file it reads, opening nothing; and the variable that names a
+# browser to Python's, Node's and Rust's openers, which names the first of them.
+OPENERS = ("xdg-open", "open", "sensible-browser", "x-www-browser", "www-browser", "gnome-open")
+# How long a line its harness began and left unended waits before it is said as a prompt, how
+# often the sign-in looks at what came, and the longest line it says.
+PROMPT_SECONDS = 0.3
+LOOK_SECONDS = 0.05
+LINE_MOST = 2000
+# A link of the web, a device's code as its vendors print it (letters and digits in groups that
+# hyphens join, GitHub's `ABCD-1234` and OpenAI's `ABCD-EFGHI`, or after the word code, Microsoft's
+# `FQK5FJBHK`), the words of a link a code is entered at, and what of a terminal is no text: its
+# escapes (a colour, the cursor, OSC 8's link) and every other control character but a tab.
+_LINK = re.compile(r"https?://[^\s\"'<>`\\\x00-\x1f\x7f]+")
+_GROUPED = re.compile(r"(?<![A-Za-z0-9-])[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+(?![A-Za-z0-9-])")
+_AFTER = re.compile(r"(?i:\bcode\b)[^A-Za-z0-9]{0,40}([A-Z0-9]{6,12})(?![A-Za-z0-9-])")
+_DEVICE = re.compile(r"(?i)device|activate|verif|/login|code")
+_ESCAPES = re.compile(
+    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]"
+    r"|[\x00-\x08\x0b-\x1f\x7f]"
+)
+
+
+def _code(line: str) -> str | None:
+    """The device's code ``line`` says, its links aside, or None."""
+    text = _LINK.sub(" ", line)
+    found = _AFTER.search(text)
+    if found is not None:
+        return found[1]
+    grouped = [each[0] for each in _GROUPED.finditer(text)]
+    return next((each for each in grouped if len(each.replace("-", "")) >= 6), None)
+
+
+class _Headless:
+    """What a headless sign-in says, one event at a time from any of its threads: each line its
+    harness prints, its terminal's escapes out and every token of a shape Durin knows masked
+    (``durin.session.mask``), as ``output``, or, begun and left unended a while, as a ``prompt``;
+    each link it opens (``open_url``); and each device's code it prints beside the link it is
+    entered at (``device_code``), once each."""
+
+    def __init__(self, emit: Callable[[dict[str, Any]], None]) -> None:
+        self._emit = emit
+        self._lock = threading.RLock()
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._pending, self._since = "", 0.0
+        self._links: list[str] = []
+        self._opened: set[str] = set()
+        self._code: str | None = None
+        self._paired: set[tuple[str, str]] = set()
+        # Its harness's last line, which says why where it ends refusing.
+        self.last = ""
+
+    def __call__(self, event: str, **said: str) -> None:
+        with self._lock:
+            self._emit({"event": event, **said})
+
+    def error(self, why: str) -> None:
+        self("error", why=_unshaped(why))
+
+    def printed(self, data: bytes) -> None:
+        """What its harness printed, each line said as it ends."""
+        with self._lock:
+            self._pending += self._decoder.decode(data)
+            *lines, self._pending = re.split(r"\r\n|\r|\n", self._pending)
+            for line in lines:
+                self._line(line)
+            self._since = time.monotonic()
+
+    def waited(self) -> None:
+        """A line begun and left unended ``PROMPT_SECONDS``, said as a prompt."""
+        with self._lock:
+            if self._pending and time.monotonic() - self._since >= PROMPT_SECONDS:
+                line, self._pending = self._pending, ""
+                self._line(line, prompt=True)
+
+    def ended(self) -> None:
+        """What its harness printed last, said whole."""
+        with self._lock:
+            line, self._pending = self._pending + self._decoder.decode(b"", final=True), ""
+            self._decoder.reset()
+            self._line(line)
+
+    def opened(self, link: str) -> None:
+        """A link its harness opened, said once."""
+        with self._lock:
+            if link not in self._opened:
+                self._opened.add(link)
+                self("open_url", url=link)
+                self._link(link)
+
+    def _line(self, line: str, prompt: bool = False) -> None:
+        text = _ESCAPES.sub("", line).rstrip()[:LINE_MOST]
+        if not text.strip():
+            return
+        self.last = text
+        self("prompt" if prompt else "output", text=_unshaped(text))
+        for link in _LINK.findall(text):
+            self._link(link)
+        if (code := _code(text)) is not None:
+            self._code = code
+            self._pair()
+
+    def _link(self, link: str) -> None:
+        self._links.append(link.rstrip(".,;:!?)]}"))
+        self._pair()
+
+    def _pair(self) -> None:
+        if self._code is None or not self._links:
+            return
+        found = [link for link in self._links if _DEVICE.search(link)] or self._links
+        pair = (found[-1], self._code)
+        if pair not in self._paired:
+            self._paired.add(pair)
+            self("device_code", url=pair[0], code=pair[1])
+
+
+def _unshaped(text: str) -> str:
+    """``text`` with every token of a shape Durin knows masked (``durin.session.mask``)."""
+    return mask.masked(text.encode(), mask.SHAPES).decode()
+
+
+def sign_in_headless(
+    word: str,
+    way: str,
+    name: str | None = None,
+    *,
+    emit: Callable[[dict[str, Any]], None],
+    read_input: Callable[[], str | None] | None = None,
+    timeout: float = 300.0,
+    cancel: threading.Event | None = None,
+) -> None:
+    """The harness ``word`` signed in by one of its own ways, as ``sign_in`` signs it in, on its
+    account ``name`` or its own login's folder, in that folder as its home, but with no person at
+    this computer's screen: each event said by ``emit``, a dict, as it comes. A link it opens is
+    opened nowhere but said (``open_url``), each program it opens one with (``OPENERS``, and
+    ``BROWSER``) laid in a folder first on its PATH; what it prints is said a line at a time
+    (``output``), a line it leaves waiting as a ``prompt``, and a device's code it prints with the
+    link it is entered at (``device_code``). A way of ACP's (``authenticate``) is asked of it; a
+    way of its terminal's runs its own command with the arguments its way names, and no other, its
+    stdin, stdout and stderr pipes and no terminal, each line ``read_input`` gives (what its person
+    pastes, None at its end) written to its stdin. Signed in, it says ``signed_in``; refused, as by
+    a harness not added here or a way it does not offer, failed, ``cancel`` set or not signed in
+    within ``timeout`` seconds, ``error`` with why, its own login's folder gone again where this
+    made it. Every text and why it says is masked as what leaves the computer is."""
+    said = _Headless(emit)
+    harness = named_by(word)
+    if harness is None:
+        said.error(f"no harness {word} is added here: add it first")
+        return
+    folder = FOLDERS.expanduser() / word / DEFAULT
+    made = name is None and harness.login is None and not folder.exists()
+    signed = False
+    try:
+        if made:
+            folder.mkdir(mode=0o700, parents=True)
+        on = account(harness, name)
+        _headless(harness, way, on, said, read_input, time.monotonic() + timeout, timeout, cancel)
+        signed = True
+    except Refused as refused:
+        said.error(str(refused))
+    except OSError as error:
+        said.error(f"{word} did not start: {error}")
+    finally:
+        if made and not signed:
+            shutil.rmtree(folder, ignore_errors=True)
+    if signed:
+        said("signed_in")
+
+
+def _headless(
+    harness: Harness,
+    way: str,
+    on: logins.Account | None,
+    said: _Headless,
+    read_input: Callable[[], str | None] | None,
+    deadline: float,
+    timeout: float,
+    cancel: threading.Event | None,
+) -> None:
+    """``harness`` signed in by ``way`` on ``on`` with no screen (``sign_in_headless``); refused
+    with why where it is not."""
+    word, environment = harness.word, _signing(harness, on)
+    with tempfile.TemporaryDirectory(prefix="durin-sign-in-") as opening:
+        folder = Path(opening)
+        environment["PATH"] = f"{folder}{os.pathsep}{environment['PATH']}"
+        environment["BROWSER"] = str(_openers(folder))
+        looked = _Looked(folder / "opened", said)
+        process, printer = _printing(list(harness.start), environment, said, acp=True)
+        connection = acp_client._Connection(process, quiet=True)
+        answered: queue.SimpleQueue[Any] = queue.SimpleQueue()
+
+        def asked() -> None:
+            try:
+                started = connection.call("initialize", acp_client.initialize(__version__))
+                ways = {each["id"]: each for each in started.get("authMethods") or ()}
+                if way not in ways:
+                    named = ", ".join(ways) or "its own command alone"
+                    answered.put(Refused(f"{word} signs in by {named}"))
+                elif ways[way].get("type") == "terminal":
+                    answered.put(ways[way])
+                else:
+                    connection.call("authenticate", {"methodId": way})
+                    answered.put(None)
+            except acp_client._Refused as refused:
+                answered.put(Refused(f"{word} is not signed in: {refused}"))
+            except acp_client._Ended:
+                answered.put(Refused(f"{word} ended before it signed in"))
+            except (KeyError, TypeError, AttributeError) as error:
+                why = f"{word} says its ways to sign in in no words ACP has: {error}"
+                answered.put(Refused(why))
+
+        threading.Thread(target=asked, daemon=True).start()
+        try:
+            _awaited(lambda: not answered.empty(), looked, deadline, timeout, cancel)
+        finally:
+            _stopped(process)
+            printer.join(PROMPT_SECONDS)
+            said.ended()
+            looked.look()
+        terminal = answered.get()
+        if isinstance(terminal, Refused):
+            raise terminal
+        if terminal is None:
+            return
+        # Its terminal's way: its own command, with the arguments and variables the way names.
+        command = [*harness.start, *(terminal.get("args") or ())]
+        given = {**environment, **(terminal.get("env") or {})}
+        process, printer = _printing(command, given, said, acp=False)
+        if read_input is not None:
+            threading.Thread(target=_forwarded, args=(process, read_input), daemon=True).start()
+        try:
+            _awaited(lambda: process.poll() is not None, looked, deadline, timeout, cancel)
+        finally:
+            _stopped(process)
+            printer.join(PROMPT_SECONDS)
+            said.ended()
+            looked.look()
+        code = process.returncode
+        if code != 0:
+            last = f": {said.last}" if said.last else ""
+            raise Refused(f"{word} is not signed in: it ended with {code}{last}")
+
+
+def _openers(folder: Path) -> Path:
+    """Each program a harness opens a link with (``OPENERS``), laid in ``folder``: one that writes
+    each word it is given, a line each, to ``folder``'s ``opened``, and opens nothing; the first."""
+    opened = shlex.quote(str(folder / "opened"))
+    for name in OPENERS:
+        opener = folder / name
+        opener.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {opened}\nexit 0\n")
+        opener.chmod(0o755)
+    return folder / OPENERS[0]
+
+
+class _Looked:
+    """The links a harness opened (``_openers``), read from their file as it grows, each web link
+    said (``_Headless.opened``)."""
+
+    def __init__(self, path: Path, said: _Headless) -> None:
+        self.path, self.said, self.offset = path, said, 0
+
+    def look(self) -> None:
+        try:
+            with self.path.open("rb") as opened:
+                opened.seek(self.offset)
+                data = opened.read()
+        except FileNotFoundError:
+            return
+        whole = data[: data.rfind(b"\n") + 1]
+        self.offset += len(whole)
+        for line in whole.decode(errors="replace").splitlines():
+            if _LINK.fullmatch(line.strip()):
+                self.said.opened(line.strip())
+
+
+def _printing(
+    command: list[str], environment: Mapping[str, str], said: _Headless, acp: bool
+) -> tuple[subprocess.Popen[bytes], threading.Thread]:
+    """``command`` started in a session of its own with ``environment``, its stdin a pipe, what it
+    prints on its stderr said as it comes (``_Headless.printed``), and on its stdout too where
+    that is no ``acp``, whose stdout is a pipe our client reads; and the thread that reads what it
+    prints, which ends once it and all it started have."""
+    reading, writing = os.pipe()
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE if acp else writing,
+            stderr=writing,
+            env=dict(environment),
+            start_new_session=True,
+        )
+    finally:
+        os.close(writing)
+
+    def printed() -> None:
+        with contextlib.suppress(OSError):
+            while data := os.read(reading, 4096):
+                said.printed(data)
+        os.close(reading)
+
+    printer = threading.Thread(target=printed, daemon=True)
+    printer.start()
+    return process, printer
+
+
+def _awaited(
+    ready: Callable[[], bool],
+    looked: _Looked,
+    deadline: float,
+    timeout: float,
+    cancel: threading.Event | None,
+) -> None:
+    """Once ``ready()``, the links opened and a prompt left waiting said meanwhile; refused where
+    ``cancel`` is set, or ``deadline`` passes, first."""
+    while not ready():
+        looked.look()
+        looked.said.waited()
+        if cancel is not None and cancel.is_set():
+            raise Refused("its sign-in was cancelled")
+        if time.monotonic() >= deadline:
+            raise Refused(f"it did not sign in within {timeout:g} seconds")
+        time.sleep(LOOK_SECONDS)
+
+
+def _forwarded(process: subprocess.Popen[bytes], read_input: Callable[[], str | None]) -> None:
+    """Each line ``read_input`` gives written to ``process``'s stdin, which closes as it gives
+    None; nothing more once the process has gone."""
+    assert process.stdin is not None
+    with contextlib.suppress(OSError, ValueError):
+        while (line := read_input()) is not None and process.poll() is None:
+            process.stdin.write(line.rstrip("\r\n").encode() + b"\n")
+            process.stdin.flush()
+        process.stdin.close()
+
+
+def _stopped(process: subprocess.Popen[bytes]) -> None:
+    """``process`` and all it started gone: its stdin closed, as a client that has gone, a moment
+    to end by itself, then told to stop and killed after a grace, and waited for, so that it is no
+    process its session's is held by; then the rest of its session stopped
+    (``isolation.end_group``)."""
+    with contextlib.suppress(OSError, ValueError):
+        if process.stdin is not None:
+            process.stdin.close()
+    try:
+        process.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=isolation.GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    isolation.end_group(process.pid, grace=1.0)
 
 
 def named_by(word: str) -> Harness | None:

@@ -18,6 +18,13 @@ Mac and on Linux:
   with ``--account NAME``, an account of the harness ``WORD`` added beside its person's own login,
   its folder ``--folder DIR`` or Durin's, signed in by ``--sign-in WAY`` there, or removed, each a
   setup of its own that its agents fail over to as one's plan's limit is reached;
+- ``durin harness sign-in WORD WAY [--account NAME] [--headless]``: the harness ``WORD``, added
+  already, signed in by one of its own ways on its own login or its account ``NAME``; with
+  ``--headless``, with no person at this computer's screen (``harnesses.sign_in_headless``): each
+  event a JSON line on stdout, ``{"event": "open_url" | "device_code" | "prompt" | "output" |
+  "signed_in" | "error", ...}``, a link it opens opened nowhere but said, and each line of stdin
+  given to its own command where its way is its terminal's, as a code its person pastes; exiting 0
+  once it is signed in, else 1;
 - ``durin status [--json]``: the doctor's reading, its service's beside it;
 - ``durin update [--now] [on|off]``: the newer release the relay names to this computer's key,
   which a key durin carries signed, laid, one set aside here tried again, and left for its
@@ -157,8 +164,10 @@ def _added(as_json: bool) -> None:
 
 
 def harness(arguments: argparse.Namespace) -> int:
-    """This computer's harnesses: each as it stands, with its accounts, one added, or one removed;
-    or, with ``--account``, one account of one."""
+    """This computer's harnesses: each as it stands, with its accounts, one added, one removed, or
+    one signed in; or, with ``--account``, one account of one."""
+    if arguments.act == "sign-in":
+        return signed_in(arguments)
     if arguments.account is not None:
         return _account(arguments)
     if arguments.act == "remove":
@@ -196,6 +205,32 @@ def harness(arguments: argparse.Namespace) -> int:
         if not here:
             print(f"no harness is added: {doctor.ADD}")
     return 0
+
+
+def signed_in(arguments: argparse.Namespace) -> int:
+    """The harness ``WORD`` signed in by ``WAY`` on its own login or its ``--account``: by its
+    person at this screen, as ``add --sign-in`` does, or ``--headless``, each event a JSON line on
+    stdout and each line of stdin given to its own command (``harnesses.sign_in_headless``); 0
+    once it is signed in, else 1."""
+    if len(arguments.command) != 1 or arguments.login or arguments.yes or arguments.folder:
+        raise ValueError("sign-in takes its harness's word and one way: sign-in WORD WAY")
+    way = arguments.command[0]
+    if not arguments.headless:
+        harnesses.sign_in(arguments.word, way, arguments.account)
+        print(f"rosadelmar: {arguments.word} is signed in by {way}", flush=True)
+        return 0
+    last: list[str] = []
+
+    def said(event: dict[str, object]) -> None:
+        last[:] = [str(event["event"])]
+        print(json.dumps(event), flush=True)
+
+    def pasted() -> str | None:
+        line = sys.stdin.readline()
+        return None if line == "" else line.rstrip("\r\n")
+
+    harnesses.sign_in_headless(arguments.word, way, arguments.account, emit=said, read_input=pasted)
+    return 0 if last == ["signed_in"] else 1
 
 
 def _account(arguments: argparse.Namespace) -> int:
@@ -429,9 +464,10 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         "its own command; adding one again renews it. `add codex --account work --sign-in WAY` "
         "adds another account of an added harness, signed in in a folder of its own, which its "
         "agents go on on as another's plan's limit is reached; `remove codex --account work` "
-        "removes it.",
+        "removes it. `sign-in codex WAY --headless` signs an added one in with no screen here, "
+        "each step a JSON line.",
     )
-    has.add_argument("act", nargs="?", choices=["add", "remove"])
+    has.add_argument("act", nargs="?", choices=["add", "remove", "sign-in"])
     has.add_argument("word", nargs="?", help="its word: claude, codex, cursor, opencode, any other")
     has.add_argument(
         "--yes", action="store_true", help="add one that is new to rosadelmar, as it says"
@@ -457,6 +493,12 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         "(Durin's own unless given)",
     )
     has.add_argument("--json", action="store_true", help="JSON lines for an agent")
+    has.add_argument(
+        "--headless",
+        action="store_true",
+        help="with sign-in WORD WAY: no browser opens here; each link, device code, prompt and "
+        "line it prints is a JSON line on stdout, and each line of stdin goes to its own command",
+    )
     # Its own command after `--`, whose options are its own; an option of ours after its word, ours.
     has.add_argument("command", nargs="*", help="-- its own command")
     for name in VERBS:
@@ -478,6 +520,10 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         if arguments.verb == "setup":
             # What it did stays done (a code once redeemed is spent), so setup again goes on.
             why = f"{why}; what setup did stays done, so `{prog} setup` run again goes on from it"
+        if getattr(arguments, "headless", False):
+            # A headless sign-in's every line is one of its events.
+            print(json.dumps({"event": "error", "why": why}), flush=True)
+            sys.exit(1)
         if arguments.json:
             print(json.dumps({"event": "failed", "error": why}), flush=True)
             sys.exit(1)
@@ -485,7 +531,17 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
     sys.exit(code)
 
 
-__all__ = ["harness", "main", "notice", "paired", "sandboxed", "setup", "status", "updated"]
+__all__ = [
+    "harness",
+    "main",
+    "notice",
+    "paired",
+    "sandboxed",
+    "setup",
+    "signed_in",
+    "status",
+    "updated",
+]
 
 
 if __name__ == "__main__":
