@@ -67,10 +67,10 @@ FILE = "harness.json"
 ACCOUNTS = "accounts.json"
 FOLDERS = Path("~/.local/state/durin/accounts")
 # The words a turn that failed on its plan's limit ends with, where a harness's facts say none
-# (``Facts.limited``): a usage, rate or plan limit hit or reached, in any agent's words.
+# (``Facts.limited``): a plan, session or usage window limit, not a transient burst 429.
 LIMITED = (
-    r"(?i)\b(?:usage|rate|plan)[ _-]?limit|hit your [\w -]*limit"
-    r"|\blimit[ _-]?(?:reached|exceeded)\b"
+    r"(?i)\b(?:usage|plan|session|weekly|daily|monthly)[ _-]?limit|hit your [\w -]*limit"
+    r"|\b(?:usage|plan|quota)[ _-]?(?:limit[ _-]?)?(?:reached|exceeded)\b"
 )
 # The Node an npm package of the registry runs on, fetched the first time one needs it, by its
 # platform in Node's own words: its archive's SHA-256.
@@ -330,8 +330,23 @@ def quota_program(
     own_home.mkdir(parents=True, exist_ok=True)
     # A fence that reaches nothing: the home shows the copies of its login, and no more.
     home(own_home, isolation.Fence(Path.home(), (), ()), harness, account)
+    kept = (
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "USER",
+        "LOGNAME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+    )
     environment = {
-        **os.environ,
+        **{key: os.environ[key] for key in kept if key in os.environ},
         "PATH": _path(harness),
         **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(folder)),
         "HOME": str(own_home),

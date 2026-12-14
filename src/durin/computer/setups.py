@@ -44,7 +44,7 @@ from __future__ import annotations
 import os
 import time
 import tomllib
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -235,14 +235,11 @@ def serving(
     rows: Iterable[Mapping[str, str | None]],
     model: str,
     effort: str,
-    resting: Collection[str] = (),
 ) -> Mapping[str, str | None] | None:
     """The row of ``rows``, as a computer says them (``said``), that a lab of ``model`` at
     ``effort`` runs on: of the rows of the program that runs ``model`` (``adapter.of``) that run it
-    at both (``runs``), one that ``resting`` does not name (as its computer says them, those it
-    cannot run a lab on now or whose plan's limit is reached) before one it names, then the one
-    that names the most of the two, the first in the computer's order among those; None where none
-    does. A row that names another model serves none of it."""
+    at both (``runs``), the one that names the most of the two, the first in the computer's order
+    among those; None where none does. A row that names another model serves none of it."""
     harness = adapter.of(model).command
     fits = [
         row
@@ -251,7 +248,7 @@ def serving(
     ]
     return min(
         fits,
-        key=lambda row: (row["name"] in resting, row["model"] is None, row["effort"] is None),
+        key=lambda row: (row["model"] is None, row["effort"] is None),
         default=None,
     )
 

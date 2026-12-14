@@ -266,6 +266,10 @@ def test_a_lab_that_meets_its_plans_limit_fails_over_to_a_ready_account_and_the_
     limits.seat("codex")
     limits.seat("codex")
     assert limits.failover(ROWS[0], "HTTP 403: forbidden", ROWS, now=1000.0) is None
+    assert (
+        limits.failover(ROWS[0], "HTTP 429: rate limit exceeded, retry in 2s", ROWS, now=1000.0)
+        is None
+    )
     assert limits.limited(1000.0) == {}
     assert limits.failover(ROWS[0], LIMIT, ROWS, now=1000.0) == ROWS[1]
     assert limits.limited(1000.0) == {"codex": 4600.0}

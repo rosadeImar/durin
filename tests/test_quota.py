@@ -46,6 +46,7 @@ from pathlib import Path
 
 ANSWER = json.loads(os.environ["FAKE_ANSWER"])
 seen = {"argv": sys.argv[1:], "pid": os.getpid(), "asked": []}
+seen["leaked"] = "UNRELATED_SECRET" in os.environ
 home = Path(os.environ["CODEX_HOME"])
 seen["home"] = os.environ["HOME"]
 seen["login"] = (home / "auth.json").read_text()
@@ -82,13 +83,18 @@ def codex(tmp_path, monkeypatch):
     program = programs / "codex"
     program.write_text(f"#!{sys.executable}\n{APP_SERVER}")
     program.chmod(0o755)
-    monkeypatch.setenv("FAKE_ANSWER", json.dumps(ANSWER))
-    monkeypatch.setenv("FAKE_SEEN", str(tmp_path / "seen.json"))
+    monkeypatch.setenv("UNRELATED_SECRET", "do-not-leak")
     work = logins.Account("work", person / "accounts/work")
     (work.folder / ".codex").mkdir(parents=True)
     (work.folder / ".codex/auth.json").write_text(SECRETS[3])
     added = harnesses.Harness(
-        "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), str(programs)
+        "codex",
+        "@agentclientprotocol/codex-acp",
+        "1",
+        "codex-acp",
+        ("/x",),
+        str(programs),
+        env={"FAKE_ANSWER": json.dumps(ANSWER), "FAKE_SEEN": str(tmp_path / "seen.json")},
     )
     return added, work, tmp_path / "seen.json"
 
@@ -114,6 +120,7 @@ def test_a_codex_plan_is_read_by_its_own_app_server_on_its_accounts_login_and_ke
     assert asked["login"] == SECRETS[3] and asked["entries"] == ["auth.json"]
     assert asked["login_at"].startswith(str(logins.folder("codex", work).resolve()))
     assert asked["home"] != os.environ["HOME"]
+    assert asked["leaked"] is False
     assert said is not None and said.pop("at") == pytest.approx(time.time(), abs=60)
     assert said == {
         "harness": "codex",
@@ -158,9 +165,17 @@ def test_a_program_that_does_not_answer_in_time_is_killed_with_all_it_started(co
     """A quota is read in bounded time: a program that never answers is killed once its seconds
     have passed, and is gone, with its folder, once the read returns."""
     harness, work, seen = codex
-    monkeypatch.setenv("FAKE_SILENT", "1")
+    silent = harnesses.Harness(
+        harness.word,
+        harness.name,
+        harness.version,
+        harness.id,
+        harness.start,
+        harness.path,
+        env={**harness.env, "FAKE_SILENT": "1"},
+    )
     began = time.monotonic()
-    assert quota.read(harness, work, "codex/work", seconds=1.0) is None
+    assert quota.read(silent, work, "codex/work", seconds=1.0) is None
     assert time.monotonic() - began < 15
     with pytest.raises(ProcessLookupError):
         os.kill(json.loads(seen.read_text())["pid"], 0)

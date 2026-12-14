@@ -184,11 +184,10 @@ def test_a_persons_computer_says_a_row_of_each_account_and_never_its_folder():
     ]
 
 
-def test_a_session_opens_on_a_row_that_can_run_it_and_our_end_deals_to_those_first():
+def test_a_session_opens_on_a_row_that_can_run_it():
     """Where the row a session names cannot run a lab now, or its plan's limit holds it, it opens
     on the first other row of its harness at its model and effort that can and that no limit holds
-    (``failover``), else on the one it names; a limit holds no more once its time has come. Our end
-    deals a lab to a row its computer does not say is resting before one it does."""
+    (``failover``), else on the one it names; a limit holds no more once its time has come."""
     codex = adapter.harness("codex")
     out = setups.Setup("codex", "codex", None, why="it is not signed in")
     work = setups.Setup("codex/work", "codex", Path("/w"), account="work")
@@ -205,8 +204,6 @@ def test_a_session_opens_on_a_row_that_can_run_it_and_our_end_deals_to_those_fir
     assert setups.failover(rows, luna, {}) is None
     said = setups.said(rows)
     assert setups.serving(said, "gpt-6.2-sol", "high")["name"] == "codex"
-    resting = {"codex", "codex/work"}
-    assert setups.serving(said, "gpt-6.2-sol", "high", resting)["name"] == "codex/home"
 
 
 def test_a_computer_says_each_offered_rows_quota_and_nothing_where_it_read_none():
