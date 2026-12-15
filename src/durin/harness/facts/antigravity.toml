@@ -26,6 +26,7 @@ chat = "ANTIGRAVITY_AGENT"
 login = [
     "~/.gemini/antigravity-cli/antigravity-oauth-token",
     "~/.gemini/antigravity-cli/settings.json",
+    "~/.gemini/antigravity-cli/acp-auth-state.json",
     "~/.gemini/antigravity-acp/settings.json",
     "~/.gemini/antigravity-acp/acp_token.json",
     "~/.gemini/antigravity-acp/acp_business_token.json",

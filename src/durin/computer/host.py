@@ -2054,6 +2054,7 @@ class _Control:
                     read_input=signing.given.get,
                     timeout=SIGN_IN_SECONDS,
                     cancel=signing.cancel,
+                    fence=sandbox.fence,
                 )
             finally:
                 signing.stop()

@@ -544,7 +544,7 @@ def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini
     theirs, ours = tmp_path / "theirs", tmp_path / "ours"
     for path in (".gemini/antigravity-cli/conversations", ".gemini/config"):
         (theirs / path).mkdir(parents=True)
-    for name in ("settings.json", "antigravity-oauth-token", "hooks.json"):
+    for name in ("settings.json", "antigravity-oauth-token", "acp-auth-state.json", "hooks.json"):
         (theirs / ".gemini/antigravity-cli" / name).write_text("theirs\n")
     (theirs / ".gemini/config/GEMINI.md").write_text("theirs\n")
     (theirs / ".gemini/antigravity-unified-session").touch()
@@ -567,12 +567,62 @@ def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini
         "antigravity-unified-session"
     )
     assert sorted(path.name for path in copy.iterdir()) == [
+        "acp-auth-state.json",
         "antigravity-oauth-token",
         "settings.json",
     ]
     command, _, _ = harnesses.start(google, "antigravity:gemini-4-neon", None, tmp_path / "a")
     assert "--mode" not in command
     assert command[command.index("--model") + 1] == "antigravity:gemini-4-neon"
+
+
+def test_a_declared_login_joins_its_harnesses_facts_and_nests_cleanly_in_a_labs_home(
+    tmp_path, monkeypatch
+):
+    """A person's ``--login`` adds to what Durin knows of a harness rather than replacing it, so
+    facts that arrive in a later release (such as macOS's Keychains and a harness's current token
+    file) take effect even where the person declared files before. Where declared and known files
+    lie in nested folders, the outer folder's copy holds both and the lab's home links it once."""
+    theirs, ours = tmp_path / "theirs", tmp_path / "ours"
+    for path in (".gemini/antigravity-cli", ".gemini/config", "Library/Keychains"):
+        (theirs / path).mkdir(parents=True)
+    (theirs / ".gemini/settings.json").write_text("outer\n")
+    (theirs / ".gemini/antigravity-cli/antigravity-oauth-token").write_text("token\n")
+    (theirs / ".gemini/config/GEMINI.md").write_text("private\n")
+    ours.mkdir()
+    monkeypatch.setenv("HOME", str(theirs))
+    google = harnesses.Harness(
+        "antigravity",
+        "Antigravity ACP Server",
+        "1.5.31",
+        None,
+        ("/local/agy", "acp"),
+        "/bin",
+        login=(str(theirs / ".gemini/settings.json"),),
+    )
+    named = harnesses.login(google)
+    assert "~/Library/Keychains/" in named
+    assert "~/.gemini/antigravity-cli/antigravity-oauth-token" in named
+    assert str(theirs / ".gemini/settings.json") in named
+    _, writable = harnesses.reach(google)
+    assert theirs / "Library/Keychains" in writable
+    logins.keep("antigravity", named)
+    assert logins.places("antigravity", named) == {
+        theirs / ".gemini": logins.folder("antigravity") / ".gemini"
+    }
+    harnesses.home(ours, isolation.Fence(theirs, (), writable), google)
+    assert (ours / ".gemini").readlink() == logins.folder("antigravity") / ".gemini"
+    assert (ours / ".gemini/settings.json").read_text() == "outer\n"
+    assert (ours / ".gemini/antigravity-cli/antigravity-oauth-token").read_text() == "token\n"
+    assert not (ours / ".gemini/config").exists()
+    assert (ours / "Library/Keychains").readlink() == theirs / "Library/Keychains"
+
+
+def test_initialize_advertises_terminal_auth_only_when_requested():
+    turn = acp_client.initialize("1.0")
+    assert "auth" not in turn["clientCapabilities"]
+    signing = acp_client.initialize("1.0", terminal_auth=True)
+    assert signing["clientCapabilities"]["auth"] == {"terminal": True}
 
 
 def test_a_logins_copy_and_its_persons_file_each_take_the_others_newer(tmp_path, monkeypatch):

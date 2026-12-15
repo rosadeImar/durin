@@ -152,3 +152,36 @@ def test_harness_add_as_its_person_writes_it_checks_it_in_its_agents_sandbox(mon
         "login": ["~/.mine/"],
         "fence": sandboxes.fence,
     }
+
+
+def test_harness_add_with_sign_in_adds_first_then_signs_in_and_checks(monkeypatch):
+    """`harness add WORD --sign-in WAY` adds WORD first (so it works for a harness not added yet
+    or with a new `-- COMMAND`), signs in the added harness, and then checks it in its sandbox."""
+    order = []
+
+    def add(word, command, **given):
+        order.append(("add", word, command))
+        return harnesses.Harness(
+            "antigravity", "Antigravity ACP Server", "1", None, tuple(command), ""
+        ), (harnesses.Checked("it is not signed in", signed_out=True))
+
+    def sign_in(word, way, *, fence=None):
+        order.append(("sign_in", word, way, fence))
+
+    def checked(harness):
+        order.append(("checked", harness.word))
+        return harnesses.Checked(None, name=harness.name, version=harness.version)
+
+    monkeypatch.setattr(harnesses, "add", add)
+    monkeypatch.setattr(harnesses, "sign_in", sign_in)
+    monkeypatch.setattr(sandboxes, "checked", checked)
+    with pytest.raises(SystemExit) as ended:
+        cli.main(
+            ["harness", "add", "antigravity", "--sign-in", "oauth-personal", "--", "agy", "acp"]
+        )
+    assert ended.value.code == 0
+    assert order == [
+        ("add", "antigravity", ["agy", "acp"]),
+        ("sign_in", "antigravity", "oauth-personal", sandboxes.fence),
+        ("checked", "antigravity"),
+    ]

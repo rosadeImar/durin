@@ -176,8 +176,8 @@ class Harness:
     """One harness of this computer, as ``harness.json`` holds it: the ``word`` it was added by, the
     ``name`` and ``version`` it says of itself, where it came from (``id``, the registry's, None for
     a command of the person's own), the command that starts its ACP (``start``) with the variables
-    the registry gives it (``env``), the ``path`` of the shell that added it, and its ``login`` as
-    its person declared it, in its facts' place (``login``), which its file holds only where they
+    the registry gives it (``env``), the ``path`` of the shell that added it, and any ``login``
+    its person declared beside its facts' (``login``), which its file holds only where they
     did."""
 
     word: str
@@ -226,12 +226,13 @@ def added() -> tuple[Harness, ...]:
 
 def login(harness: Harness) -> tuple[str, ...] | None:
     """Where ``harness``'s login is in its person's home, each a file or, ending in ``/``, a
-    folder: as its person declared it as they added it, else as its facts say; None where neither
-    says."""
-    if harness.login is not None:
-        return harness.login
+    folder: its facts' where we hold them, with any its person declared beside them; None where
+    neither says."""
     held = harness.facts
-    return None if held is None else held.login
+    known = () if held is None or held.login is None else held.login
+    declared = () if harness.login is None else harness.login
+    combined = tuple(dict.fromkeys((*known, *declared)))
+    return combined or None
 
 
 def kept() -> None:
@@ -570,7 +571,11 @@ def _opening(
         connection = acp_client._Connection(process, quiet=True)
         said: dict[str, Any] = {}
         try:
-            said = dict(connection.call("initialize", acp_client.initialize(__version__)))
+            said = dict(
+                connection.call(
+                    "initialize", acp_client.initialize(__version__, terminal_auth=True)
+                )
+            )
             return _opened(connection, said, empty, held)
         except acp_client._Refused as refused:
             return _answered(said, f"it refuses: {refused}", refused.error.get("code") == -32000)
@@ -879,13 +884,14 @@ UNKNOWN = (
 )
 
 
-def sign_in(word: str, way: str, name: str | None = None) -> None:
+def sign_in(word: str, way: str, name: str | None = None, *, fence: Fenced | None = None) -> None:
     """The harness ``word`` signed in by one of its own ways (``Checked.sign_in``), as ACP has it:
     asked of it, which opens its person's browser, or, for a way of its terminal's, run in this
     one; on its account ``name`` where given, else, where its person declared no login of theirs,
     in its own login's folder (``DEFAULT``), made where it is not there and gone again where it
-    does not sign in; that folder its home, so that it writes that login there as it writes its
-    person's in theirs."""
+    does not sign in; that folder its home, within ``fence`` where given, so that it writes that
+    login there and never into its person's home or Keychain, which its sandboxed agents do not
+    reach."""
     harness = named_by(word)
     if harness is None:
         raise Refused(f"no harness {word} is added here: add it first")
@@ -894,7 +900,7 @@ def sign_in(word: str, way: str, name: str | None = None) -> None:
     if made:
         folder.mkdir(mode=0o700, parents=True)
     try:
-        _signing_in(harness, way, account(harness, name))
+        _signing_in(harness, way, account(harness, name), fence)
     except BaseException:
         if made:
             shutil.rmtree(folder, ignore_errors=True)
@@ -917,21 +923,31 @@ def _signing(harness: Harness, on: logins.Account | None) -> dict[str, str]:
     return environment
 
 
-def _signing_in(harness: Harness, way: str, on: logins.Account | None) -> None:
+def _signing_in(
+    harness: Harness, way: str, on: logins.Account | None, fence: Fenced | None = None
+) -> None:
     """``harness`` signed in by ``way`` on the account ``on``, or its person's login: what it
     prints on its stderr (a link to open, where no browser opens) shown as it comes, and on WSL a
-    link it opens opened in Windows' browser (``_opener``)."""
+    link it opens opened in Windows' browser (``_opener``). On an account, run within ``fence``
+    where given so that it writes that login into the account's folder alone."""
     word = harness.word
     environment = _signing(harness, on)
     with tempfile.TemporaryDirectory(prefix="durin-sign-in-") as opening:
-        if _opener(Path(opening), environment["PATH"]):
-            environment["PATH"] = f"{opening}{os.pathsep}{environment['PATH']}"
+        folder = Path(opening)
+        if _opener(folder, environment["PATH"]):
+            environment["PATH"] = f"{folder}{os.pathsep}{environment['PATH']}"
+        bounded = None if on is None or fence is None else fence(harness, (folder,), account=on)
         process = subprocess.Popen(
-            harness.start, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment
+            isolation.fenced(harness.start, bounded),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=environment,
         )
         connection = acp_client._Connection(process)
         try:
-            said = connection.call("initialize", acp_client.initialize(__version__))
+            said = connection.call(
+                "initialize", acp_client.initialize(__version__, terminal_auth=True)
+            )
             ways = {each["id"]: each for each in said.get("authMethods") or ()}
             if way not in ways:
                 raise Refused(f"{word} signs in by {', '.join(ways) or 'its own command alone'}")
@@ -945,7 +961,8 @@ def _signing_in(harness: Harness, way: str, on: logins.Account | None) -> None:
         finally:
             acp_client._end(process)
         given = {**environment, **(ways[way].get("env") or {})}
-        subprocess.run([*harness.start, *(ways[way].get("args") or ())], env=given, check=True)
+        command = [*harness.start, *(ways[way].get("args") or ())]
+        subprocess.run(isolation.fenced(command, bounded), env=given, check=True)
 
 
 # Where Linux says which kernel it runs on: Windows' (WSL) names Microsoft.
@@ -1108,9 +1125,11 @@ def sign_in_headless(
     read_input: Callable[[], str | None] | None = None,
     timeout: float = 300.0,
     cancel: threading.Event | None = None,
+    fence: Fenced | None = None,
 ) -> None:
     """The harness ``word`` signed in by one of its own ways, as ``sign_in`` signs it in, on its
-    account ``name`` or its own login's folder, in that folder as its home, but with no person at
+    account ``name`` or its own login's folder, in that folder as its home, within ``fence`` where
+    given, but with no person at
     this computer's screen: each event said by ``emit``, a dict, as it comes. A link it opens is
     opened nowhere but said (``open_url``), each program it opens one with (``OPENERS``, and
     ``BROWSER``) laid in a folder first on its PATH; what it prints is said a line at a time
@@ -1134,7 +1153,9 @@ def sign_in_headless(
         if made:
             folder.mkdir(mode=0o700, parents=True)
         on = account(harness, name)
-        _headless(harness, way, on, said, read_input, time.monotonic() + timeout, timeout, cancel)
+        _headless(
+            harness, way, on, said, read_input, time.monotonic() + timeout, timeout, cancel, fence
+        )
         signed = True
     except Refused as refused:
         said.error(str(refused))
@@ -1156,6 +1177,7 @@ def _headless(
     deadline: float,
     timeout: float,
     cancel: threading.Event | None,
+    fence: Fenced | None = None,
 ) -> None:
     """``harness`` signed in by ``way`` on ``on`` with no screen (``sign_in_headless``); refused
     with why where it is not."""
@@ -1164,14 +1186,19 @@ def _headless(
         folder = Path(opening)
         environment["PATH"] = f"{folder}{os.pathsep}{environment['PATH']}"
         environment["BROWSER"] = str(_openers(folder))
+        bounded = None if on is None or fence is None else fence(harness, (folder,), account=on)
         looked = _Looked(folder / "opened", said)
-        process, printer = _printing(list(harness.start), environment, said, acp=True)
+        process, printer = _printing(
+            isolation.fenced(harness.start, bounded), environment, said, acp=True
+        )
         connection = acp_client._Connection(process, quiet=True)
         answered: queue.SimpleQueue[Any] = queue.SimpleQueue()
 
         def asked() -> None:
             try:
-                started = connection.call("initialize", acp_client.initialize(__version__))
+                started = connection.call(
+                    "initialize", acp_client.initialize(__version__, terminal_auth=True)
+                )
                 ways = {each["id"]: each for each in started.get("authMethods") or ()}
                 if way not in ways:
                     named = ", ".join(ways) or "its own command alone"
@@ -1205,7 +1232,7 @@ def _headless(
         # Its terminal's way: its own command, with the arguments and variables the way names.
         command = [*harness.start, *(terminal.get("args") or ())]
         given = {**environment, **(terminal.get("env") or {})}
-        process, printer = _printing(command, given, said, acp=False)
+        process, printer = _printing(isolation.fenced(command, bounded), given, said, acp=False)
         if read_input is not None:
             threading.Thread(target=_forwarded, args=(process, read_input), daemon=True).start()
         try:
