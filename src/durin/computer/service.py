@@ -36,6 +36,7 @@ import plistlib
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +64,10 @@ MEMORY = "80%"
 # What `launchctl bootstrap` ended with when the service was turned on from an agent's sandboxed
 # shell, where a terminal's worked.
 _SANDBOXED = 5
+# How long launchd may take to let a running service go once `launchctl bootout` has returned: until
+# its process ends, which launchd waits for 20 seconds (its ExitTimeOut) before it kills it. A
+# `bootstrap` before then ends 5 too, so that setup run again failed every other time.
+_GONE_SECONDS = 25
 
 
 def program() -> list[str]:
@@ -183,6 +188,13 @@ def _domain() -> str:
     return f"gui/{os.getuid()}"
 
 
+def _gone() -> None:
+    """Once launchd holds no service of ours, or ``_GONE_SECONDS`` have passed."""
+    deadline = time.monotonic() + _GONE_SECONDS
+    while _launchctl("print", f"{_domain()}/{LABEL}") == 0 and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
 def _systemctl(*words: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["systemctl", "--user", *words], check=check, capture_output=True, text=True
@@ -203,6 +215,7 @@ def on(argv: list[str]) -> None:
         LOG.expanduser().parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(plistlib.dumps(agent(argv, start)))
         _launchctl("bootout", f"{_domain()}/{LABEL}")
+        _gone()
         if (code := _launchctl("bootstrap", _domain(), str(path))) != 0:
             # A file launchd did not take would read as on.
             path.unlink()

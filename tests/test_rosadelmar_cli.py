@@ -666,7 +666,8 @@ def test_setup_adds_every_agent_installed_here_on_a_computer_it_paired(
     assert setup(0) == [
         "rosadelmar: codex: added",
         "rosadelmar: claude-code: added",
-        "rosadelmar: next: start a new session of your agent and ask it to start a run",
+        f"rosadelmar: next: start a run on {rosadelmar.SITE}, or ask a new session of your agent, "
+        "which has rosadelmar's tools, to start one",
     ]
     assert added == [("codex", "mcp"), ("claude-code", "mcp")]
     assert setup(13) == [
@@ -718,8 +719,8 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     removing it, removes rosadelmar from each agent installed here by the agent's own command
     (Claude Code's saying there is none is nothing to remove), removes Git's lines for our Git host
     from the global Git configuration (and none of the person's), and removes the releases, the
-    links of ours to them (and no file of the person's); `--all` also the runs' folders and
-    durin's."""
+    links of ours to them (and no file of the person's) and the line the install put on their
+    PATH (and no other line of their shell's); `--all` also the runs' folders and durin's."""
     from durin.computer import service
     from durin.rosadelmar import git, pair, release, site
 
@@ -736,6 +737,8 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     (bin / "theirs").write_text("mine")
     key.write_text("k")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("ZDOTDIR", raising=False)
+    (home / ".zshrc").write_text(f"alias ll='ls -l'\n{release.PATH_LINE}\n")
     monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     gitconfig = home / ".gitconfig"
@@ -777,6 +780,7 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     monkeypatch.setattr(rosadelmar.subprocess, "run", ran)
     assert rosadelmar.uninstall(["--all"]) == 0
     assert gitconfig.read_text() == "[user]\n\tname = person\n"
+    assert (home / ".zshrc").read_text() == "alias ll='ls -l'\n"
     assert done == [
         "off",
         ("revoked", True, {"action": "revoke"}),

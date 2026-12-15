@@ -858,7 +858,12 @@ def joined(served: bool, as_json: bool) -> None:
         "`rosadelmar computer setup` adds it once one is"
     ]
     if served:
-        lines.append("next: start a new session of your agent and ask it to start a run")
+        # Where a run starts: the website, which shows how in its own words and may change them (a
+        # section to copy from, then its chat), and the person's agent, which has our tools.
+        lines.append(
+            f"next: start a run on {SITE}, or ask a new session of your agent, which has "
+            "rosadelmar's tools, to start one"
+        )
     for line in lines:
         if as_json:
             print(json.dumps({"event": "step", "step": "connect", "said": line}), flush=True)
@@ -871,7 +876,8 @@ def uninstall(argv: list[str]) -> int:
     site, as the key itself asks (the `computer` tool's `revoke` with no id), and removed, so that a
     copy of it opens nothing; rosadelmar removed from each agent installed here, which would
     otherwise start a command that is gone; Git's credential helper for our Git host removed from
-    the global Git configuration; and the releases and the links of ours to them. With `--all`,
+    the global Git configuration; the releases and the links of ours to them; and the line the
+    install wrote that puts their folder on the PATH (``release.PATH_LINE``). With `--all`,
     also what durin kept for its runs and labs: its runs' folders and cache, and durin's own folder
     of its key and setups. Each step that fails is said, and the next goes on."""
     from durin.computer import service
@@ -910,6 +916,13 @@ def uninstall(argv: list[str]) -> int:
         )
     for named in release.links(release.BIN, release.ROOT):
         step(f"{shown_path(named)}, removed", named.unlink)
+    for file in release.profiles(os.environ).values():
+        if file.is_file() and release.PATH_LINE in file.read_text().splitlines():
+            step(
+                f"the line putting {shown_path(release.BIN)} on your PATH, removed from "
+                f"{shown_path(file)}",
+                lambda file=file: release.unpathed(file),
+            )
     if release.ROOT.exists():
         step(f"{shown_path(release.ROOT)}, removed", lambda: shutil.rmtree(release.ROOT))
     if argv == ["--all"]:

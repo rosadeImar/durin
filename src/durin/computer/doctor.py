@@ -37,6 +37,7 @@ object, ``{"ok", "failed": null | {"check", "code", "action", "reason"}, "checks
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 import traceback
 from dataclasses import dataclass, field
@@ -224,6 +225,16 @@ def stood(harness: harnesses.Harness, said: harnesses.Checked, account: str | No
             f"sign in: rosadelmar computer harness add {harness.word}{on} --sign-in {way} ({words})"
             for way, words in said.sign_in
         ]
+        # One fetched from the registry, where its person's own program is installed too, which runs
+        # on the sign-in they gave it: a copy fetched may not reach it, as Antigravity's on a Mac,
+        # whose Keychain holds it, did not.
+        held = harness.facts
+        theirs = None if harness.id is None or held is None else harnesses.own(held)
+        if account is None and theirs is not None:
+            lines.append(
+                f"or run the {held.command} installed here, on its own sign-in: rosadelmar "
+                f"computer harness add {harness.word} -- {shlex.join(theirs)}"
+            )
         return "\n".join(lines)
     models = ", ".join(said.models) or "its own default"
     return f"works: {name}\nmodels: {models}"

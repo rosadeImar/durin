@@ -69,6 +69,10 @@ CURRENT = "current"
 # ``rosadelmar``, whose ``computer`` verbs are durin's.
 BIN = Path.home() / ".local/bin"
 SERVICES = frozenset({"durin"})
+# The line that puts ``BIN`` on its person's PATH, in the startup file their shell reads as each
+# terminal opens (``profile``): the lay writes it where ``BIN`` is not on the PATH it ran with
+# (``pathed``), and an uninstall removes it (``unpathed``).
+PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # rosadelmar'
 # Beside the releases: the service's launcher; the version on trial and how far the doctor got
 # before it, one line; the mark that the launcher served it; the versions set aside; and of those,
 # the ones whose trial never reached the relay.
@@ -260,6 +264,54 @@ def _swept(bin: Path, root: Path) -> None:
             named.unlink()
 
 
+def profiles(environ: Mapping[str, str]) -> dict[str, Path]:
+    """Each shell's startup file ``PATH_LINE`` may be written in, by the shell's name: zsh's, in
+    ``ZDOTDIR`` where it is set, and bash's."""
+    home = Path(environ["HOME"])
+    return {
+        "zsh": Path(environ.get("ZDOTDIR") or home) / ".zshrc",
+        "bash": home / ".bashrc",
+    }
+
+
+def profile(environ: Mapping[str, str], mac: bool = sys.platform == "darwin") -> Path | None:
+    """The startup file each terminal of its person's login shell (``SHELL``) reads: zsh's, and
+    bash's on Linux; None for another, and for bash on a Mac, whose terminals read the first of
+    three others."""
+    name = Path(environ.get("SHELL", "")).name
+    if name == "bash" and mac:
+        return None
+    return profiles(environ).get(name)
+
+
+def pathed(environ: Mapping[str, str], bin: Path = BIN) -> str | None:
+    """What a lay says of ``bin`` and its person's PATH: nothing where it is on the PATH of
+    ``environ``, or its line is in their shell's startup file already; else that the line is
+    written there, where there is one it may write; else to put it on their PATH themselves."""
+    if str(bin) in environ.get("PATH", "").split(os.pathsep):
+        return None
+    if (file := profile(environ)) is not None:
+        try:
+            text = file.read_text() if file.exists() else ""
+            if PATH_LINE in text.splitlines():
+                return None
+            with file.open("a") as out:
+                out.write(("\n" if text and not text.endswith("\n") else "") + PATH_LINE + "\n")
+            return (
+                f"rosadelmar: {bin} is put on your PATH in {file}: open a new terminal to run "
+                "rosadelmar by name"
+            )
+        except OSError:
+            pass
+    return f"rosadelmar: put {bin} on your PATH to run rosadelmar by name"
+
+
+def unpathed(file: Path) -> None:
+    """``PATH_LINE`` gone from ``file``, the rest of it as it was."""
+    lines = file.read_text().splitlines(keepends=True)
+    file.write_text("".join(line for line in lines if line.rstrip("\n") != PATH_LINE))
+
+
 def launcher(root: Path = ROOT) -> None:
     """The service's launcher written beside the releases under ``root``, whole."""
     _written(root / LAUNCHER, _LAUNCHER, 0o755)
@@ -407,6 +459,8 @@ def main(argv: list[str] | None = None) -> None:
             (ROOT / UNREACHED / version).unlink(missing_ok=True)
     for name in use(__version__):
         print(f"rosadelmar: {BIN / name} is a file of yours, left as it is", file=sys.stderr)
+    if (said := pathed(os.environ)) is not None:
+        print(said, file=sys.stderr)
     print(f"rosadelmar {__version__} is laid at {laid} and is the one this computer runs")
 
 
@@ -420,6 +474,7 @@ __all__ = [
     "CURRENT",
     "KEYS",
     "LAUNCHER",
+    "PATH_LINE",
     "PLATFORM",
     "PLATFORMS",
     "RELEASES",
@@ -437,9 +492,13 @@ __all__ = [
     "lay",
     "links",
     "main",
+    "pathed",
+    "profile",
+    "profiles",
     "signed",
     "statement",
     "trial",
+    "unpathed",
     "unreached",
     "use",
     "versions",

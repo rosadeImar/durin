@@ -8,12 +8,13 @@ shell that added it. ``add`` alone writes it, once the harness has answered (``c
 it, for one it fetched, lays the files at ``ROOT/WORD/VERSION``. What it fetches is what ACP's
 registry lists (``REGISTRY``), at the version it lists, when its person adds it and at no other
 time; an npm package runs on the one Node of ``NODE``. A command of the person's own is started
-where it is and renews itself.
+where it is, renews itself, and stays when its word is added again alone.
 
 What we know of a few of them is data, ``src/durin/harness/facts/WORD.toml`` (``Facts``), found by
 the registry's id a harness was added by, else by the name it says of itself, which its vendor may
 change: above all what keeps its person's own settings and connected accounts out of a lab, which
-is granted everything it asks. One with no facts is added only with ``--yes``.
+is granted everything it asks. One with no facts is added only with ``--yes``, which holds while
+it is added: added again, as ``--sign-in`` does, it is not asked again.
 
 A harness's login is its person's own, in their home, which its labs hold a copy of where its
 facts or its person say what it is (``login``); or, once Durin signed it in (``sign_in``), a folder
@@ -782,15 +783,21 @@ def add(
 ) -> tuple[Harness, Checked]:
     """The harness ``word`` added, or renewed, with what it said as it started (``check``) on its
     own login (``account``) within the fence ``fence`` gives its agents there, so that it starts as
-    they do, on none of its person's settings: by its person's own ``command``, else as ACP's
-    registry lists it, on the ``login`` its person declares, each file or folder (ending in ``/``)
-    of their home, else the one they declared before, else its facts'. One that cannot run a lab is
-    refused, and so is one we hold no facts of without ``yes``; the one added before stays where it
-    is not replaced. One that is only signed out is kept, saying so."""
+    they do, on none of its person's settings: by its person's own ``command``, or the one it was
+    added by before, else as ACP's registry lists it, on the ``login`` its person declares, each
+    file or folder (ending in ``/``) of their home, else the one they declared before, else its
+    facts'. One that cannot run a lab is refused, and so is one we hold no facts of without
+    ``yes``, now or for the one added before by its word, which was one too; the one added before
+    stays where it is not replaced. One that is only signed out is kept, saying so."""
     root = ROOT.expanduser()
     path = os.environ.get("PATH", os.defpath)
     identity, laid, environment = None, None, {}
     before = named_by(word)
+    # Added again by its word alone, as --login and --sign-in add it, one added by its person's own
+    # command is renewed on it: the registry's copy in its place had none of the sign-in its own
+    # program held (Antigravity, Durin 2.3.3, 15 December 2026).
+    if not command and before is not None and before.id is None:
+        command = before.start
     if command:
         if not _WORD.fullmatch(word):
             raise Refused(f"{word!r} is no word: give one of small letters, digits, - and .")
@@ -821,7 +828,8 @@ def add(
     try:
         if said.why is not None and not said.signed_out:
             raise Refused(f"{word} cannot run an agent here: {said.why}")
-        if harness.facts is None and not yes:
+        # A yes its person gave the one added before by its word, which we held no facts of, holds.
+        if harness.facts is None and not (yes or (before is not None and before.facts is None)):
             raise Refused(UNKNOWN.format(word=word))
     except Refused:
         if laid is not None and (before is None or not _under(before, laid)):
@@ -1350,12 +1358,20 @@ def installed(fence: Fenced) -> list[Harness]:
     found = []
     here = {each.word for each in added()}
     for held in known():
-        where = None if held.command is None else adapter.where(held.command)
-        if held.word in here or where is None:
+        command = own(held)
+        if held.word in here or command is None:
             continue
         with contextlib.suppress(Refused):
-            found.append(add(held.word, (where, *held.serve), fence=fence)[0])
+            found.append(add(held.word, command, fence=fence)[0])
     return found
+
+
+def own(held: Facts) -> tuple[str, ...] | None:
+    """The command that starts the ACP of the harness ``held`` is of as its person installed it:
+    its own ``command`` where this computer has it (``adapter.where``), with ``serve``; None
+    where it has none."""
+    where = None if held.command is None else adapter.where(held.command)
+    return None if where is None else (where, *held.serve)
 
 
 def chat(environ: Mapping[str, str]) -> str | None:

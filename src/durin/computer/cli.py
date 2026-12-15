@@ -461,11 +461,11 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
         description="The programs your agents run on here, each one that speaks the Agent Client "
         "Protocol (ACP). With nothing: each as it stands, with its models. `add claude` fetches "
         "one from ACP's registry; `add hermes -- hermes acp` adds one installed here already, by "
-        "its own command; adding one again renews it. `add codex --account work --sign-in WAY` "
-        "adds another account of an added harness, signed in in a folder of its own, which its "
-        "agents go on on as another's plan's limit is reached; `remove codex --account work` "
-        "removes it. `sign-in codex WAY --headless` signs an added one in with no screen here, "
-        "each step a JSON line.",
+        "its own command; adding one again renews it, by its own command where it was added by "
+        "one. `add codex --account work --sign-in WAY` adds another account of an added harness, "
+        "signed in in a folder of its own, which its agents go on on as another's plan's limit is "
+        "reached; `remove codex --account work` removes it. `sign-in codex WAY --headless` signs "
+        "an added one in with no screen here, each step a JSON line.",
     )
     has.add_argument("act", nargs="?", choices=["add", "remove", "sign-in"])
     has.add_argument("word", nargs="?", help="its word: claude, codex, cursor, opencode, any other")
