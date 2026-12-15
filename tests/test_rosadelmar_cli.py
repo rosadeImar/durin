@@ -666,8 +666,8 @@ def test_setup_adds_every_agent_installed_here_on_a_computer_it_paired(
     assert setup(0) == [
         "rosadelmar: codex: added",
         "rosadelmar: claude-code: added",
-        f"rosadelmar: next: copy a sentence from Start a run on {rosadelmar.SITE}, and paste it "
-        "into a new session of your agent, which has rosadelmar's tools",
+        f"rosadelmar: next: start a run on {rosadelmar.SITE}, or ask a new session of your agent, "
+        "which has rosadelmar's tools, to start one",
     ]
     assert added == [("codex", "mcp"), ("claude-code", "mcp")]
     assert setup(13) == [

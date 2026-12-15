@@ -858,10 +858,11 @@ def joined(served: bool, as_json: bool) -> None:
         "`rosadelmar computer setup` adds it once one is"
     ]
     if served:
-        # What to ask is the website's: its Home's Start a run has the sentence for the team's task.
+        # Where a run starts: the website, which shows how in its own words and may change them (a
+        # section to copy from, then its chat), and the person's agent, which has our tools.
         lines.append(
-            f"next: copy a sentence from Start a run on {SITE}, and paste it into a new session of "
-            "your agent, which has rosadelmar's tools"
+            f"next: start a run on {SITE}, or ask a new session of your agent, which has "
+            "rosadelmar's tools, to start one"
         )
     for line in lines:
         if as_json:
