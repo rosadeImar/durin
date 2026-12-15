@@ -46,6 +46,7 @@ SCORE, FIRST = "oom_score_adj", 1000
 # A Mac's sandbox, and what a fenced process writes beside its fence's own: the system's devices and
 # temporary folders, by the names the sandbox sees.
 SANDBOX = "/usr/bin/sandbox-exec"
+SECURITY = "/usr/bin/security"
 SYSTEM_WRITES = ("/dev", "/private/var/folders", "/private/tmp")
 # Linux's fence: this file as a program, its word, and what a fenced process writes beside its
 # fence's own there: the system's devices, its processes' files (a shell marks itself what Linux
@@ -229,17 +230,22 @@ def _fence(words: Sequence[str]) -> NoReturn:
 def profile(fence: Fence) -> str:
     """The Mac sandbox's profile of ``fence``: everything allowed but reading in its home and
     writing anywhere; then reading what it names, and writing what it names writable and the
-    system's devices and temporary folders. Its paths are as the sandbox sees them, links
-    resolved."""
+    system's devices and temporary folders. Where its person's Keychains are not writable,
+    ``/usr/bin/security`` is refused too, so that a harness falls back to a file at once instead of
+    popping a Keychain dialog. Its paths are as the sandbox sees them, links resolved."""
+    home = fence.home.resolve()
+    keychains = home / "Library" / "Keychains"
     writable = [_filter(path) for path in fence.writable]
     readable = [_filter(path) for path in fence.readable] + writable
     lines = [
         "(version 1)",
         "(allow default)",
-        f"(deny file-read-data (subpath {_quoted(str(fence.home.resolve()))}))",
+        f"(deny file-read-data (subpath {_quoted(str(home))}))",
         '(deny file-write* (subpath "/"))',
         f"(allow file-write* {' '.join(f'(subpath {_quoted(each)})' for each in SYSTEM_WRITES)})",
     ]
+    if not any(keychains.is_relative_to(path.resolve()) for path in fence.writable):
+        lines.append(f"(deny process-exec (literal {_quoted(SECURITY)}))")
     lines += [f"(allow file-read-data {' '.join(readable)})"] if readable else []
     lines += [f"(allow file-write* {' '.join(writable)})"] if writable else []
     return "\n".join(lines) + "\n"

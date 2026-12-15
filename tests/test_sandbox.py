@@ -40,6 +40,11 @@ def test_a_fence_reads_only_what_it_names_of_its_home_and_writes_only_what_it_ma
     assert reads.startswith("(allow file-read-data ") and writes.startswith("(allow file-write* ")
     assert f'(subpath "{tools}")' in reads and f'(subpath "{tools}")' not in writes
     assert f'(subpath "{run}")' in reads and f'(subpath "{run}")' in writes
+    assert '(deny process-exec (literal "/usr/bin/security"))' in profile
+    keychains = home / "Library/Keychains"
+    keychains.mkdir(parents=True)
+    with_keychains = isolation.profile(Fence(home=home, readable=(tools,), writable=(keychains,)))
+    assert '(deny process-exec (literal "/usr/bin/security"))' not in with_keychains
 
 
 def test_an_agent_is_fenced_unless_its_person_turned_it_off_or_its_login_is_unknown(
