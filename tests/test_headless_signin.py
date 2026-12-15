@@ -272,7 +272,7 @@ def test_a_devices_code_is_read_as_its_vendors_print_it(line, code):
 
 
 def test_the_command_says_each_event_as_a_json_line_and_gives_its_stdin_to_the_harness(
-    signing, monkeypatch, capsys
+    signing, monkeypatch, capsys, sandbox
 ):
     """``durin harness sign-in WORD WAY --headless`` says each event as one JSON line on stdout,
     gives each line of its stdin to a terminal's way, and exits 0 once signed in, else 1."""

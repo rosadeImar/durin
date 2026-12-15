@@ -206,6 +206,48 @@ def test_a_harness_durin_signs_in_runs_on_a_folder_of_durins_own_whatever_its_fi
     assert harnesses.account(declared, None) is None
 
 
+def test_signing_in_an_account_runs_within_its_fence_and_its_persons_login_does_not(
+    person, tmp_path, monkeypatch
+):
+    """Signing in a Durin-owned account (``default`` or a named ``--account``) runs inside the
+    account's own fence—allowing the account folder and blocking the person's home and Keychain—so
+    that credentials land in the account folder where its sandboxed agents reach them. Signing in
+    on the person's own home login (``--login`` declared) stays unfenced."""
+    from durin.session import isolation
+
+    monkeypatch.setattr(sandbox, "MADE", (sys.platform,))
+    monkeypatch.setattr(isolation, "landlock", lambda: isolation.LANDLOCK_LEAST)
+    program = tmp_path / "signing.py"
+    program.write_text(SIGNING)
+    _added("codex", CODEX, monkeypatch)
+    codex = dataclasses.replace(harnesses.named_by("codex"), start=(sys.executable, str(program)))
+    monkeypatch.setattr(harnesses, "named_by", lambda word: codex)
+    seen: list[isolation.Fence | None] = []
+    real_fenced = isolation.fenced
+
+    def spied(command, fence):
+        seen.append(fence)
+        return real_fenced(command, None)
+
+    monkeypatch.setattr(isolation, "fenced", spied)
+    work = harnesses.add_account("codex", "work")
+    harnesses.sign_in("codex", "web", "work", fence=sandbox.fence)
+    events: list[dict] = []
+    harnesses.sign_in_headless("codex", "web", "work", emit=events.append, fence=sandbox.fence)
+    assert events[-1] == {"event": "signed_in"}
+    assert len(seen) == 2
+    for fence in seen:
+        assert fence is not None
+        assert work.folder in fence.writable
+        assert person / "Library/Keychains" not in fence.writable
+    # A harness whose person declared --login signs into their home unfenced.
+    declared = dataclasses.replace(codex, login=(str(person / ".codex/auth.json"),))
+    monkeypatch.setattr(harnesses, "named_by", lambda word: declared)
+    seen.clear()
+    harnesses.sign_in("codex", "web", fence=sandbox.fence)
+    assert seen == [None]
+
+
 def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from_its_thread(
     tmp_path, monkeypatch
 ):

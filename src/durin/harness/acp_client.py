@@ -129,15 +129,18 @@ class _Refused(Exception):
         self.error = error
 
 
-def initialize(version: str) -> dict[str, Any]:
+def initialize(version: str, *, terminal_auth: bool = False) -> dict[str, Any]:
     """What a client of ours says first: the protocol, with no file system and no terminal of its
-    own, and who it is."""
+    own, and who it is; with ``terminal_auth``, that it can run a sign-in way of its terminal's."""
+    capabilities: dict[str, Any] = {
+        "fs": {"readTextFile": False, "writeTextFile": False},
+        "terminal": False,
+    }
+    if terminal_auth:
+        capabilities["auth"] = {"terminal": True}
     return {
         "protocolVersion": PROTOCOL,
-        "clientCapabilities": {
-            "fs": {"readTextFile": False, "writeTextFile": False},
-            "terminal": False,
-        },
+        "clientCapabilities": capabilities,
         "clientInfo": {"name": "durin", "version": version},
     }
 

@@ -26,7 +26,7 @@ import pytest
 from support import scripted_harness
 from support import scripted_messages_server as messages
 
-from durin.computer import host
+from durin.computer import host, sandbox
 from durin.harness import harnesses
 from durin.session import isolation, mask, session_program, threads
 
@@ -388,7 +388,8 @@ def test_a_computer_signs_a_harness_in_as_the_relay_asks_one_at_a_time_of_each_l
     time, saying so of another asked meanwhile."""
     given: list[tuple] = []
 
-    def signing(word, way, name, *, emit, read_input, timeout, cancel):
+    def signing(word, way, name, *, emit, read_input, timeout, cancel, fence=None):
+        assert fence is sandbox.fence
         given.append((word, way, name))
         emit({"event": "device_code", "url": "https://fake.example/device", "code": "ABCD-EFGH"})
         emit({"event": "prompt", "text": "Paste the code:"})

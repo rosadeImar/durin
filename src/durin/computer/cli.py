@@ -175,8 +175,6 @@ def harness(arguments: argparse.Namespace) -> int:
         print(f"rosadelmar: {arguments.word} is removed", flush=True)
         return 0
     if arguments.act == "add":
-        if arguments.sign_in is not None:
-            harnesses.sign_in(arguments.word, arguments.sign_in)
         added, said = harnesses.add(
             arguments.word,
             arguments.command,
@@ -184,6 +182,9 @@ def harness(arguments: argparse.Namespace) -> int:
             login=arguments.login,
             fence=sandbox.fence,
         )
+        if arguments.sign_in is not None:
+            harnesses.sign_in(added.word, arguments.sign_in, fence=sandbox.fence)
+            said = sandbox.checked(added)
         print(f"rosadelmar: {added.word} is added\n{doctor.stood(added, said)}", flush=True)
         return 0 if said.why is None else doctor.UNRUNNABLE
     here = [
@@ -216,7 +217,7 @@ def signed_in(arguments: argparse.Namespace) -> int:
         raise ValueError("sign-in takes its harness's word and one way: sign-in WORD WAY")
     way = arguments.command[0]
     if not arguments.headless:
-        harnesses.sign_in(arguments.word, way, arguments.account)
+        harnesses.sign_in(arguments.word, way, arguments.account, fence=sandbox.fence)
         print(f"rosadelmar: {arguments.word} is signed in by {way}", flush=True)
         return 0
     last: list[str] = []
@@ -229,7 +230,14 @@ def signed_in(arguments: argparse.Namespace) -> int:
         line = sys.stdin.readline()
         return None if line == "" else line.rstrip("\r\n")
 
-    harnesses.sign_in_headless(arguments.word, way, arguments.account, emit=said, read_input=pasted)
+    harnesses.sign_in_headless(
+        arguments.word,
+        way,
+        arguments.account,
+        emit=said,
+        read_input=pasted,
+        fence=sandbox.fence,
+    )
     return 0 if last == ["signed_in"] else 1
 
 
@@ -248,7 +256,7 @@ def _account(arguments: argparse.Namespace) -> int:
         raise ValueError("an account is its harness's: add the harness first, then its account")
     account = harnesses.add_account(word, name, arguments.folder)
     if arguments.sign_in is not None:
-        harnesses.sign_in(word, arguments.sign_in, name)
+        harnesses.sign_in(word, arguments.sign_in, name, fence=sandbox.fence)
     harness = harnesses.named_by(word)
     assert harness is not None
     said = sandbox.checked(harness, name)

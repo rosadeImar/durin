@@ -3,6 +3,27 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.1
+
+- **Antigravity and multi-account sign-in work cleanly in the macOS sandbox.**
+  - Declared `--login` paths now add to Durin's known login facts rather than replacing them, so
+    harnesses that received updated facts (including Antigravity 1.5.31's Keychain,
+    `~/.gemini/antigravity-unified-session`, and `~/.gemini/antigravity-cli/acp-auth-state.json`)
+    work automatically after updating without removing and re-adding.
+  - Signing in a Durin-owned account (`default` or `--account NAME`) now runs inside the account's
+    own sandbox, with `/usr/bin/security` refused and a no-Keychain `security` shim on `PATH` when
+    Keychains are not writable. Antigravity, Claude Code, and Codex accounts save and refresh their
+    tokens strictly inside their account folders with no macOS Keychain dialog and without touching
+    your personal Keychain.
+  - `rosadelmar computer harness add WORD --sign-in WAY` adds or updates the harness before signing
+    in and re-checking, advertises ACP terminal auth during checks and sign-in, and skips the
+    personal-config hint on unsigned-in Codex accounts.
+- **Smoother macOS setup and local harness handling.**
+  - `rosadelmar computer setup` waits for `launchd` to release a stopped service before reloading it
+    and adds `~/.local/bin` to your shell profile once (cleaned up by `rosadelmar uninstall`).
+  - Setup discovers an installed `agy`, `--yes` holds across renewals, and renewing a harness added
+    by its own command keeps that command instead of replacing it with a registry copy.
+
 ## 2.6.0
 
 - **Headless harness sign-in for Brain Boxes and remote hosts (`durin harness sign-in WORD WAY [--account NAME] --headless`).**

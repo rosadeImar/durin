@@ -40,6 +40,32 @@ def test_a_fence_reads_only_what_it_names_of_its_home_and_writes_only_what_it_ma
     assert reads.startswith("(allow file-read-data ") and writes.startswith("(allow file-write* ")
     assert f'(subpath "{tools}")' in reads and f'(subpath "{tools}")' not in writes
     assert f'(subpath "{run}")' in reads and f'(subpath "{run}")' in writes
+    assert '(deny process-exec (literal "/usr/bin/security"))' in profile
+    keychains = home / "Library/Keychains"
+    keychains.mkdir(parents=True)
+    with_keychains = isolation.profile(Fence(home=home, readable=(tools,), writable=(keychains,)))
+    assert '(deny process-exec (literal "/usr/bin/security"))' not in with_keychains
+
+
+def test_a_mac_fence_without_keychains_puts_the_no_keychain_security_shim_first_on_path(
+    tmp_path, monkeypatch
+):
+    """On a Mac without Keychain access, ``isolation.fenced`` prepends ``NO_KEYCHAIN`` to PATH so
+    tools that run ``security`` by name (Claude Code) see exit 44 on finds and exit 1 on writes
+    and fall back to plaintext files, while ``/usr/bin/security`` remains blocked by the profile."""
+    home = tmp_path / "home"
+    account, keychains = home / "accounts/claude/work", home / "Library/Keychains"
+    for folder in (account, keychains):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    without = isolation.fenced(["/bin/true"], Fence(home=home, readable=(), writable=(account,)))
+    assert str(isolation.NO_KEYCHAIN) in without
+    with_kc = isolation.fenced(["/bin/true"], Fence(home=home, readable=(), writable=(keychains,)))
+    assert with_kc[-1] == "/bin/true" and str(isolation.NO_KEYCHAIN) not in with_kc
+    # The shim itself exits 44 on find-* and 1 on writes.
+    shim = str(isolation.NO_KEYCHAIN / "security")
+    assert subprocess.run([shim, "find-generic-password", "-s", "x"]).returncode == 44
+    assert subprocess.run([shim, "add-generic-password", "-s", "x"]).returncode == 1
 
 
 def test_an_agent_is_fenced_unless_its_person_turned_it_off_or_its_login_is_unknown(
@@ -152,3 +178,36 @@ def test_harness_add_as_its_person_writes_it_checks_it_in_its_agents_sandbox(mon
         "login": ["~/.mine/"],
         "fence": sandboxes.fence,
     }
+
+
+def test_harness_add_with_sign_in_adds_first_then_signs_in_and_checks(monkeypatch):
+    """`harness add WORD --sign-in WAY` adds WORD first (so it works for a harness not added yet
+    or with a new `-- COMMAND`), signs in the added harness, and then checks it in its sandbox."""
+    order = []
+
+    def add(word, command, **given):
+        order.append(("add", word, command))
+        return harnesses.Harness(
+            "antigravity", "Antigravity ACP Server", "1", None, tuple(command), ""
+        ), (harnesses.Checked("it is not signed in", signed_out=True))
+
+    def sign_in(word, way, *, fence=None):
+        order.append(("sign_in", word, way, fence))
+
+    def checked(harness):
+        order.append(("checked", harness.word))
+        return harnesses.Checked(None, name=harness.name, version=harness.version)
+
+    monkeypatch.setattr(harnesses, "add", add)
+    monkeypatch.setattr(harnesses, "sign_in", sign_in)
+    monkeypatch.setattr(sandboxes, "checked", checked)
+    with pytest.raises(SystemExit) as ended:
+        cli.main(
+            ["harness", "add", "antigravity", "--sign-in", "oauth-personal", "--", "agy", "acp"]
+        )
+    assert ended.value.code == 0
+    assert order == [
+        ("add", "antigravity", ["agy", "acp"]),
+        ("sign_in", "antigravity", "oauth-personal", sandboxes.fence),
+        ("checked", "antigravity"),
+    ]
