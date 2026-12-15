@@ -138,6 +138,23 @@ def test_releases_lie_side_by_side_and_current_names_the_one_used(tmp_path):
     assert release.lay(root / "current", "0.3.1", root) == second and second.is_dir()
 
 
+def test_a_lay_puts_the_persons_command_on_their_path_once_where_it_is_not(tmp_path):
+    """Where ``~/.local/bin`` is not on the PATH the install ran with, the lay writes the line that
+    puts it there at the end of the startup file of its person's shell, once, and says so; where
+    it is on it, or the shell is one whose file it does not know, it writes nothing, and the latter
+    is told to put it there themselves."""
+    home, bin = tmp_path, tmp_path / ".local/bin"
+    zshrc = home / ".zshrc"
+    zshrc.write_text("alias ll='ls -l'")
+    environ = {"HOME": str(home), "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin"}
+    assert "is put on your PATH in" in release.pathed(environ, bin)
+    assert release.pathed(environ, bin) is None
+    assert zshrc.read_text() == f"alias ll='ls -l'\n{release.PATH_LINE}\n"
+    assert release.pathed({**environ, "PATH": f"{bin}:/usr/bin"}, bin) is None
+    told = release.pathed({**environ, "SHELL": "/usr/bin/fish"}, bin)
+    assert told == f"rosadelmar: put {bin} on your PATH to run rosadelmar by name"
+
+
 def test_the_service_launcher_serves_a_version_on_trial_once_and_one_kept_from_then_on(tmp_path):
     """The service runs the releases' launcher, which `--lay` alone writes: it serves the version in
     use, naming its releases' folder to it; a version on trial it serves once, and one that ended

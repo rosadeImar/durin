@@ -31,7 +31,9 @@
 # It extracts the release in a folder of its own inside ~/.local/share/durin and runs the release's
 # own Python to lay itself there (`python -m durin.rosadelmar.release --lay`): each version in its
 # own folder, `current` linking the one this computer runs, and each command linked from
-# ~/.local/bin through it.
+# ~/.local/bin through it, which it puts on the PATH of each terminal opened from then on where it
+# is not on its own, by a line of the shell's startup file (~/.zshrc, or ~/.bashrc on Linux) that
+# `rosadelmar uninstall` removes.
 #
 # The website is https://app.rosadelmar.com unless --site or ROSADELMAR_SITE names another (a
 # staging page), which its setup is given too. The body is one function called on the last line,
@@ -137,12 +139,9 @@ durin_install() {
     echo "install: removing the rosadelmar of before 2.0.0 first"
     ROSADELMAR_SITE=$site "$old" uninstall < /dev/null || true
   fi
+  # The person's command: rosadelmar, whose `computer` verbs are durin's, which the lay puts on
+  # their PATH where it is not, by a line of their shell's startup file.
   "$incoming/durin/python/bin/python3" -I -m durin.rosadelmar.release --lay
-  # The person's command: rosadelmar, whose `computer` verbs are durin's.
-  case ":$PATH:" in
-    *":$HOME/.local/bin:"*) ;;
-    *) echo "install: put $HOME/.local/bin on your PATH to run rosadelmar by name" >&2 ;;
-  esac
   [ -z "$laid_only" ] || return 0
   # Setup reads nothing of stdin, which under `curl | sh` is this script: a pairing that needs its
   # person prints the link they approve at, and a sign-in that needs them reads their terminal

@@ -4,6 +4,11 @@
 word = "antigravity"
 names = ["Antigravity ACP Server", "antigravity-acp"]
 ids = ["antigravity-acp"]
+# Its own program as its person installs it, whose ACP `agy acp` starts: added by it where it is installed
+# (`durin.harness.harnesses.installed`), it runs on the sign-in its person gave it, which on a Mac is in their Keychain, where
+# the registry's copy did not reach it (Durin 2.3.3, 15 December 2026).
+command = "agy"
+serve = ["acp"]
 # The variable each command its agent runs holds.
 chat = "ANTIGRAVITY_AGENT"
 # No mode: its own (1.5.29 offers `default`, `accept-edits`, `auto` and `plan`, and none that runs every tool unasked, which

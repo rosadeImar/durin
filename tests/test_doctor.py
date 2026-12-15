@@ -108,6 +108,25 @@ def test_each_harness_says_whether_it_works_and_its_models_on_lines_of_its_own(
     assert "rosadelmar computer harness add claude" in report.failed["action"]
 
 
+def test_a_fetched_harness_blocked_where_its_own_program_is_installed_names_that_one(monkeypatch):
+    """Antigravity fetched from the registry stayed signed out on a Mac whose person had signed in
+    the `agy` they installed, which only `add antigravity -- agy acp` ran on (15 December 2026): a
+    harness fetched and blocked, where its own program is installed, says how to add that one."""
+    monkeypatch.setattr(harnesses.adapter, "where", lambda command: f"/opt/my bin/{command}")
+    start = ("/x/antigravity", "acp")
+    fetched = harnesses.Harness(
+        "antigravity", "Antigravity", "1.5.29", "antigravity-acp", start, ""
+    )
+    out = harnesses.Checked("it is not signed in", sign_in=(("google", "Google"),), signed_out=True)
+    said = doctor.stood(fetched, out).splitlines()
+    assert (
+        said[1] == "sign in: rosadelmar computer harness add antigravity --sign-in google (Google)"
+    )
+    assert said[2].endswith("rosadelmar computer harness add antigravity -- '/opt/my bin/agy' acp")
+    theirs = harnesses.Harness("antigravity", "Antigravity", "1.5.29", None, start, "")
+    assert len(doctor.stood(theirs, out).splitlines()) == 2
+
+
 @pytest.mark.parametrize(
     ("held", "refused"),
     [
@@ -307,6 +326,40 @@ def test_a_macs_agent_ends_in_error_only_where_its_host_did_not_ask_its_person(
     with pytest.raises(SystemExit) as end:
         service.main(["serve", "ROOT"])
     assert (end.value.code or 0) == agent_ended
+
+
+def test_a_macs_service_turned_on_while_it_runs_is_loaded_once_launchd_let_it_go(
+    monkeypatch, tmp_path
+):
+    """`launchctl bootout` returns before launchd lets a running service go, and a `bootstrap`
+    before then ends 5: so turning the service on again, as setup run again does, waits for it to
+    go, and is not refused every other time."""
+    durin = tmp_path / "durin"
+    durin.touch()
+    monkeypatch.setattr(service, "MAC", True)
+    monkeypatch.setattr(service, "program", lambda: [str(durin)])
+    monkeypatch.setattr(service, "AGENT", tmp_path / "agent.plist")
+    monkeypatch.setattr(service, "LOG", tmp_path / "durin.log")
+    monkeypatch.setattr(service.time, "sleep", lambda seconds: None)
+    held = {"loaded": True, "going": 0}
+
+    def launchctl(verb, *words):
+        if verb == "bootout":
+            held["going"] = 3
+        elif verb == "print":
+            held["going"] -= 1
+            held["loaded"] = held["going"] > 0
+            return 0 if held["loaded"] else 113
+        elif verb == "bootstrap":
+            if held["loaded"]:
+                return 5
+            held["loaded"] = True
+        return 0
+
+    monkeypatch.setattr(service, "_launchctl", launchctl)
+    service.on(["ROOT"])
+    service.on(["ROOT"])
+    assert held["loaded"] and (tmp_path / "agent.plist").is_file()
 
 
 def test_durin_gives_each_of_its_modules_verbs_its_own_words(monkeypatch):

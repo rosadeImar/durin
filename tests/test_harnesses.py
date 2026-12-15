@@ -131,12 +131,17 @@ def test_what_the_registry_lists_is_fetched_whole_and_started_and_a_failed_renew
 
 def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(scripted):
     """The customer's case: `add hermes -- hermes acp`. Its command is kept by its whole path, with
-    the PATH of the shell that added it, so that the service finds what that shell found."""
+    the PATH of the shell that added it, so that the service finds what that shell found. One we
+    hold no facts of is added only with `--yes`, which holds when it is added again, as `--sign-in`
+    adds it."""
     with pytest.raises(harnesses.Refused, match="is not on this shell's PATH"):
         harnesses.add("mine", ("no-such-program", "acp"), yes=True, fence=_bare)
+    with pytest.raises(harnesses.Refused, match="is new to rosadelmar"):
+        harnesses.add("mine", (scripted_harness.COMMAND, "acp"), fence=_bare)
     mine, said = harnesses.add("mine", (scripted_harness.COMMAND, "acp"), yes=True, fence=_bare)
     assert mine.start == (str(scripted), "acp") and mine.path == os.environ["PATH"]
     assert mine.program.command == "mine" and said.models == ("one",)
+    assert harnesses.add("mine", (scripted_harness.COMMAND, "acp"), fence=_bare)[0] == mine
 
 
 def test_the_doctor_starts_a_harness_in_a_home_like_its_labs(
