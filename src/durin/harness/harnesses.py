@@ -498,8 +498,8 @@ def check(
     said, held = _started(harness, fence, account), harness.facts
     if not said.signed_out:
         return said
-    if held is not None and held.own is not None and "lacking" in held.own:
-        theirs = logins.rooted(Path(held.own["from"]).expanduser(), account)
+    if account is None and held is not None and held.own is not None and "lacking" in held.own:
+        theirs = Path(held.own["from"]).expanduser()
         if not all((theirs / name).exists() for name in held.own["link"]):
             return dataclasses.replace(said, why=f"{said.why}; {held.own['lacking']}")
     if fence is not None and account is None and _started(harness).why is None:

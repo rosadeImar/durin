@@ -435,6 +435,8 @@ def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path
     )
     said = harnesses.check(codex).why
     assert said.startswith(out.why) and 'cli_auth_credentials_store = "file"' in said
+    # An unsigned-in account is told only that it is signed out, never to edit ~/.codex/config.toml.
+    assert harnesses.check(codex, account=logins.Account("work", tmp_path / "work")) == out
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex/auth.json").write_text("{}\n")
     assert harnesses.check(codex) == out
