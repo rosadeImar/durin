@@ -106,11 +106,17 @@ def copies(word: str, login: Sequence[str]) -> dict[Path, Path]:
 
 def places(word: str, login: Sequence[str]) -> dict[Path, Path]:
     """Each place of its person's home that a lab's home shows a copy at, and what it shows: the
-    folder of a file of ``login`` as the copy's folder, or a file at the home's top as its copy."""
-    found, person = {}, Path.home()
-    for theirs, ours in copies(word, login).items():
-        top = theirs.parent == person
-        found[theirs if top else theirs.parent] = ours if top else ours.parent
+    folder of a file of ``login`` as the copy's folder; and a file at the home's top, or in a
+    folder that holds another file's folder, as its copy alone, so that the rest of that folder
+    is not the copies' (Antigravity's ``~/.gemini/antigravity-unified-session`` beside its
+    ``~/.gemini/antigravity-cli``)."""
+    found, person, held = {}, Path.home(), copies(word, login)
+    folders = {theirs.parent for theirs in held}
+    for theirs, ours in held.items():
+        alone = theirs.parent == person or any(
+            folder != theirs.parent and folder.is_relative_to(theirs.parent) for folder in folders
+        )
+        found[theirs if alone else theirs.parent] = ours if alone else ours.parent
     return found
 
 

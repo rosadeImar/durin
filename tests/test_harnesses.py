@@ -538,13 +538,16 @@ def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini
     the rest of ``~/.gemini``. Found by its registry id whatever name it says of itself, a lab of
     it finds that folder as the copies' (``durin.harness.logins``), holding the way and the token
     alone, sees nothing else of ``~/.gemini`` within its fence, and runs in its own mode, which
-    asks before each tool and is granted each."""
+    asks before each tool and is granted each. Signed in with Google on a Mac, its token is the
+    Keychain's, which it reads only where the empty ``~/.gemini/antigravity-unified-session`` is
+    (1.5.31, 15 December 2026): a lab finds that file too."""
     theirs, ours = tmp_path / "theirs", tmp_path / "ours"
     for path in (".gemini/antigravity-cli/conversations", ".gemini/config"):
         (theirs / path).mkdir(parents=True)
     for name in ("settings.json", "antigravity-oauth-token", "hooks.json"):
         (theirs / ".gemini/antigravity-cli" / name).write_text("theirs\n")
     (theirs / ".gemini/config/GEMINI.md").write_text("theirs\n")
+    (theirs / ".gemini/antigravity-unified-session").touch()
     ours.mkdir()
     monkeypatch.setenv("HOME", str(theirs))
     google = harnesses.Harness(
@@ -555,8 +558,14 @@ def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini
     logins.keep("antigravity", harnesses.login(google))
     copy = logins.folder("antigravity") / ".gemini/antigravity-cli"
     harnesses.home(ours, isolation.Fence(theirs, (), harnesses.reach(google)[1]), google)
-    assert [path.name for path in (ours / ".gemini").iterdir()] == ["antigravity-cli"]
+    assert sorted(path.name for path in (ours / ".gemini").iterdir()) == [
+        "antigravity-cli",
+        "antigravity-unified-session",
+    ]
     assert (ours / ".gemini/antigravity-cli").readlink() == copy
+    assert (ours / ".gemini/antigravity-unified-session").readlink() == copy.with_name(
+        "antigravity-unified-session"
+    )
     assert sorted(path.name for path in copy.iterdir()) == [
         "antigravity-oauth-token",
         "settings.json",
