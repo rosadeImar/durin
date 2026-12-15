@@ -133,7 +133,8 @@ def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(script
     """The customer's case: `add hermes -- hermes acp`. Its command is kept by its whole path, with
     the PATH of the shell that added it, so that the service finds what that shell found. One we
     hold no facts of is added only with `--yes`, which holds when it is added again, as `--sign-in`
-    adds it."""
+    adds it; added again by its word alone, as `--login` and `--sign-in` add it, it stays on its own
+    command, which the registry's copy had replaced, without the sign-in it held."""
     with pytest.raises(harnesses.Refused, match="is not on this shell's PATH"):
         harnesses.add("mine", ("no-such-program", "acp"), yes=True, fence=_bare)
     with pytest.raises(harnesses.Refused, match="is new to rosadelmar"):
@@ -142,6 +143,7 @@ def test_a_harness_installed_here_is_added_by_its_own_command_where_it_is(script
     assert mine.start == (str(scripted), "acp") and mine.path == os.environ["PATH"]
     assert mine.program.command == "mine" and said.models == ("one",)
     assert harnesses.add("mine", (scripted_harness.COMMAND, "acp"), fence=_bare)[0] == mine
+    assert harnesses.add("mine", agents=[], fence=_bare)[0] == mine
 
 
 def test_the_doctor_starts_a_harness_in_a_home_like_its_labs(

@@ -8,7 +8,7 @@ shell that added it. ``add`` alone writes it, once the harness has answered (``c
 it, for one it fetched, lays the files at ``ROOT/WORD/VERSION``. What it fetches is what ACP's
 registry lists (``REGISTRY``), at the version it lists, when its person adds it and at no other
 time; an npm package runs on the one Node of ``NODE``. A command of the person's own is started
-where it is and renews itself.
+where it is, renews itself, and stays when its word is added again alone.
 
 What we know of a few of them is data, ``src/durin/harness/facts/WORD.toml`` (``Facts``), found by
 the registry's id a harness was added by, else by the name it says of itself, which its vendor may
@@ -783,16 +783,21 @@ def add(
 ) -> tuple[Harness, Checked]:
     """The harness ``word`` added, or renewed, with what it said as it started (``check``) on its
     own login (``account``) within the fence ``fence`` gives its agents there, so that it starts as
-    they do, on none of its person's settings: by its person's own ``command``, else as ACP's
-    registry lists it, on the ``login`` its person declares, each file or folder (ending in ``/``)
-    of their home, else the one they declared before, else its facts'. One that cannot run a lab is
-    refused, and so is one we hold no facts of without ``yes``, now or for the one added before by
-    its word, which was one too; the one added before stays where it
-    is not replaced. One that is only signed out is kept, saying so."""
+    they do, on none of its person's settings: by its person's own ``command``, or the one it was
+    added by before, else as ACP's registry lists it, on the ``login`` its person declares, each
+    file or folder (ending in ``/``) of their home, else the one they declared before, else its
+    facts'. One that cannot run a lab is refused, and so is one we hold no facts of without
+    ``yes``, now or for the one added before by its word, which was one too; the one added before
+    stays where it is not replaced. One that is only signed out is kept, saying so."""
     root = ROOT.expanduser()
     path = os.environ.get("PATH", os.defpath)
     identity, laid, environment = None, None, {}
     before = named_by(word)
+    # Added again by its word alone, as --login and --sign-in add it, one added by its person's own
+    # command is renewed on it: the registry's copy in its place had none of the sign-in its own
+    # program held (Antigravity, Durin 2.3.3, 15 December 2026).
+    if not command and before is not None and before.id is None:
+        command = before.start
     if command:
         if not _WORD.fullmatch(word):
             raise Refused(f"{word!r} is no word: give one of small letters, digits, - and .")
