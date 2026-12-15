@@ -47,6 +47,7 @@ SCORE, FIRST = "oom_score_adj", 1000
 # temporary folders, by the names the sandbox sees.
 SANDBOX = "/usr/bin/sandbox-exec"
 SECURITY = "/usr/bin/security"
+NO_KEYCHAIN = Path(__file__).resolve().parent / "no_keychain"
 SYSTEM_WRITES = ("/dev", "/private/var/folders", "/private/tmp")
 # Linux's fence: this file as a program, its word, and what a fenced process writes beside its
 # fence's own there: the system's devices, its processes' files (a shell marks itself what Linux
@@ -118,10 +119,24 @@ def launch_process(
 
 def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
     """``command`` as it runs within ``fence``: under a Mac's sandbox, or elsewhere this file's
-    fence; as it is with none."""
+    fence; as it is with none. On a Mac without Keychain access, ``NO_KEYCHAIN`` is placed first
+    on PATH so tools that invoke ``security`` by name see "item not found" (44) and fall back to
+    file storage instead of aborting on EPERM."""
     if fence is None:
         return list(command)
     if sys.platform == "darwin":
+        if not _has_keychains(fence):
+            return [
+                SANDBOX,
+                "-p",
+                profile(fence),
+                "/bin/sh",
+                "-c",
+                'dir=$1; shift; export PATH="$dir${PATH:+:$PATH}"; exec "$@"',
+                "_",
+                str(NO_KEYCHAIN),
+                *command,
+            ]
         return [SANDBOX, "-p", profile(fence), *command]
     named = [
         *(word for path in fence.readable for word in ("--read", str(path))),
@@ -227,6 +242,12 @@ def _fence(words: Sequence[str]) -> NoReturn:
     os.execvp(command[0], command)
 
 
+def _has_keychains(fence: Fence) -> bool:
+    """Whether ``fence`` lets its process write its person's Mac Keychains."""
+    keychains = fence.home.resolve() / "Library" / "Keychains"
+    return any(keychains.is_relative_to(path.resolve()) for path in fence.writable)
+
+
 def profile(fence: Fence) -> str:
     """The Mac sandbox's profile of ``fence``: everything allowed but reading in its home and
     writing anywhere; then reading what it names, and writing what it names writable and the
@@ -234,9 +255,13 @@ def profile(fence: Fence) -> str:
     ``/usr/bin/security`` is refused too, so that a harness falls back to a file at once instead of
     popping a Keychain dialog. Its paths are as the sandbox sees them, links resolved."""
     home = fence.home.resolve()
-    keychains = home / "Library" / "Keychains"
     writable = [_filter(path) for path in fence.writable]
-    readable = [_filter(path) for path in fence.readable] + writable
+    no_keychain = not _has_keychains(fence)
+    readable = (
+        [_filter(path) for path in fence.readable]
+        + ([_filter(NO_KEYCHAIN)] if no_keychain else [])
+        + writable
+    )
     lines = [
         "(version 1)",
         "(allow default)",
@@ -244,7 +269,7 @@ def profile(fence: Fence) -> str:
         '(deny file-write* (subpath "/"))',
         f"(allow file-write* {' '.join(f'(subpath {_quoted(each)})' for each in SYSTEM_WRITES)})",
     ]
-    if not any(keychains.is_relative_to(path.resolve()) for path in fence.writable):
+    if no_keychain:
         lines.append(f"(deny process-exec (literal {_quoted(SECURITY)}))")
     lines += [f"(allow file-read-data {' '.join(readable)})"] if readable else []
     lines += [f"(allow file-write* {' '.join(writable)})"] if writable else []

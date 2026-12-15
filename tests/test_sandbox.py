@@ -47,6 +47,27 @@ def test_a_fence_reads_only_what_it_names_of_its_home_and_writes_only_what_it_ma
     assert '(deny process-exec (literal "/usr/bin/security"))' not in with_keychains
 
 
+def test_a_mac_fence_without_keychains_puts_the_no_keychain_security_shim_first_on_path(
+    tmp_path, monkeypatch
+):
+    """On a Mac without Keychain access, ``isolation.fenced`` prepends ``NO_KEYCHAIN`` to PATH so
+    tools that run ``security`` by name (Claude Code) see exit 44 on finds and exit 1 on writes
+    and fall back to plaintext files, while ``/usr/bin/security`` remains blocked by the profile."""
+    home = tmp_path / "home"
+    account, keychains = home / "accounts/claude/work", home / "Library/Keychains"
+    for folder in (account, keychains):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    without = isolation.fenced(["/bin/true"], Fence(home=home, readable=(), writable=(account,)))
+    assert str(isolation.NO_KEYCHAIN) in without
+    with_kc = isolation.fenced(["/bin/true"], Fence(home=home, readable=(), writable=(keychains,)))
+    assert with_kc[-1] == "/bin/true" and str(isolation.NO_KEYCHAIN) not in with_kc
+    # The shim itself exits 44 on find-* and 1 on writes.
+    shim = str(isolation.NO_KEYCHAIN / "security")
+    assert subprocess.run([shim, "find-generic-password", "-s", "x"]).returncode == 44
+    assert subprocess.run([shim, "add-generic-password", "-s", "x"]).returncode == 1
+
+
 def test_an_agent_is_fenced_unless_its_person_turned_it_off_or_its_login_is_unknown(
     tmp_path, monkeypatch
 ):
