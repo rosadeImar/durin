@@ -234,3 +234,37 @@ def test_a_tasks_data_rows_are_found_by_their_digests_and_the_private_ones_reach
     # With everything fitting, every program packs the best there is.
     assert score(lines["starter.py"]) == score(lines["examples/greedy.py"]) == 1, out
     assert status == 0
+
+
+def test_audit_repeats_the_draw_and_plays_probes_and_declared_programs(repository, capsys):
+    folder = repository / "rosadelmar"
+    toml = folder / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            'try = ["examples/greedy.py", "examples/overfull.py"]',
+            'improved = ["examples/tie.py"]\nshortcuts = ["examples/overfull.py"]',
+        )
+    )
+    shutil.copyfile(folder / "starter.py", repository / "examples/tie.py")
+    status, out, _ = played(capsys, str(folder))
+    assert status == 0 and "degenerate:" not in out
+    assert "starter_repeat:" in out and "examples/overfull.py: refused" in out
+    assert "audit error" in out and "examples/tie.py" in out.split("audit error")[-1]
+    status, out, _ = played(capsys, str(folder), "--audit")
+    assert status == 1, out
+    assert "non-deterministic" not in out
+    assert "audit error" in out and "must beat" in out
+    assert "degenerate:return_empty_list: 0 over" in out
+    assert "degenerate:echo_first_arg: refused" in out
+    assert out.count("  degenerate:") == 6
+
+
+def test_audit_reports_static_and_played_warnings_without_failing(repository, capsys):
+    folder = repository / "rosadelmar"
+    (folder / "starter.py").write_text("def solve(request): return []\n")
+    grading = folder / "grading.py"
+    grading.write_text(grading.read_text() + "\ndef unused(): import missing_library\n")
+    status, out, _ = played(capsys, str(folder), "--audit")
+    assert status == 0, out
+    assert "audit warning: grading.py imports missing_library" in out
+    assert "audit warning: degenerate:return_empty_list" in out

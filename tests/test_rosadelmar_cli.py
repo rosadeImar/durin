@@ -31,6 +31,12 @@ from durin import cli as rosadelmar
 
 COMMAND = Path(rosadelmar.__file__).resolve()
 
+
+@pytest.fixture(autouse=True)
+def tool_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+
 # The `computer` tool's schema as the site lists it.
 COMPUTER_SCHEMA = {
     "type": "object",
@@ -90,6 +96,15 @@ class Arguments(unittest.TestCase):
         )
         self.assertEqual(rosadelmar.arguments(FEEDBACK, ["a=b is wrong"]), {"text": "a=b is wrong"})
 
+    def test_one_bare_optional_argument_must_be_unambiguous(self) -> None:
+        tool = {"name": "pick", "inputSchema": {"properties": {"count": {"type": "integer"}}}}
+        self.assertEqual(rosadelmar.arguments(tool, ["2"]), {"count": 2})
+        with self.assertRaises(rosadelmar.Refused):
+            rosadelmar.arguments(tool, ["--count", "1", "2"])
+        tool["inputSchema"]["properties"]["other"] = {}
+        with self.assertRaises(rosadelmar.Refused):
+            rosadelmar.arguments(tool, ["2"])
+
     def test_a_wait_is_a_yes_or_no_or_the_word_ended(self) -> None:
         tool = {
             "name": "read",
@@ -113,6 +128,49 @@ class Arguments(unittest.TestCase):
             said,
         )
         self.assertIn("view (required): summary|lines", said)
+
+
+def test_tools_are_cached_per_site_until_expiry_or_a_new_or_explicit_listing(monkeypatch):
+    guide = {
+        "name": "guide",
+        "description": "",
+        "inputSchema": {"properties": {"name": {}, "section": {}}},
+    }
+    read = {
+        "name": "read",
+        "description": "",
+        "inputSchema": {"properties": {"view": {}, "run": {}}, "required": ["view"]},
+    }
+    listed, calls = [], []
+    now = 0
+    monkeypatch.setattr(rosadelmar.time, "time", lambda: now)
+
+    def mcp(method, params, name=None):
+        if method == "tools/list":
+            listed.append(now)
+            return {"tools": [guide] if now < 10 else [guide, read]}
+        calls.append((name, params["arguments"]))
+        return {"content": []}
+
+    monkeypatch.setattr(rosadelmar, "mcp", mcp)
+    assert rosadelmar.main(["guide", "operate-run"]) == 0
+    now = 10
+    assert rosadelmar.main(["read", "summary"]) == 0
+    now = 609
+    assert rosadelmar.main(["read", "digest", "--run", "R"]) == 0
+    assert calls == [
+        ("guide", {"name": "operate-run"}),
+        ("read", {"view": "summary"}),
+        ("read", {"view": "digest", "run": "R"}),
+    ]
+    now = 610
+    assert rosadelmar.main(["read", "summary"]) == 0
+    now = 611
+    assert rosadelmar.main(["tools"]) == 0
+    now = 612
+    monkeypatch.setattr(rosadelmar, "SITE", "https://other.example.org")
+    assert rosadelmar.main(["read", "summary"]) == 0
+    assert listed == [0, 10, 610, 611, 612]
 
 
 RECORDER = r"""

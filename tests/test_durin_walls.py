@@ -20,8 +20,12 @@ WALLS = {
     "durin.harness": ("durin.session",),
     "durin.session": ("durin.harness.adapter", "durin.harness.harnesses"),
     "durin.computer": ("durin.rosadelmar", "durin.harness", "durin.session"),
-    "durin.cli": ("durin.rosadelmar", "durin.computer", "durin.play"),
-    "durin.play": ("durin.cli",),
+    # The command dispatches pull, which uses its paired site client to read the source.
+    "durin.cli": ("durin.rosadelmar", "durin.computer", "durin.play", "durin.pull"),
+    "durin.pull": ("durin.cli",),
+    # Only play's command side uses the shared checks. The auditor needs just the standard library.
+    "durin.play": ("durin.cli", "durin.task_audit"),
+    "durin.task_audit": (),
     # How a task's grading calls a program, which ``play`` runs by its path, as research's rooms
     # run their copy of it.
     "durin.scenario_process": (),
@@ -111,13 +115,14 @@ def test_durin_imports_of_this_repository_only_what_it_carries():
 
 
 def test_only_a_launcher_imports_the_command():
-    """Nothing of ``SRC`` imports the command but the command's own two modules."""
+    """Nothing of ``SRC`` imports the command but the command's own modules."""
+    command = ("durin.cli", "durin.play", "durin.pull")
     importers = [
         f"{name} imports {target}"
         for name, path in MODULES.items()
-        if not _within(name, "durin.cli", "durin.play")
+        if not _within(name, *command)
         for target in _imports(path)
-        if _within(target, "durin.cli", "durin.play")
+        if _within(target, *command)
     ]
     assert importers == []
 
