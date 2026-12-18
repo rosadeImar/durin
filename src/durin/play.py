@@ -4,7 +4,7 @@ The command's side (`main`) reads the folder's `task.toml`, makes the target as 
 from the files its `[target]` names, and lays a room: the task's own files, its `target.zip`, its
 data rows' files, and `scenario_process.py`, the file every room and agent of ours is given, which
 stands in for our harness here as it does there. Then it plays the starter and each program
-`[target] try` names, each in a process of its own on the Python it runs on (the release's own, or
+`[target]` names, each in a process of its own on the Python it runs on (the release's own, or
 the one `--python` names), on seeds it draws: the same seeds for every program, never a grade's,
 which stay ours. A program that breaks, is refused by the grading or runs past the task's deadline
 for those seeds ends its own play, and the next one plays.
@@ -34,7 +34,6 @@ import ctypes
 import json
 import os
 import random
-import re
 import shutil
 import signal
 import subprocess
@@ -49,10 +48,10 @@ from pathlib import Path
 
 PLAY = """\
 rosadelmar play FOLDER [--seeds N] [--part feedback|holdout] [--data FOLDER] [--target FOLDER]
-    [--python PYTHON]
+    [--python PYTHON] [--audit]
 
 Plays an offered task's folder on this computer, before you offer it: its starter and each program
-its [target] try names, each in a process of its own, with its grading.py and the stand-in for our
+its [target] names, each in a process of its own, with its grading.py and the stand-in for our
 harness every room of ours runs, scenario_process.py. Each program plays the same seeds, which it
 draws, and it prints each one's score, or why it was refused, broke or ran past the task's deadline.
 It sends nothing anywhere.
@@ -64,6 +63,10 @@ It sends nothing anywhere.
   --target FOLDER  the folder of the target's files, for a [target] in another repository; else
                    the Git repository FOLDER is in
   --python PYTHON  the Python to play on: the one that has the task's [libraries], 3.11 or newer
+  --audit          check the task's data, imports and scores, repeat the starter on the same
+                   seeds and try trivial answers for a [program] call. Exit 1 on audit errors.
+                   Naming improved or shortcuts in [target] runs the checks and repeats the
+                   starter even without --audit.
 
 Past any build, each program and the grading run as a room's processes do: they can write no file
 but /dev/null and start no process or thread, or, for a task whose rooms run tools, write only
@@ -124,8 +127,6 @@ TAIL = 12
 PR_SET_CHILD_SUBREAPER = 36
 # How long a play past its deadline has to end what it started, before its process group is killed.
 SWEPT_SECONDS = 5
-# A distribution's name, without what a requirement adds to it.
-DISTRIBUTION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # What the room's process prints of the Python it runs on and the libraries it lacks.
 PROBE = """
 import importlib.metadata, json, sys
@@ -154,6 +155,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--data", type=Path)
     parser.add_argument("--target", type=Path)
     parser.add_argument("--python", default=sys.executable)
+    parser.add_argument("--audit", action="store_true")
     options = parser.parse_args(argv)
     try:
         return play(options)
@@ -164,18 +166,31 @@ def main(argv: list[str]) -> int:
 
 def play(options: argparse.Namespace) -> int:
     """Each program's play, said on stdout: the starter's first."""
+    from durin import task_audit
+
     folder = options.folder
     if not (folder / "task.toml").is_file():
         raise Refused(f"{folder} holds no task.toml: name a task's folder")
-    task = tomllib.loads((folder / "task.toml").read_text())
+    text = (folder / "task.toml").read_text()
+    task = tomllib.loads(text)
     if found := [why for table, why in UNPLAYABLE.items() if table in task]:
         raise Refused(f"{'; '.join(found)}. Offer it and ask task.check, which plays it on ours")
     if options.seeds < 1:
         raise Refused("--seeds is 1 or more")
     python = shutil.which(options.python) or options.python
-    probed = _probe(python, task.get("libraries", {}).get("graded", []))
+    probed = _probe(python, task_audit.distributions(task.get("libraries", {}).get("graded", [])))
     target = task.get("target", {})
     root = _target_root(folder, target, options.target)
+    improved, shortcuts = target.get("improved", []), target.get("shortcuts", [])
+    audit = options.audit or bool(improved or shortcuts)
+    if audit:
+        # The scripts can be separate from --data. Only names are needed for local imports.
+        sources = {
+            path.name: path.read_text() if path.name in task_audit.SCRIPTS else ""
+            for path in folder.iterdir()
+            if path.suffix == ".py" or path.is_dir()
+        }
+        static = task_audit.audit_static(text, options.data or folder, folder_files=sources)
     seeds = [random.SystemRandom().randrange(SEEDS_BELOW) for _ in range(options.seeds)]
     limit = _limit(task, options.part, len(seeds))
     entry = task.get("program", {}).get("file", ENTRY)
@@ -202,7 +217,12 @@ def play(options: argparse.Namespace) -> int:
         room = Path(scratch) / "room"
         _lay_room(folder, task, root, options.data, room)
         failed = False
-        for number, (name, files) in enumerate(_programs(folder, target, root, entry)):
+        scores = {}
+        per_seed_seconds = None
+        call = task.get("program", {}).get("call", "")
+        probes = task_audit.degenerate_probes(call) if options.audit and call.isidentifier() else []
+        programs = _programs(folder, target, root, entry, repeat=audit, probes=probes)
+        for number, (name, files) in enumerate(programs):
             if files is None:
                 print(f"  {name}: no such file")
                 failed |= number == 0
@@ -211,9 +231,13 @@ def play(options: argparse.Namespace) -> int:
             for path, data in files.items():
                 (place / path).parent.mkdir(parents=True, exist_ok=True)
                 (place / path).write_bytes(data)
+            started = time.monotonic()
             said = _played(
                 python, room, place, entry, options.part, seeds, limit, unconfined is None, tools
             )
+            if number == 0 and "score" in said:
+                per_seed_seconds = (time.monotonic() - started) / len(seeds)
+            scores[name if number else "starter"] = said.get("score")
             print(f"  {name}: {_said(said)}")
             failed |= "failed" in said or (number == 0 and "score" not in said)
             for line in said.get("tail", []):
@@ -225,6 +249,23 @@ def play(options: argparse.Namespace) -> int:
         untested.append(f"a room's limits, since {unconfined}")
     untested.append("a process of its own for each scenario, and no network")
     print(f"Not tested here: {', '.join(untested)}. task.check plays it on ours.")
+    if audit:
+        scenarios = task["scenarios"]
+        played = task_audit.audit_played(
+            scores,
+            higher_is_better=task.get("score", {}).get("higher_is_better", True),
+            improved=improved,
+            shortcuts=shortcuts,
+            per_seed_seconds=per_seed_seconds,
+            per_room=scenarios.get("per_room"),
+            max_scenarios=max(scenarios.get(part, 0) for part in ("feedback", "holdout")),
+        )
+        for report in (static, played):
+            for warning in report["warnings"]:
+                print(f"  audit warning: {warning}")
+            for error in report["errors"]:
+                print(f"  audit error: {error}")
+            failed |= options.audit and not report["ok"]
     return 1 if failed else 0
 
 
@@ -246,10 +287,9 @@ def _unconfined(python: str) -> str | None:
 
 def _probe(python: str, graded: list[str]) -> dict:
     """The Python's version and the libraries of ``graded`` it lacks, as it says them."""
-    names = [found[0] for name in graded if (found := DISTRIBUTION.match(name))]
     try:
         done = subprocess.run(
-            [python, "-I", "-c", PROBE, *names], capture_output=True, text=True, check=False
+            [python, "-I", "-c", PROBE, *graded], capture_output=True, text=True, check=False
         )
     except OSError as exc:
         raise Refused(f"{python} does not run: {exc}") from None
@@ -345,25 +385,34 @@ def _lay_room(folder: Path, task: dict, root: Path | None, data: Path | None, ro
         raise Refused(f"no file in {data} of the size and SHA-256 of {', '.join(missing)}")
 
 
-def _programs(folder: Path, target: dict, root: Path | None, entry: str):
-    """The starter, then each program ``[target] try`` names, each its name and its files by their
+def _programs(
+    folder: Path, target: dict, root: Path | None, entry: str, *, repeat=False, probes=()
+):
+    """The starter, then each program ``[target]`` names, each its name and its files by their
     paths in its folder (its one file as ``entry``), or None for one that is not there."""
     if "starter" in target:
         path = root / target["starter"]
-        yield target["starter"], {entry: path.read_bytes()} if path.is_file() else None
+        starter = target["starter"]
+        files = {entry: path.read_bytes()} if path.is_file() else None
     elif (folder / STARTER).is_file():
-        yield STARTER, {entry: (folder / STARTER).read_bytes()}
+        starter, files = STARTER, {entry: (folder / STARTER).read_bytes()}
     else:
         own = folder / STARTER_FOLDER
+        starter = f"{STARTER_FOLDER}/"
         files = {
             path.relative_to(own).as_posix(): path.read_bytes()
             for path in sorted(own.rglob("*"))
             if path.is_file() and "__pycache__" not in path.parts
         }
-        yield f"{STARTER_FOLDER}/", files or None
-    for name in target.get("try", []):
+    yield starter, files or None
+    if repeat:
+        yield "starter_repeat", files or None
+    names = (name for key in ("try", "improved", "shortcuts") for name in target.get(key, []))
+    for name in dict.fromkeys(names):
         path = root / name
         yield name, {entry: path.read_bytes()} if path.is_file() else None
+    for name, source in probes:
+        yield name, {entry: source.encode()}
 
 
 def _limit(task: dict, part: str, seeds: int) -> float:

@@ -12,15 +12,17 @@
     rosadelmar tools
         the tools and their arguments, as the server lists them
     rosadelmar TOOL [ARG]… [--NAME VALUE]…
-        call one: read runs summary; `rosadelmar TOOL --help` says its arguments
-    rosadelmar read RUN summary --wait ended
+        call one: read summary; `rosadelmar TOOL --help` says its arguments
+    rosadelmar read summary --run RUN --wait ended
         wait until the run is over, however long it takes, then print its summary
+    rosadelmar pull RUN [--request REQUEST] [--into FOLDER]
+        save a graded program in FOLDER (default: program) and print a JSON summary
     rosadelmar upload TASK [FOLDER]
         send an offered task's data files that have no URL, found in FOLDER by their SHA-256;
         `run.start` prepares the task: `upload --help`
-    rosadelmar play FOLDER
+    rosadelmar play FOLDER [--audit]
         play a task's folder on this computer before you offer it: its starter and each program
-        its [target] try names, each one's score or why it was refused, sent nowhere: `play --help`
+        its [target] names, each one's score or why it was refused, sent nowhere: `play --help`
     rosadelmar computer setup [--code CODE]
         make this computer one that serves your runs' agents: pair it (by the page's setup code
         where it gave one), say each default setup's sign-in, turn its service on, and add
@@ -60,7 +62,7 @@ It is one more MCP client of `https://app.rosadelmar.com/mcp`, and nothing else:
 server's `tools/call`, so what a tool answers, who may read what and how a long answer is cut are
 the server's, and a tool or an argument the server adds is here with no change to this file. A
 tool's required arguments may be given bare, in the order its schema lists them (`computer list`,
-`read RUN lines`), and any as `--name value` or NAME=VALUE, the value taken as the tool's schema
+`read lines`), and any as `--name value` or NAME=VALUE, the value taken as the tool's schema
 says (a string as it is, but `true` and `false` as a yes or no where the tool takes one; anything
 else as JSON: `--fields '["at","id"]'`), or all of them as one JSON object with `--json`. `--all`
 follows a cut answer's `after` to its end.
@@ -68,7 +70,7 @@ follows a cut answer's `after` to its end.
 One connection reaches every team its person is in. A call acts in their default team (their one
 team, or, where they are in several, the one this computer was paired in), or in the team its
 `team` argument names, by name or id, which every tool but `guide` takes: `session` lists the teams,
-`rosadelmar read yours-ORG summary --team NAME` reads another's.
+`rosadelmar read summary --team NAME` reads another's.
 
 It signs in by this computer's key alone (``durin.rosadelmar.pair.KEY``), which `login` pairs and
 the site takes as its person's bearer, never in argv, the environment or the output, and which
@@ -219,11 +221,38 @@ def mcp(method: str, params: dict, name: str | None = None) -> dict:
     return answer["result"]
 
 
+TOOLS_SECONDS = 600
+
+
+def _tools(wanted: str) -> dict[str, dict]:
+    """Reuse this site's schemas for ten minutes. A new tool or an explicit listing asks anew."""
+    home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    site = hashlib.sha256(SITE.encode()).hexdigest()[:16]
+    cache = home / "durin" / f"tools-{site}.json"
+    if wanted != "tools":
+        try:
+            saved = json.loads(cache.read_bytes())
+            if 0 <= time.time() - saved["at"] < TOOLS_SECONDS:
+                tools = {tool["name"]: tool for tool in saved["tools"]}
+                if wanted in tools:
+                    return tools
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    listed = mcp("tools/list", {})["tools"]
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(json.dumps_bytes({"at": time.time(), "tools": listed}))
+    except OSError:
+        pass
+    return {tool["name"]: tool for tool in listed}
+
+
 def arguments(tool: dict, given: list[str]) -> dict:
     """A tool's arguments as its schema types them, or one object after --json. Its required ones
     may be given bare, in the order its schema lists them, and any as `--name value`,
-    `--name=value` or NAME=VALUE: `computer list`, `read RUN lines --kind made`, `read log=RUN
-    view=lines`. A word with `=` is a pair only where NAME is one of the tool's arguments, so a
+    `--name=value` or NAME=VALUE: `computer list`, `read lines --run RUN`, `read run=RUN
+    view=lines`. A lone bare word can also name a guide or supply a tool's sole optional
+    argument. A word with `=` is a pair only where NAME is one of the tool's arguments, so a
     bare text may hold one."""
     if given[:1] == ["--json"]:
         return json.loads(given[1])
@@ -246,6 +275,11 @@ def arguments(tool: dict, given: list[str]) -> dict:
             bare.append(word)
     given_names = {name for name, _ in named}
     open_ = [name for name in schema.get("required", []) if name not in given_names]
+    if not open_ and len(bare) == 1 and properties:
+        if "name" in properties and "name" not in given_names:
+            open_ = ["name"]
+        elif len(properties) == 1 and not given_names.intersection(properties):
+            open_ = list(properties)
     if len(bare) > len(open_):
         takes = " ".join(name.upper() for name in open_) or "nothing"
         raise Refused(
@@ -985,16 +1019,23 @@ or, where a file is missing, what was sent, kept and missing, as JSON.
 TEXT_MOST = 40_000
 
 
-def _answer(tools: dict, given: dict) -> tuple[dict, str]:
-    """A request's line, and its answer's text whole: beside the line where it fits in one answer,
-    else read from the asker's log with `text`."""
-    text, failed = asked(tools["ask"], given)
+def settled(tool: dict, given: dict) -> tuple[dict, str]:
+    """The request's line and any inline answer, or the site's refusal or next read."""
+    text, failed = asked(tool, given)
     line, _, rest = text.partition("\n")
     if failed:
         raise Refused(text)
     said = json.loads(line)
     if said.get("state") != "done":
-        raise Refused(f"{given['verb']}: {said.get('state')}: {said.get('detail') or said}")
+        why = said.get("detail") or said.get("read") or said
+        raise Refused(f"{given['verb']}: {said.get('state')}: {why}")
+    return said, rest
+
+
+def _answer(tools: dict, given: dict) -> tuple[dict, str]:
+    """A request's line, and its answer's text whole: beside the line where it fits in one answer,
+    else read from the asker's log with `text`."""
+    said, rest = settled(tools["ask"], given)
     if rest or not isinstance(said.get("text"), list):
         return said, rest
     team = {"team": given["team"]} if "team" in given else {}
@@ -1073,7 +1114,7 @@ def upload(argv: list[str]) -> int:
     folder = Path(options.folder)
     if not folder.is_dir():
         raise Refused(f"{folder} is not a folder")
-    tools = {tool["name"]: tool for tool in mcp("tools/list", {})["tools"]}
+    tools = _tools("ask")
     team = {"team": options.team} if options.team else {}
     asked = {"verb": "task.upload", "params": {"task": options.task}, **team}
     said = json.loads(_answer(tools, asked)[1])
@@ -1183,11 +1224,15 @@ def main(argv: list[str]) -> int:
         return uninstall(argv[1:])
     if argv[0] == "upload":
         return upload(argv[1:])
+    if argv[0] == "pull":
+        from durin import pull
+
+        return pull.main(argv[1:])
     # `computer setup|status|doctor|service|harness|sandbox` are durin's; `computer NAME=VALUE…`
     # is the tool's, as any tool.
     if argv[0] == "computer" and argv[1:2] and argv[1] in DURIN_VERBS:
         return computer(argv[1:])
-    tools = {tool["name"]: tool for tool in mcp("tools/list", {})["tools"]}
+    tools = _tools(argv[0])
     if argv[0] == "tools":
         for tool in tools.values():
             print(
@@ -1234,4 +1279,7 @@ def command() -> None:
 
 
 if __name__ == "__main__":
+    # The release launches with -m. Give subcommands importing durin.cli this same
+    # module so their Refused is the one command() catches.
+    sys.modules["durin.cli"] = sys.modules[__name__]
     command()

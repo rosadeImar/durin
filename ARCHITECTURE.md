@@ -15,8 +15,10 @@ what `tests/test_durin_walls.py` allows:
   the run's commands. It knows a harness only as a record and the harnesses added here.
 - `durin.computer` is this computer as a place agents run: the host that serves a run's sessions,
   the setups it offers, its service and its doctor. It is the one part that uses all three.
-- `durin.cli` is the command, `rosadelmar`, and `durin.play` its `play`, which runs a task's
-  grading through `durin.scenario_process`, as Rosadelmar's machines do.
+- `durin.cli` is the command, `rosadelmar`. Its `durin.pull` saves a graded program through the
+  site's tools. Its `durin.play` runs a task's grading through `durin.scenario_process`, as
+  Rosadelmar's machines do. `durin.task_audit` checks the task's files and the resulting scores
+  with the standard library alone.
 
 The package itself, `durin`, holds its version and its JSON, `durin._json` (msgspec's decoder,
 the standard library's output), which every part imports. The code calls one agent a *lab*: its
