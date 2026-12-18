@@ -19,6 +19,7 @@ import dataclasses
 import json
 import os
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
@@ -163,7 +164,7 @@ def test_a_turn_that_meets_its_limit_goes_on_from_its_session_on_another_account
 
 def test_stop_process_accepts_a_group_waiting_to_be_reaped_on_a_mac():
     """Once the leader has ended, signalling the group can report PermissionError on a Mac."""
-    running = isolation.launch_process(["/bin/true"])
+    running = isolation.launch_process([sys.executable, "-c", ""])
     running.process.communicate()
     with patch.object(os, "killpg", side_effect=PermissionError) as killpg:
         isolation.stop_process(running)
