@@ -3,6 +3,29 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.2
+
+- **Save a graded program on your computer.** `rosadelmar pull RUN [--request ID] [--into DIR]`
+  writes the run's best valid program so far, even while the run is live, or the one graded under
+  the request you name. It unpacks `#%tree v2` and `#%tree v1`, fetches each file in a listing or
+  saves a single-file program. It writes to `program/` by default and prints a JSON summary.
+- **Check a task on your computer before you offer it.** `rosadelmar play FOLDER [--audit]`
+  uses `durin.task_audit` to check the task's files and scores.
+  - The audit compares public and private `[[data]]` by SHA-256 and looks for JSON or JSON Lines
+    records they share. It warns of private files tracked in Git, imports missing from
+    `[libraries]` and missing lockfiles. It suggests a larger `per_room` when the task would
+    start too many rooms or spend much of its time starting them.
+  - Alongside the programs in `[target] try`, you can name `improved` programs that must beat the
+    starter and `shortcuts` that must score worse or be refused. Naming either runs the checks
+    and plays the starter twice on the same seeds to see that its score repeats.
+  - `--audit` also tries trivial answers to a `[program] call`, such as returning zero or echoing
+    the first argument, and warns if any match or beat the starter. With `--audit`, an audit
+    error makes the command exit with status 1.
+- **Shorter calls to the site's tools.** You can now say `rosadelmar guide TOPIC` and give a
+  tool's sole optional argument bare. Durin caches each site's `tools/list` schemas on your
+  computer for ten minutes. `rosadelmar tools` and calls to tools missing from the cache fetch
+  a fresh list.
+
 ## 2.6.1
 
 - **Antigravity and multi-account sign-in work cleanly in the macOS sandbox.**
