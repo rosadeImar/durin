@@ -566,7 +566,13 @@ def _opening(
             )
         except OSError as error:
             return Checked(f"it does not start: {error}")
-        late = threading.Timer(CHECK_SECONDS, process.kill)
+        timed_out = threading.Event()
+
+        def timeout():
+            timed_out.set()
+            process.kill()
+
+        late = threading.Timer(CHECK_SECONDS, timeout)
         late.start()
         connection = acp_client._Connection(process, quiet=True)
         said: dict[str, Any] = {}
@@ -581,7 +587,11 @@ def _opening(
             return _answered(said, f"it refuses: {refused}", refused.error.get("code") == -32000)
         except acp_client._Ended:
             printed = connection.last_printed()
-            why = "it ended, or did not answer, before it opened a session"
+            why = (
+                f"did not open a session within {CHECK_SECONDS}s"
+                if timed_out.is_set()
+                else "it ended before it opened a session"
+            )
             return _answered(said, f"{why}: {printed}" if printed else why)
         finally:
             late.cancel()

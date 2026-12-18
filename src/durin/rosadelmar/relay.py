@@ -371,6 +371,7 @@ class _Run:
         self.since: dict[str, int] = {}
         self.offered: dict[str, list[dict[str, Any]]] = {}
         self.unready: dict[str, dict[str, str]] = {}
+        self.resources: dict[str, dict[str, Any]] = {}
         self.room: dict[str, bool] = {}
         self.wire: dict[str, list[int]] = {}
         self.size: dict[str, dict[str, int]] = {}
@@ -551,6 +552,7 @@ class _Run:
             self.since = dict(said.get("since", {}))
             self.offered = dict(said.get("setups", {}))
             self.unready = dict(said.get("unready", {}))
+            self.resources = dict(said.get("resources", {}))
             self.room = dict(said.get("room", {}))
             self.wire = dict(said.get("wire", {}))
             self.size = dict(said.get("size", {}))

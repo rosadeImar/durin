@@ -8,12 +8,14 @@ names, else on its program's."""
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from durin.computer import quota, setups
+from durin.computer import host, quota, setups
 from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar import relay
 
@@ -214,3 +216,31 @@ def test_a_computer_says_each_offered_rows_quota_and_nothing_where_it_read_none(
     assert "quota" not in setups.word(rows, False, [], {})
     word = setups.word(rows, False, [], {"codex/work": reading, "gone": reading})
     assert word["quota"] == {"codex/work": reading}
+
+
+def test_only_a_failed_login_is_retried_until_it_recovers(monkeypatch, tmp_path):
+    harness = harnesses.Harness("hermes", "hermes", None, None, ("/bin/hermes", "acp"), "")
+    monkeypatch.setattr(harnesses, "ROOT", tmp_path)
+    monkeypatch.setattr(harnesses, "added", lambda: [harness])
+    monkeypatch.setattr(harnesses, "accounts", lambda _: [logins.Account("work", tmp_path)])
+    now = 0
+    calls = []
+    args = SimpleNamespace()
+
+    def check(each, name):
+        calls.append((now, name))
+        return harnesses.Checked("failed" if name and now < 90 else None, "Agent")
+
+    async def tick(seconds):
+        nonlocal now
+        if now == 600:
+            raise asyncio.CancelledError
+        now += seconds
+
+    monkeypatch.setattr(host.sandbox, "checked", check)
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(asyncio, "sleep", tick)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(host._listing(args))
+    assert calls == [(0, None), (0, "work"), (30, "work"), (90, "work"), (600, None), (600, "work")]
+    assert not setups.word(args.setups, False)["unready"]

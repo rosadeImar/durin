@@ -189,6 +189,7 @@ def word(
     room: bool,
     harnesses: Sequence[Mapping[str, Any]] = (),
     quota: Mapping[str, Mapping[str, Any]] | None = None,
+    resources: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """What a computer says beside its presence, one message: each row it offers, as it says it
     (``setups``); of those, each it cannot run a lab on now, by its name, with why (``unready``);
@@ -209,6 +210,7 @@ def word(
         "wire": [LABS, WIRE],
         **({} if room else {"size": size(), "harnesses": list(harnesses)}),
         **({"quota": readings} if readings else {}),
+        **({"resources": dict(resources)} if not room and resources else {}),
     }
 
 
