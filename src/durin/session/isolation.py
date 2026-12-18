@@ -324,6 +324,11 @@ def _tethered(tie: int, command: Sequence[str]) -> NoReturn:
     sys.exit(code)
 
 
+# What signalling a group says once none of it runs: none is left, or, on a Mac, each that is left
+# has ended and waits to be reaped, which writes nothing.
+_GONE = (ProcessLookupError, PermissionError)
+
+
 def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> None:
     """Stop a process: SIGTERM, ``grace`` seconds to end by itself, then SIGKILL of its group."""
     try:
@@ -340,7 +345,7 @@ def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> Non
             if group is not None:
                 try:
                     os.killpg(group, signal.SIGKILL)
-                except ProcessLookupError:
+                except _GONE:
                     pass
         finally:
             try:
@@ -375,11 +380,6 @@ def end_group(group: int, grace: float = GRACE_SECONDS) -> None:
             except _GONE:
                 return
             time.sleep(0.05)
-
-
-# What signalling a group says once none of it runs: none is left, or, on a Mac, each that is left
-# has ended and waits to be reaped, which writes nothing.
-_GONE = (ProcessLookupError, PermissionError)
 
 
 if __name__ == "__main__":

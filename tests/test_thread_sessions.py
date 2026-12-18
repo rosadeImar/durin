@@ -18,9 +18,11 @@ import contextlib
 import dataclasses
 import json
 import os
+import signal
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from support import scripted_harness
@@ -159,6 +161,15 @@ def test_a_turn_that_meets_its_limit_goes_on_from_its_session_on_another_account
     assert events[-1]["session_id"] == events[0]["session_id"]
 
 
+def test_stop_process_accepts_a_group_waiting_to_be_reaped_on_a_mac():
+    """Once the leader has ended, signalling the group can report PermissionError on a Mac."""
+    running = isolation.launch_process(["/bin/true"])
+    running.process.communicate()
+    with patch.object(os, "killpg", side_effect=PermissionError) as killpg:
+        isolation.stop_process(running)
+    killpg.assert_called_once_with(running.process.pid, signal.SIGKILL)
+
+
 def test_a_cancelled_turn_stops_its_harness_and_says_so(person, tmp_path, monkeypatch):
     """A turn cancelled while its model answers stops its harness and all it started, and says it
     was cancelled, with its session."""
@@ -194,7 +205,7 @@ def test_a_cancelled_turn_stops_its_harness_and_says_so(person, tmp_path, monkey
     while True:
         try:
             os.killpg(groups[0], 0)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             break
         assert time.monotonic() < deadline, "its harness outlived its turn"
         time.sleep(0.05)

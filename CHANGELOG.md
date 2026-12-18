@@ -25,6 +25,8 @@ release's notes.
   tool's sole optional argument bare. Durin caches each site's `tools/list` schemas on your
   computer for ten minutes. `rosadelmar tools` and calls to tools missing from the cache fetch
   a fresh list.
+- On macOS, cancelling a turn or finishing a local play no longer reports a permission error
+  when the processes have already exited.
 
 ## 2.6.1
 

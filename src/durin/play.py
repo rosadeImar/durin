@@ -467,7 +467,7 @@ def _played(
             return {"hung": limit}
         finally:
             # Whatever is left in its process group is ended with it.
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()
     # The room opens it as it starts and writes it once, as it ends.
