@@ -22,6 +22,7 @@ from __future__ import annotations
 import ctypes
 import functools
 import os
+import resource
 import select
 import signal
 import socket
@@ -68,15 +69,18 @@ TCP = (1 << 0) | (1 << 1)
 # A grading room reads its interpreter and its inputs, plus system programs and their loaders.
 SYSTEM_READS = (
     "/bin",
-    "/usr/bin",
+    "/usr",
     "/lib",
     "/lib64",
-    "/usr/lib",
-    "/usr/lib64",
     "/etc/ld.so.cache",
+    "/etc/alternatives",
     "/System",
     "/Library/Apple",
+    "/Library/Developer",
+    "/Library/Frameworks",
+    "/Applications/Xcode.app/Contents/Developer",
     "/private/var/db/dyld",
+    "/private/var/select",
     "/dev/random",
     "/dev/urandom",
     "/proc/thread-self/children",
@@ -261,15 +265,38 @@ def _checked(result: int) -> int:
     return result
 
 
+def _unshare_net(uid: int, gid: int) -> bool:
+    if _libc().unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET) != 0:
+        return False
+    Path("/proc/self/setgroups").write_text("deny\n")
+    Path("/proc/self/uid_map").write_text(f"{uid} {uid} 1\n")
+    Path("/proc/self/gid_map").write_text(f"{gid} {gid} 1\n")
+    return os.getuid() == uid and os.getgid() == gid
+
+
+def _can_unshare(uid: int, gid: int) -> bool:
+    """Try the user and network namespace in a child first: Ubuntu's AppArmor restriction lets
+    unshare succeed and then refuses uid_map, leaving the process in an unmapped namespace."""
+    apparmor = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+    if apparmor.is_file() and apparmor.read_text().strip() != "0":
+        return False
+    pid = os.fork()
+    if pid == 0:
+        ok = False
+        try:
+            ok = _unshare_net(uid, gid)
+        except BaseException:  # noqa: BLE001
+            ok = False
+        os._exit(0 if ok else 1)
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+
+
 def _offline() -> None:
     """An empty network namespace as this same user. Where user namespaces are disabled
     Landlock still applies, including its TCP restrictions where available."""
     uid, gid = os.getuid(), os.getgid()
-    if _libc().unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET) != 0:
-        return
-    Path("/proc/self/uid_map").write_text(f"{uid} {uid} 1\n")
-    Path("/proc/self/setgroups").write_text("deny\n")
-    Path("/proc/self/gid_map").write_text(f"{gid} {gid} 1\n")
+    if _can_unshare(uid, gid):
+        _unshare_net(uid, gid)
 
 
 def _fence(words: Sequence[str]) -> NoReturn:
@@ -290,6 +317,9 @@ def _fence(words: Sequence[str]) -> NoReturn:
         if version < LANDLOCK_LEAST:
             raise OSError(f"this kernel takes Landlock {version}, not {LANDLOCK_LEAST} or later")
         if offline:
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+            if soft > 4096:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (4096, hard))
             _offline()
         _restrict(rules(fence, version), version, offline)
     except OSError as error:

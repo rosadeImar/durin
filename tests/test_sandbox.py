@@ -271,6 +271,21 @@ def test_a_kernel_refusing_user_namespaces_still_applies_landlock(monkeypatch):
     assert (Path("/inputs"), isolation.READS) in seen[0]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux AppArmor userns restriction")
+def test_an_apparmor_restricted_userns_that_fails_uid_map_falls_back_to_landlock(monkeypatch):
+    seen = []
+    monkeypatch.setattr(isolation, "landlock", lambda: 4)
+
+    def broken_unshare(uid: int, gid: int) -> bool:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(isolation, "_unshare_net", broken_unshare)
+    monkeypatch.setattr(isolation, "_restrict", lambda rules, version, offline: seen.append(rules))
+    monkeypatch.setattr(isolation.os, "execvp", lambda *args: None)
+    isolation._fence(["/", "--offline", "--read", "/inputs", "--", "driver"])
+    assert (Path("/inputs"), isolation.READS) in seen[0]
+
+
 @pytest.mark.skipif(
     sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST,
     reason="no agent sandbox",

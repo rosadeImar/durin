@@ -112,15 +112,20 @@ ONE_THREAD = {
 TAIL = 12
 # What the room's process prints of the Python it runs on and the libraries it lacks.
 PROBE = """
-import importlib.metadata, json, sys
+import importlib.metadata, json, pathlib, sys
 lacks = []
 for name in sys.argv[1:]:
     try:
         importlib.metadata.distribution(name)
     except importlib.metadata.PackageNotFoundError:
         lacks.append(name)
-print(json.dumps({"version": list(sys.version_info[:3]), "lacks": lacks,
-                  "roots": [sys.prefix, sys.base_prefix]}))
+roots = list(dict.fromkeys([
+    sys.prefix,
+    sys.base_prefix,
+    str(pathlib.Path(sys.executable).resolve().parents[1]),
+    *(p for p in sys.path if p),
+]))
+print(json.dumps({"version": list(sys.version_info[:3]), "lacks": lacks, "roots": roots}))
 """
 
 
@@ -451,7 +456,6 @@ def _played(
                 environment={**os.environ, **ONE_THREAD, "RESEARCH_ROOM_ROOT": str(room)},
                 stdout=result,
                 stderr=printed,
-                tied=True,
             )
             try:
                 running.process.stdin.close()

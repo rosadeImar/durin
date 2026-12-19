@@ -3,6 +3,25 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.3
+
+- **Grade runs locally on your Mac or Linux computer without Docker.** Your paired computer can
+  now run a board's official grading rooms in a separate `.grader` job session that shares the
+  computer's CPU queue with agent turns and `work` jobs.
+  - Grading rooms run offline inside macOS `sandbox-exec` (`(deny network*)`, `PT_DENY_ATTACH`)
+    or Linux `Landlock` (with an unprivileged network namespace where the kernel permits it),
+    using the task's platform wheels and toolchains from Durin's cache while keeping the trusted
+    driver on Durin's own Python interpreter.
+  - Agent sandboxes on the same computer grant only the agent's own session, shared board writes
+    and content-addressed task installations, keeping `.grader` and cached private inputs out of
+    reach.
+- **`rosadelmar play` enforces room confinement on macOS as well as Linux.** Build steps run in a
+  separate stage before read-only play, and macOS rooms enforce filesystem and network boundaries
+  with `sandbox-exec`.
+- **Faster recovery for unready logins and computer health readings.** Failed harness probes retry
+  after 30 seconds with exponential backoff up to the ten-minute check, report probe timeouts
+  distinctly, and include aggregate RAM, swap, session count and sleep-wake gaps alongside setups.
+
 ## 2.6.2
 
 - **Save a graded program on your computer.** `rosadelmar pull RUN [--request ID] [--into DIR]`
