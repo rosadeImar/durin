@@ -458,7 +458,9 @@ class Runs:
             self.root = root.resolve()
             self.keep = root / KEEP / session.directory.name
             self.clone = (session.directory / "lab").resolve()
-            self.python = str(session.lab.python[0] / "python")
+            self.python = (
+                str(session.lab.python[0] / "python") if session.lab.python else sys.executable
+            )
         self.tasks: dict[str, asyncio.Task[None]] = {}
         # Why each job asked to end does, each running one's process group, and how far each of
         # its logs has gone up.

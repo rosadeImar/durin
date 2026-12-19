@@ -3,6 +3,12 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.5
+
+- **Walled agent sessions open without a local job interpreter.** A walled agent runs its work
+  inside its own container and carries no local Python folder on the host; opening one no longer
+  looks up a local job interpreter.
+
 ## 2.6.4
 
 - **`rosadelmar play` plays a program of many files.** `[program] file` may be in a folder, such
