@@ -73,7 +73,15 @@ from typing import Any, Protocol
 from durin import _json as json
 from durin.session import mask as masks
 from durin.session.frames import decoded, encoded
-from durin.session.isolation import FIRST, GROUPS, SCORE, Fence, fenced, launch_process
+from durin.session.isolation import (
+    FIRST,
+    GROUPS,
+    SCORE,
+    Fence,
+    fenced,
+    launch_process,
+    wait4_async,
+)
 from durin.session.session_program import GRADER, Grader, Session, below
 
 KIND = "job"
@@ -642,7 +650,7 @@ class Runs:
         live = asyncio.ensure_future(self._live(frame, folder))
         GROUPS[process.pid] = self.directory
         try:
-            _, waited, usage = await asyncio.to_thread(os.wait4, process.pid, 0)
+            _, waited, usage = await wait4_async(process.pid)
         finally:
             GROUPS.pop(process.pid, None)
             live.cancel()

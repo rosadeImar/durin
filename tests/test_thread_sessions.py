@@ -470,11 +470,11 @@ def test_a_lab_whose_folder_holds_no_git_ends_saying_nothing_of_git(tmp_path, mo
         directory=directory, model="mine:one", effort=None, prompt="Look.", lab=lab
     )
 
-    def ran(*args, **kwargs):
+    async def ran(*args, **kwargs):
         raise AssertionError(f"Git was run: {args}")
 
-    monkeypatch.setattr(host.subprocess, "run", ran)
-    host._push_end(session)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", ran)
+    asyncio.run(host._push_end(session))
     assert capfd.readouterr().err == ""
 
 

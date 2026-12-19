@@ -146,6 +146,7 @@ import queue
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -1456,32 +1457,44 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _push_end(session: Session) -> None:
+async def _push_end(session: Session) -> None:
     """A lab's ``HEAD`` pushed as it ends to its own end in its island's repository,
     ``lab_cli.ENDS`` and its session's folder's name, its proposal id, through its clone's
     ``origin``, the session's socket (``git-remote-durin``): the tree the run keeps of a folder
     whose working tree and ``.git`` stay here, in the run's repository. It runs no hook the lab
-    planted, and no longer than ``END_SECONDS``. A lab whose folder holds no Git at all, as one
-    that works in no repository of the run's, has no end to push, and nothing is said. What Git
-    says of a push that fails, as of a clone with no commit, is printed, and the lab ends as it
-    would have."""
+    planted, and no longer than ``END_SECONDS``: a Git that takes longer is killed, with its
+    remote's helper, which may hold its pipes. A lab whose folder holds no Git at all, as one that
+    works in no repository of the run's, has no end to push, and nothing is said. What Git says of
+    a push that fails, as of a clone with no commit, is printed, and the lab ends as it would have.
+    Its helper calls back into this loop through the session's bridge, so that it waits on the
+    loop, holding none of its threads."""
     assert session.lab is not None
     git, configured = lab_git(session), lab_cli.config(session.directory)
     if git is None or not git.exists():
         return
     ref = f"HEAD:{lab_cli.ENDS}{session.directory.name}"
+    command = ["git", "--git-dir", str(git), "push", "--quiet", "--no-verify", "origin", ref]
+    pushing = await asyncio.create_subprocess_exec(
+        *command,
+        env={**ENVIRONMENT, "PATH": f"{configured}:{system_path(session.lab)}"},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
     try:
-        pushed = subprocess.run(
-            ["git", "--git-dir", str(git), "push", "--quiet", "--no-verify", "origin", ref],
-            env={**ENVIRONMENT, "PATH": f"{configured}:{system_path(session.lab)}"},
-            capture_output=True,
-            timeout=END_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
+        _, said = await asyncio.wait_for(pushing.communicate(), END_SECONDS)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pushing.pid, signal.SIGKILL)
+        await pushing.wait()
         print(f"{session.directory.name}: its end's push took over {END_SECONDS}s", file=sys.stderr)
         return
-    if pushed.returncode:
-        said = pushed.stderr.decode(errors="replace").strip()
+    finally:
+        if pushing.returncode is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pushing.pid, signal.SIGKILL)
+    if pushing.returncode:
+        said = said.decode(errors="replace").strip()
         print(f"{session.directory.name}: its end was not pushed: {said}", file=sys.stderr)
 
 
@@ -1811,7 +1824,7 @@ async def _serve(
                 _provision, lab, session.directory, tree, opened.get("world") or {}, store
             )
         session = replace(session, lab=lab)
-    if first and (unready := await asyncio.to_thread(_unready, named, row)) is not None:
+    if first and (unready := await isolation.run_unpooled(_unready, named, row)) is not None:
         if bridge is not None:
             bridge.close()
         return _UNSTARTED.format(unready)
@@ -1959,7 +1972,7 @@ async def _serve(
         if runs is not None:
             await runs.close()
         if session.lab is not None and session.lab.socket is not None and not stopped:
-            await asyncio.to_thread(_push_end, session)
+            await _push_end(session)
         frame = {"kind": "ended", **ended}
         if isinstance(frame.get("error"), str):
             frame["error"] = sender.mask.text(frame["error"], "ended")
@@ -2150,7 +2163,7 @@ class _Control:
 
         async def signed() -> None:
             try:
-                await asyncio.to_thread(
+                await isolation.run_unpooled(
                     harnesses.sign_in_headless,
                     word,
                     way,
@@ -2226,7 +2239,7 @@ class _Control:
 
         async def turned() -> None:
             try:
-                await asyncio.to_thread(
+                await isolation.run_unpooled(
                     threads.run,
                     one,
                     self.root,
@@ -2601,7 +2614,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                 if ready is None and laying is None and time.monotonic() >= asked:
                     asked = time.monotonic() + update.SECONDS
                     laying = asyncio.ensure_future(
-                        asyncio.to_thread(_ready, arguments, token, releases)
+                        isolation.run_unpooled(_ready, arguments, token, releases)
                     )
                 if ready is not None and ready != lapsed and not standing.holding.is_set():
                     print(
@@ -2615,7 +2628,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                 if ready is not None and not _turning(standing):
                     # Held while it is measured, after a hold that lapsed too.
                     standing.holding.set()
-                    reach = await asyncio.to_thread(_measured, arguments)
+                    reach = await isolation.run_unpooled(_measured, arguments)
                     if reach is not None and not _turning(standing):
                         release.begin(ready, reach, releases)
                         raise _Updating(ready)
@@ -2679,7 +2692,7 @@ async def _listing(arguments: argparse.Namespace) -> None:
             if changed or at >= full:
                 checked.clear()
                 held, full = now, at + LISTING_SECONDS
-            arguments.setups, arguments.harnesses = await asyncio.to_thread(_checked, checked)
+            arguments.setups, arguments.harnesses = await isolation.run_unpooled(_checked, checked)
             if any(result.why is not None for result in checked.values()):
                 retry = time.monotonic() + delay
                 delay = min(delay * 2, LISTING_SECONDS)
@@ -2702,7 +2715,7 @@ async def _quoting(arguments: argparse.Namespace) -> None:
     while True:
         limits.asked.clear()
         try:
-            limits.read(await asyncio.to_thread(_quotas, arguments.setups))
+            limits.read(await isolation.run_unpooled(_quotas, arguments.setups))
             said = None
         except (OSError, ValueError) as error:
             if str(error) != said:
@@ -2735,7 +2748,7 @@ async def _keeping() -> None:
     said = None
     while True:
         try:
-            await asyncio.to_thread(harnesses.kept)
+            await isolation.run_unpooled(harnesses.kept)
             said = None
         except OSError as error:
             if str(error) != said:
@@ -2773,7 +2786,7 @@ async def _listed(
     """The runs that want this computer, as the relay says them: asked of it now, or, on the second
     wire, as ``computer``'s one connection last brought them."""
     if computer is None:
-        return await asyncio.to_thread(runs, arguments.relay, token)
+        return await isolation.run_unpooled(runs, arguments.relay, token)
     if computer.listed is None:
         raise ConnectionError(computer.waiting or "the relay has brought no list of runs yet")
     return computer.listed
