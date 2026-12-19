@@ -211,3 +211,144 @@ def test_harness_add_with_sign_in_adds_first_then_signs_in_and_checks(monkeypatc
         ("sign_in", "antigravity", "oauth-personal", sandboxes.fence),
         ("checked", "antigravity"),
     ]
+
+
+def test_an_offline_room_denies_network_and_has_no_general_scratch_on_a_mac(tmp_path):
+    fence = Fence(tmp_path, (), (), deny_network=True)
+    profile = isolation.profile(fence)
+    assert "(deny network*)" in profile
+    assert '(deny file-read-data (subpath "/"))' in profile
+    assert '(allow file-write* (subpath "/dev/null"))' in profile
+    assert "(deny network*)" not in isolation.profile(Fence(tmp_path, (), ()))
+
+
+@pytest.mark.skipif(not isolation.can_grade(), reason="no room sandbox")
+def test_a_room_reads_only_its_inputs_and_cannot_dial_a_local_listener(tmp_path):
+    import socket
+
+    from durin.session.session_program import python_roots
+
+    private = tmp_path / "private"
+    private.write_text("for the other room")
+    scratch = tmp_path / "work"
+    scratch.mkdir()
+    fence = Fence(Path.home(), python_roots(), (scratch,), deny_network=True)
+    program = """
+import socket, sys
+from pathlib import Path
+private, work = map(Path, sys.argv[1:3])
+try:
+    private.read_bytes()
+except PermissionError:
+    pass
+else:
+    raise AssertionError("read the other room")
+(work / "mine").touch()
+try:
+    socket.create_connection(("127.0.0.1", int(sys.argv[3])), timeout=1)
+except OSError:
+    pass
+else:
+    raise AssertionError("reached the listener")
+"""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        command = [sys.executable, "-I", "-c", program, str(private), str(scratch), str(port)]
+        done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux user namespaces")
+def test_a_kernel_refusing_user_namespaces_still_applies_landlock(monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+    monkeypatch.setattr(isolation, "landlock", lambda: 4)
+    monkeypatch.setattr(isolation, "_libc", lambda: SimpleNamespace(unshare=lambda flags: -1))
+    monkeypatch.setattr(isolation, "_restrict", lambda rules, version, offline: seen.append(rules))
+    monkeypatch.setattr(isolation.os, "execvp", lambda *args: None)
+    isolation._fence(["/", "--offline", "--read", "/inputs", "--", "driver"])
+    assert (Path("/inputs"), isolation.READS) in seen[0]
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST,
+    reason="no agent sandbox",
+)
+def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, monkeypatch):
+    from durin.computer import host
+    from durin.session.session_program import Lab, Network, Session
+
+    # The run and cache need the same limits even under a system temporary directory,
+    # outside the person's home, and even if the person added their parent for reading.
+    home, root = tmp_path / "home", tmp_path / "runs/run"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(harnesses, "named", lambda name: CODEX)
+    monkeypatch.setattr(sandboxes, "reads", lambda: (tmp_path,))
+    cache = host.Cache(tmp_path / "cache")
+    agent, grader = root / "sessions/one", root / ".grader"
+    for folder in (home, agent / "lab", agent.parent / "two", grader, root / "written"):
+        folder.mkdir(parents=True)
+    (grader / "grading.py").write_text("private")
+    (agent / "link").symlink_to(grader)
+    (root / "written/reply").write_text("shared")
+    cached = cache.path("a" * 64)
+    cached.write_text("private")
+    lab = Lab(Network.of("off"), (root, agent.parent, agent / "link"), {}, 100, 2**30, walled=False)
+    session = Session(agent, None, None, "try", lab=lab, harness="codex")
+    fence = host._fence(session, root, cache)
+    assert fence is not None
+    program = """
+import sys
+from pathlib import Path
+agent, root, cached = map(Path, sys.argv[1:])
+(agent / "lab" / "work").touch()
+assert (root / "written/reply").read_text() == "shared"
+for path in (root / ".grader", root / ".grader/grading.py", agent / "link/grading.py",
+             cached, agent.parent / "two"):
+    try:
+        list(path.iterdir()) if path.is_dir() else path.read_bytes()
+    except PermissionError:
+        continue
+    raise AssertionError(f"agent reached {path}")
+"""
+    command = [sys.executable, "-I", "-c", program, str(agent), str(root), str(cached)]
+    done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_mac_room_denies_attach_and_sweeps_only_its_own_tools(monkeypatch):
+    import signal
+    from types import SimpleNamespace
+
+    from durin import scenario_process as room
+
+    calls = []
+    groups = iter([[21, 22], []])
+
+    def list_children(pid, buffer, size):
+        if buffer is None:
+            return 2
+        children = next(groups)
+        for index, child in enumerate(children):
+            buffer[index] = child
+        return len(children)
+
+    libc = SimpleNamespace(
+        ptrace=lambda *args: calls.append(args), proc_listchildpids=list_children
+    )
+    processes = SimpleNamespace(
+        getpid=lambda: 20,
+        getpgid=lambda pid: 20 if pid == 21 else pid,
+        kill=lambda pid, sig: calls.append(("child", pid, sig)),
+        killpg=lambda pid, sig: calls.append(("group", pid, sig)),
+        waitpid=lambda *_: None,
+        WNOHANG=1,
+    )
+    monkeypatch.setattr(room, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(room, "os", processes)
+    monkeypatch.setattr(room, "LIBC", libc)
+    monkeypatch.setattr(room.resource, "setrlimit", lambda *_: None)
+    room.confine()
+    room.sweep()
+    assert calls == [(31, 0, 0, 0), ("child", 21, signal.SIGKILL), ("group", 22, signal.SIGKILL)]

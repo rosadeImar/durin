@@ -54,6 +54,7 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
     and a thread's turn of a harness it does not have, with what follows each, its host answers
     each as its newest example says (``host._Control``)."""
     monkeypatch.setattr(setups, "size", lambda: {"cores": 8, "memory_bytes": 17179869184})
+    monkeypatch.setattr(setups.isolation, "can_grade", lambda: True)
     up, down = _newest("computer/up"), _examples("computer/down")
     said = {"harness": "codex", "name": "codex-acp", "version": "0.9.0", "models": ["gpt-6"]}
     # Its person's own login of Codex and an account of it, each with its plan's limits as read.
@@ -209,12 +210,13 @@ def test_our_end_says_its_examples_and_reads_the_relays():
             relay.wire,
             relay.size,
             relay.resources,
+            relay.grader,
         )
         return came, answered, said, relay._unknown
 
     came, answered, said, unknown = asyncio.run(scripted())
     computers = down["computers"][-1]
-    keys = ("computers", "setups", "unready", "room", "wire", "size", "resources")
+    keys = ("computers", "setups", "unready", "room", "wire", "size", "resources", "grader")
     assert said == tuple(computers[key] for key in keys) and unknown == 0
     assert answered == down["frame"][-1]["frame"]
     for kind, example in up.items():

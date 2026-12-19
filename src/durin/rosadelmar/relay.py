@@ -49,13 +49,13 @@ A computer says what setups it offers beside its presence (``durin.computer.setu
 message, ``{"setups": [ROW, ...], "unready": {NAME: WHY}, "room": BOOL, "wire": [OLDEST, NEWEST],
 "size": {"cores": N, "memory_bytes": N}}``: the rows it offers, of those each it cannot run a lab
 on now with why, whether it holds its labs in a room of ours, the wires whose labs its host serves
-(``LABS`` to ``WIRE``), and, a person's, its logical CPUs and memory. It says
+(``LABS`` to ``WIRE``), and, a person's, its logical CPUs and memory. A host that can run
+grading rooms adds ``"grader": true`` independently of the wire its labs speak. It says
 it as each connection opens and again as it changes (``say``): on wire 1 on each run's connection,
 and on wire 2 once, up its one connection. The relay keeps its newest word while the computer holds
 a run and tells our end each of its keys beside where the computer stands, by its person, which our
-end reads in ``offered``, ``unready``, ``room``, ``wire`` and ``size``: a computer that has said
-none of a key, a host before it, has no entry there, nor does any computer where the relay passes
-none of it, as one before ``size`` does.
+end reads in ``offered``, ``unready``, ``room``, ``wire``, ``grader`` and ``size``. There is no
+entry for a key that its host did not send or its relay did not pass along.
 
 A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with neither a
 receipt nor any byte of what this end sent leaving it meanwhile, closes its connection, which dials
@@ -374,6 +374,7 @@ class _Run:
         self.resources: dict[str, dict[str, Any]] = {}
         self.room: dict[str, bool] = {}
         self.wire: dict[str, list[int]] = {}
+        self.grader: dict[str, bool] = {}
         self.size: dict[str, dict[str, int]] = {}
         # Why the relay last turned this connection away while it dials again by itself, as it does
         # a computer whose run's machine has not dialled yet (503); None once it is connected.
@@ -555,6 +556,7 @@ class _Run:
             self.resources = dict(said.get("resources", {}))
             self.room = dict(said.get("room", {}))
             self.wire = dict(said.get("wire", {}))
+            self.grader = dict(said.get("grader", {}))
             self.size = dict(said.get("size", {}))
             return
         if "end" not in said or ("id" not in said and "have" not in said):

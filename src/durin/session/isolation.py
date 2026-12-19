@@ -63,17 +63,38 @@ PR_SET_NO_NEW_PRIVS, LANDLOCK_RULE_PATH_BENEATH, LANDLOCK_CREATE_RULESET_VERSION
 READS, CHANGES, OF_A_FILE = 0x000D, 0x7FF2, 0x4007
 KNOWN = {1: 0x1FFF, 2: 0x3FFF}
 LANDLOCK_LEAST = 2
+# Landlock 4 and later can refuse both binding and connecting TCP ports.
+TCP = (1 << 0) | (1 << 1)
+# A grading room reads its interpreter and its inputs, plus system programs and their loaders.
+SYSTEM_READS = (
+    "/bin",
+    "/usr/bin",
+    "/lib",
+    "/lib64",
+    "/usr/lib",
+    "/usr/lib64",
+    "/etc/ld.so.cache",
+    "/System",
+    "/Library/Apple",
+    "/private/var/db/dyld",
+    "/dev/random",
+    "/dev/urandom",
+    "/proc/thread-self/children",
+)
 
 
 @dataclass(frozen=True, slots=True)
 class Fence:
     """What a fenced process reaches of its person's ``home``: what it reads (``readable``) and
     what it reads and writes (``writable``), a name holding ``*`` standing for any name in its
-    folder. The rest of the home it neither reads nor lists, though it may see what is there."""
+    folder. A host's run and cache (``private``) have the same limits even outside the home.
+    A room (``deny_network``) gets only the named paths, system programs and /dev/null."""
 
     home: Path
     readable: tuple[Path, ...]
     writable: tuple[Path, ...]
+    deny_network: bool = False
+    private: tuple[Path, ...] = ()
 
 
 @dataclass(slots=True)
@@ -125,7 +146,7 @@ def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
     if fence is None:
         return list(command)
     if sys.platform == "darwin":
-        if not _has_keychains(fence):
+        if not fence.deny_network and not _has_keychains(fence):
             return [
                 SANDBOX,
                 "-p",
@@ -139,6 +160,8 @@ def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
             ]
         return [SANDBOX, "-p", profile(fence), *command]
     named = [
+        *(["--offline"] if fence.deny_network else []),
+        *(word for path in fence.private for word in ("--private", str(path))),
         *(word for path in fence.readable for word in ("--read", str(path))),
         *(word for path in fence.writable for word in ("--write", str(path))),
     ]
@@ -153,6 +176,11 @@ def landlock() -> int:
     return max(found, 0)
 
 
+def can_grade() -> bool:
+    """A room needs Seatbelt or Landlock including its right to truncate (version 3)."""
+    return (sys.platform == "darwin" and Path(SANDBOX).is_file()) or landlock() >= 3
+
+
 def rules(fence: Fence, version: int) -> list[tuple[Path, int]]:
     """Landlock's rules of ``fence``, each a path and the rights it grants beneath it, on a kernel
     of Landlock's ``version``: everything of the computer but the home read, by the fewest rules,
@@ -160,38 +188,47 @@ def rules(fence: Fence, version: int) -> list[tuple[Path, int]]:
     or above it, and its devices, processes and temporary folders changed, but one that holds the
     home; of the home, what it names readable read, and what it names writable read and
     changed."""
-    known, home = KNOWN.get(version, READS | CHANGES), fence.home.resolve()
+    known = KNOWN.get(version, READS | CHANGES)
     found: list[tuple[Path, int]] = []
-    at = Path("/")
-    for part in home.parts[1:]:
-        try:
-            beside = [entry for entry in sorted(at.iterdir()) if entry.name != part]
-        except OSError:
-            beside = []
-        found += [(entry, READS) for entry in beside if _apart(entry, home)]
-        at /= part
-    system = (Path(path).resolve() for path in (*LINUX_WRITES, tempfile.gettempdir()))
-    found += [(path, READS | CHANGES) for path in system if not home.is_relative_to(path)]
+    if fence.deny_network:
+        found += [(Path(path), READS) for path in SYSTEM_READS]
+        found.append((Path(os.devnull), READS | CHANGES))
+    else:
+        private = {path.resolve() for path in (fence.home, *fence.private)}
+        # Split only ancestors of a private tree. No sibling or temporary-folder grant may
+        # implicitly reopen a whole run, even when the host lives outside the home.
+        for at in {parent for path in private for parent in path.parents}:
+            if any(at.is_relative_to(path) for path in private):
+                continue
+            try:
+                beside = sorted(at.iterdir())
+            except OSError:
+                continue
+            found += [(entry, READS) for entry in beside if apart(entry, private)]
+        system = (Path(path).resolve() for path in (*LINUX_WRITES, tempfile.gettempdir()))
+        found += [(path, READS | CHANGES) for path in system if apart(path, private)]
     found += [(path, READS) for path in fence.readable]
     found += [(path, READS | CHANGES) for path in fence.writable]
     return [(path, rights & known) for path, rights in found]
 
 
-def _apart(entry: Path, home: Path) -> bool:
-    """Whether ``entry``, its links followed as a rule follows them, lies apart from ``home``:
+def apart(entry: Path, private: set[Path]) -> bool:
+    """Whether ``entry``, its links followed as a rule follows them, lies apart from every tree:
     neither in it nor holding it."""
     try:
         target = entry.resolve()
     except (OSError, RuntimeError):
         return False
-    return not (home.is_relative_to(target) or target.is_relative_to(home))
+    return all(not (path.is_relative_to(target) or target.is_relative_to(path)) for path in private)
 
 
-def _restrict(granted: Sequence[tuple[Path, int]], version: int) -> None:
+def _restrict(granted: Sequence[tuple[Path, int]], version: int, offline: bool) -> None:
     """This process, and all it starts from here on, reaches only what ``granted`` grants of what
     Landlock's ``version`` knows; a path not there grants nothing. A kernel that refuses raises."""
     libc, handled = _libc(), KNOWN.get(version, READS | CHANGES)
     attribute = struct.pack("Q", handled)
+    if offline and version >= 4:
+        attribute += struct.pack("Q", TCP)
     ruleset = _checked(libc.syscall(LANDLOCK_CREATE_RULESET, attribute, len(attribute), 0))
     for path, rights in granted:
         try:
@@ -224,18 +261,37 @@ def _checked(result: int) -> int:
     return result
 
 
+def _offline() -> None:
+    """An empty network namespace as this same user. Where user namespaces are disabled
+    Landlock still applies, including its TCP restrictions where available."""
+    uid, gid = os.getuid(), os.getgid()
+    if _libc().unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET) != 0:
+        return
+    Path("/proc/self/uid_map").write_text(f"{uid} {uid} 1\n")
+    Path("/proc/self/setgroups").write_text("deny\n")
+    Path("/proc/self/gid_map").write_text(f"{gid} {gid} 1\n")
+
+
 def _fence(words: Sequence[str]) -> NoReturn:
     """Become the command after ``--`` within the fence of ``HOME`` and each ``--read`` and
     ``--write`` path before it; refusing to start it, with 126, where the fence does not hold."""
     split = words.index("--")
     home, named, command = words[0], words[1:split], words[split + 1 :]
-    readable = [Path(path) for flag, path in zip(named[::2], named[1::2]) if flag == "--read"]
-    writable = [Path(path) for flag, path in zip(named[::2], named[1::2]) if flag == "--write"]
+    offline = named[:1] == ["--offline"]
+    if offline:
+        named = named[1:]
+
+    def paths(option: str) -> tuple[Path, ...]:
+        return tuple(Path(path) for flag, path in zip(named[::2], named[1::2]) if flag == option)
+
+    fence = Fence(Path(home), paths("--read"), paths("--write"), offline, paths("--private"))
     version = landlock()
     try:
         if version < LANDLOCK_LEAST:
             raise OSError(f"this kernel takes Landlock {version}, not {LANDLOCK_LEAST} or later")
-        _restrict(rules(Fence(Path(home), tuple(readable), tuple(writable)), version), version)
+        if offline:
+            _offline()
+        _restrict(rules(fence, version), version, offline)
     except OSError as error:
         print(f"durin: its sandbox did not hold: {error}", file=sys.stderr)
         sys.exit(126)
@@ -254,23 +310,28 @@ def profile(fence: Fence) -> str:
     system's devices and temporary folders. Where its person's Keychains are not writable,
     ``/usr/bin/security`` is refused too, so that a harness falls back to a file at once instead of
     popping a Keychain dialog. Its paths are as the sandbox sees them, links resolved."""
-    home = fence.home.resolve()
     writable = [_filter(path) for path in fence.writable]
-    no_keychain = not _has_keychains(fence)
-    readable = (
-        [_filter(path) for path in fence.readable]
-        + ([_filter(NO_KEYCHAIN)] if no_keychain else [])
-        + writable
-    )
+    readable = [_filter(path) for path in fence.readable]
+    home = Path("/") if fence.deny_network else fence.home
     lines = [
         "(version 1)",
         "(allow default)",
-        f"(deny file-read-data (subpath {_quoted(str(home))}))",
+        f"(deny file-read-data {_filter(home)})",
         '(deny file-write* (subpath "/"))',
-        f"(allow file-write* {' '.join(f'(subpath {_quoted(each)})' for each in SYSTEM_WRITES)})",
     ]
-    if no_keychain:
+    if fence.deny_network:
+        lines.append("(deny network*)")
+        readable += [_filter(Path(path)) for path in SYSTEM_READS]
+        writable.append(_filter(Path(os.devnull)))
+    else:
+        lines.append(f"(allow file-write* {' '.join(_filter(Path(p)) for p in SYSTEM_WRITES)})")
+        for path in fence.private:
+            lines.append(f"(deny file-read-data file-write* {_filter(path)})")
+    if not _has_keychains(fence):
         lines.append(f"(deny process-exec (literal {_quoted(SECURITY)}))")
+        if not fence.deny_network:
+            readable.append(_filter(NO_KEYCHAIN))
+    readable += writable
     lines += [f"(allow file-read-data {' '.join(readable)})"] if readable else []
     lines += [f"(allow file-write* {' '.join(writable)})"] if writable else []
     return "\n".join(lines) + "\n"

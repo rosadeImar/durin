@@ -50,15 +50,23 @@ FILE_WRITES = 0x4002
 # program that starts a tool with its output thrown away (`subprocess.DEVNULL`) opens it.
 NULL = "/dev/null"
 LANDLOCK_CREATE_RULESET, LANDLOCK_ADD_RULE, LANDLOCK_RESTRICT_SELF = 444, 445, 446
-PR_SET_NO_NEW_PRIVS, LANDLOCK_RULE_PATH_BENEATH = 38, 1
+PR_SET_NO_NEW_PRIVS, PR_SET_DUMPABLE, LANDLOCK_RULE_PATH_BENEATH = 38, 4, 1
+PR_SET_CHILD_SUBREAPER = 36
+PT_DENY_ATTACH = 31
 # How long a sweep waits for the processes it killed to be gone.
 SWEEP_SECONDS = 5
 
 
 def _checked(result: int, step: str) -> int:
     if result < 0:
-        raise OSError(ctypes.get_errno(), f"Landlock {step}")
+        raise OSError(ctypes.get_errno(), step)
     return result
+
+
+def subreaper() -> None:
+    """On Linux, adopt orphaned descendants so the next local sweep sees them."""
+    if sys.platform == "linux":
+        _checked(LIBC.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), "PR_SET_CHILD_SUBREAPER")
 
 
 def confine(scratch: Path | None = None) -> None:
@@ -75,6 +83,20 @@ def confine(scratch: Path | None = None) -> None:
     if scratch is not None:
         os.environ["TMPDIR"] = str(scratch)
         tempfile.tempdir = str(scratch)
+    if sys.platform == "linux":
+        if scratch is not None and os.environ.get("RESEARCH_ROOM_ROOT"):
+            subreaper()
+        _checked(LIBC.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0), "dumpable")
+        _restrict_writes(scratch)
+    elif sys.platform == "darwin":
+        # The launcher already applied the room's file and network limits with sandbox-exec.
+        # The kernel may refuse the request to prevent a debugger attaching.
+        LIBC.ptrace(PT_DENY_ATTACH, 0, 0, 0)
+    if scratch is None:
+        resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+
+
+def _restrict_writes(scratch: Path | None) -> None:
     rights = struct.pack("Q", WRITES)
     ruleset = _checked(LIBC.syscall(LANDLOCK_CREATE_RULESET, rights, len(rights), 0), "ruleset")
     for path, granted in ((NULL, FILE_WRITES), *(() if scratch is None else ((scratch, WRITES),))):
@@ -89,8 +111,6 @@ def confine(scratch: Path | None = None) -> None:
             os.close(held)
     _checked(LIBC.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "no_new_privs")
     _checked(LIBC.syscall(LANDLOCK_RESTRICT_SELF, ruleset, 0), "restriction")
-    if scratch is None:
-        resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
 
 
 def tools(folder: Path) -> bool:
@@ -109,10 +129,47 @@ def _stat(pid: int) -> tuple[str, int] | None:
     return state, int(parent)
 
 
+def _children() -> list[int]:
+    """A local room has no private PID namespace. Only its own children are ours to stop."""
+    if sys.platform == "linux":
+        return list(map(int, Path("/proc/thread-self/children").read_text().split()))
+    pid = os.getpid()
+    count = LIBC.proc_listchildpids(pid, None, 0)
+    children = (ctypes.c_int * (count + 1))()
+    found = LIBC.proc_listchildpids(pid, children, ctypes.sizeof(children))
+    return [child for child in children[:found] if child > 0]
+
+
+def sweep_local() -> None:
+    """Stop tools in their own groups, and direct children sharing the driver's group.
+    The launcher's tether ends the whole group when the driver itself ends."""
+    # On Linux the launcher is a subreaper. A child that leaves its group is still
+    # adopted here when its parent ends, so read the children again after each pass.
+    deadline = time.monotonic() + SWEEP_SECONDS
+    while children := _children():
+        for child in children:
+            try:
+                if os.getpgid(child) == child:
+                    os.killpg(child, signal.SIGKILL)
+                else:
+                    os.kill(child, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass  # A Mac may refuse a signal to a group that has already exited.
+            try:
+                os.waitpid(child, os.WNOHANG)
+            except ChildProcessError:
+                pass
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"children {children} outlived {SWEEP_SECONDS} s of SIGKILL")
+        time.sleep(0.01)
+
+
 def sweep() -> None:
-    """End every process of this room but this one and those it runs under. A room has a pid
-    namespace of its own, so they are every process a scenario or a build started, a daemon that
-    left its session included; the room's own init reaps them. Never call it outside a room."""
+    """End what a scenario or a build started. Only in a Linux room with its own PID
+    namespace may we sweep every process but this one and its ancestors."""
+    if sys.platform != "linux" or os.environ.get("RESEARCH_ROOM_ROOT"):
+        sweep_local()
+        return
     keep, pid = set(), os.getpid()
     while pid > 0 and (found := _stat(pid)) is not None:
         keep.add(pid)

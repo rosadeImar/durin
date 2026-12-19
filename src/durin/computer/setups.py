@@ -52,6 +52,7 @@ from typing import Any
 from durin import _json as json
 from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar.relay import LABS, WIRE
+from durin.session import isolation
 
 # The name of the file of rows our end writes for its run's machine.
 FILE = "setups.toml"
@@ -208,6 +209,7 @@ def word(
         "unready": {row.name: why for row in offering if (why := row.unready()) is not None},
         "room": room,
         "wire": [LABS, WIRE],
+        **({"grader": True} if not room and isolation.can_grade() else {}),
         **({} if room else {"size": size(), "harnesses": list(harnesses)}),
         **({"quota": readings} if readings else {}),
         **({"resources": dict(resources)} if not room and resources else {}),

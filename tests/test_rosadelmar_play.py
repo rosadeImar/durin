@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from durin import play
+from durin.session import isolation
 
 EXAMPLE = Path(__file__).resolve().parent / "support/task-repo"
 
@@ -89,9 +90,7 @@ def solve(request):
 """
 
 
-@pytest.mark.skipif(
-    play._unconfined(sys.executable) is not None, reason="this computer takes no room's rights"
-)
+@pytest.mark.skipif(not isolation.can_grade(), reason="this computer takes no room's rights")
 @pytest.mark.parametrize("tools", [False, True])
 def test_a_program_has_a_rooms_rights_and_no_more(repository, capsys, tools):
     """It may write no file but beneath its scratch folder, and that and start processes only
@@ -268,3 +267,29 @@ def test_audit_reports_static_and_played_warnings_without_failing(repository, ca
     assert status == 0, out
     assert "audit warning: grading.py imports missing_library" in out
     assert "audit warning: degenerate:return_empty_list" in out
+
+
+@pytest.mark.skipif(not isolation.can_grade(), reason="no room sandbox")
+def test_only_the_build_can_write_its_output(repository, capsys):
+    folder = repository / "rosadelmar"
+    (folder / "program_call.py").write_text("""
+def build_program(path, built):
+    (built / 'made').write_text('ready')
+
+def check_program(path, built):
+    assert (built / 'made').read_text() == 'ready'
+    try:
+        (built / 'made').write_text('changed')
+    except PermissionError:
+        return
+    raise AssertionError("play can change a finished build")
+
+def load_program(path, built):
+    return (built / 'made').read_text()
+
+def answer_request(program, request):
+    assert program == 'ready'
+    return []
+""")
+    status, out, _ = played(capsys, str(folder))
+    assert status == 0 and "starter.py: 0 over 20 seeds" in out, out
