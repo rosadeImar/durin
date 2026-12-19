@@ -50,6 +50,13 @@ SANDBOX = "/usr/bin/sandbox-exec"
 SECURITY = "/usr/bin/security"
 NO_KEYCHAIN = Path(__file__).resolve().parent / "no_keychain"
 SYSTEM_WRITES = ("/dev", "/private/var/folders", "/private/tmp")
+MAC_PRIVATE_READS = (
+    "/Users",
+    "/Volumes",
+    "/private/tmp",
+    "/private/var/tmp",
+    "/private/var/folders",
+)
 # Linux's fence: this file as a program, its word, and what a fenced process writes beside its
 # fence's own there: the system's devices, its processes' files (a shell marks itself what Linux
 # kills first, `FIRST`) and the temporary folders.
@@ -342,16 +349,25 @@ def profile(fence: Fence) -> str:
     popping a Keychain dialog. Its paths are as the sandbox sees them, links resolved."""
     writable = [_filter(path) for path in fence.writable]
     readable = [_filter(path) for path in fence.readable]
-    home = Path("/") if fence.deny_network else fence.home
+    denied = (
+        dict.fromkeys(
+            (
+                *(_filter(Path(path)) for path in MAC_PRIVATE_READS),
+                _filter(fence.home),
+                *(_filter(path) for path in fence.private),
+            )
+        )
+        if fence.deny_network
+        else (_filter(fence.home),)
+    )
     lines = [
         "(version 1)",
         "(allow default)",
-        f"(deny file-read-data {_filter(home)})",
+        f"(deny file-read-data {' '.join(denied)})",
         '(deny file-write* (subpath "/"))',
     ]
     if fence.deny_network:
         lines.append("(deny network*)")
-        readable += [_filter(Path(path)) for path in SYSTEM_READS]
         writable.append(_filter(Path(os.devnull)))
     else:
         lines.append(f"(allow file-write* {' '.join(_filter(Path(p)) for p in SYSTEM_WRITES)})")

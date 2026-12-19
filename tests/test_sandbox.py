@@ -217,7 +217,9 @@ def test_an_offline_room_denies_network_and_has_no_general_scratch_on_a_mac(tmp_
     fence = Fence(tmp_path, (), (), deny_network=True)
     profile = isolation.profile(fence)
     assert "(deny network*)" in profile
-    assert '(deny file-read-data (subpath "/"))' in profile
+    assert '(deny file-read-data (subpath "/Users")' in profile
+    assert f'(subpath "{tmp_path.resolve()}")' in profile
+    assert "/private/var/folders" not in profile.split("(allow file-write*")[1]
     assert '(allow file-write* (subpath "/dev/null"))' in profile
     assert "(deny network*)" not in isolation.profile(Fence(tmp_path, (), ()))
 
