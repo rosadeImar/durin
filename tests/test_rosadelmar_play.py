@@ -36,7 +36,7 @@ def played(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, st
 
 
 def score(line: str) -> float:
-    return float(re.search(r": ([0-9.e-]+) over 20 seeds$", line)[1])
+    return float(re.search(r": ([0-9.e-]+)(?: ± \S+)? over 20 seeds$", line)[1])
 
 
 def test_the_example_tasks_starter_and_greedy_score_and_overfull_is_refused(repository, capsys):
@@ -253,7 +253,7 @@ def test_audit_repeats_the_draw_and_plays_probes_and_declared_programs(repositor
     assert status == 1, out
     assert "non-deterministic" not in out
     assert "audit error" in out and "must beat" in out
-    assert "degenerate:return_empty_list: 0 over" in out
+    assert "degenerate:return_empty_list: 0 ± 0 over" in out
     assert "degenerate:echo_first_arg: refused" in out
     assert out.count("  degenerate:") == 6
 
@@ -267,6 +267,106 @@ def test_audit_reports_static_and_played_warnings_without_failing(repository, ca
     assert status == 0, out
     assert "audit warning: grading.py imports missing_library" in out
     assert "audit warning: degenerate:return_empty_list" in out
+
+
+def test_a_folder_starter_is_its_programs_files_and_each_check_is_laid_over_it(tmp_path):
+    """A folder of the target as the starter leaves out the task's folder, checks, data rows'
+    files, Git's, dotfiles, caches and a crate's build. A check is found in the task's folder
+    before the target's: a file is laid at the program's file and a folder's files at theirs, as
+    a trivial answer is laid."""
+    for path, text in {
+        "Cargo.toml": "[package]",
+        "src/lib.rs": "starter",
+        "src/util.rs": "util",
+        ".gitignore": "target/",
+        ".git/HEAD": "ref",
+        "src/__pycache__/util.pyc": "",
+        "target/debug/lib.rlib": "",
+        "checks/lib.rs": "solution",
+        "solutions/fast.rs": "fast",
+        "data/answers.jsonl": "",
+        "rosadelmar/task.toml": "",
+        "rosadelmar/checks/faster/src/util.rs": "faster",
+    }.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    target = {
+        "starter": ".",
+        "try": ["checks/faster", "checks/lib.rs", "solutions/fast.rs", "absent.rs"],
+    }
+    task = {"data": [{"path": "data/answers.jsonl", "scope": "private"}]}
+    programs = play._programs(
+        tmp_path / "rosadelmar",
+        target,
+        tmp_path,
+        "src/lib.rs",
+        probes=[("degenerate:x", "x")],
+        task=task,
+    )
+    starter = {"Cargo.toml": b"[package]", "src/lib.rs": b"starter", "src/util.rs": b"util"}
+    assert list(programs) == [
+        (".", starter),
+        ("checks/faster", {**starter, "src/util.rs": b"faster"}),
+        ("checks/lib.rs", {**starter, "src/lib.rs": b"solution"}),
+        ("solutions/fast.rs", {**starter, "src/lib.rs": b"fast"}),
+        ("absent.rs", None),
+        ("degenerate:x", {**starter, "src/lib.rs": b"x"}),
+    ]
+
+
+# A starter of two modules, its program's file one folder down, which imports the other.
+SOLVE = """from .order import order
+
+
+def solve(request):
+    room, taken = request["capacity"], []
+    for index in order(request):
+        if request["weights"][index] <= room:
+            taken.append(index)
+            room -= request["weights"][index]
+    return taken
+"""
+IN_ORDER = "def order(request):\n    return range(len(request['weights']))\n"
+BY_VALUE = """def order(request):
+    weights, values = request["weights"], request["values"]
+    return sorted(range(len(weights)), key=lambda i: values[i] / weights[i], reverse=True)
+"""
+
+
+def test_a_folder_starters_checks_play_over_it_and_a_clean_audit_ends_with_its_receipt(
+    repository, capsys
+):
+    folder = repository / "rosadelmar"
+    (folder / "starter.py").unlink()
+    for path, text in (
+        (repository / "solver/src/solve.py", SOLVE),
+        (repository / "solver/src/order.py", IN_ORDER),
+        (folder / "checks/by-value/src/order.py", BY_VALUE),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    toml = folder / "task.toml"
+    toml.write_text(
+        toml.read_text()
+        .replace(
+            'try = ["examples/greedy.py", "examples/overfull.py"]',
+            'starter = "solver"\nimproved = ["checks/by-value"]\n'
+            'shortcuts = ["examples/overfull.py"]',
+        )
+        .replace('call = "solve"', 'call = "solve"\nfile = "src/solve.py"')
+    )
+    status, out, _ = played(capsys, str(folder), "--audit")
+    lines = {line.split(":")[0].strip(): line for line in out.splitlines()}
+    assert status == 0 and "audit warning" not in out, out
+    starter = re.search(r"solver: ([0-9.]+ ± [0-9.e-]+) over 20 seeds", out)[1]
+    assert score(lines["checks/by-value"]) > score(lines["solver"])
+    assert "examples/overfull.py: refused" in out
+    assert (
+        f"audit receipt: starter {starter} standard error (repeat identical); "
+        "improved (1) beat it; shortcuts rejected (1, and 6 of 6 trivial answers, "
+        "scored lower or refused); [[data]] split disjoint (0 public, 0 private, "
+        "no shared file)" in out
+    )
 
 
 @pytest.mark.skipif(not isolation.can_grade(), reason="no room sandbox")
@@ -292,4 +392,4 @@ def answer_request(program, request):
     return []
 """)
     status, out, _ = played(capsys, str(folder))
-    assert status == 0 and "starter.py: 0 over 20 seeds" in out, out
+    assert status == 0 and "starter.py: 0 ± 0 over 20 seeds" in out, out

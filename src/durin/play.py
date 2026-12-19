@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -40,6 +42,7 @@ import tempfile
 import time
 import tomllib
 import zipfile
+from collections.abc import Collection
 from pathlib import Path
 
 PLAY = """\
@@ -49,8 +52,12 @@ rosadelmar play FOLDER [--seeds N] [--part feedback|holdout] [--data FOLDER] [--
 Plays an offered task's folder on this computer, before you offer it: its starter and each program
 its [target] names, each in a process of its own, with its grading.py and the stand-in for our
 harness every room of ours runs, scenario_process.py. Each program plays the same seeds, which it
-draws, and it prints each one's score, or why it was refused, broke or ran past the task's deadline.
-It sends nothing anywhere.
+draws, and it prints each one's score, ± the standard error of its [score] compare over the seeds,
+or why it was refused, broke or ran past the task's deadline. It sends nothing anywhere.
+
+The starter is a file or a folder. A program [target] names, found in the task's folder or else
+in the target's, is laid over the starter's files: a file in place of the [program] file, or a
+folder's files at their own paths.
 
   --seeds N        how many seeds each program plays: 20 unless set
   --part P         feedback, unless holdout: the part data.part names to the grading
@@ -60,9 +67,9 @@ It sends nothing anywhere.
                    the Git repository FOLDER is in
   --python PYTHON  the Python to play on: the one that has the task's [libraries], 3.11 or newer
   --audit          check the task's data, imports and scores, repeat the starter on the same
-                   seeds and try trivial answers for a [program] call. Exit 1 on audit errors.
-                   Naming improved or shortcuts in [target] runs the checks and repeats the
-                   starter even without --audit.
+                   seeds and try trivial answers for a [program] call. Exit 1 on audit errors;
+                   an audit without them ends with its receipt. Naming improved or shortcuts in
+                   [target] runs the checks and repeats the starter even without --audit.
 
 Past any build, each program and the grading run as a room's processes do: they can write no file
 but /dev/null and start no process or thread, or, for a task whose rooms run tools, write only
@@ -77,6 +84,9 @@ SCENARIO_PROCESS = Path(__file__).with_name("scenario_process.py")
 # The task's own files a room holds, beside its target.zip.
 TASK_FILES = ("task.toml", "grading.py", "program_call.py")
 STARTER, STARTER_FOLDER, ENTRY = "starter.py", "starter", "program.py"
+# A name a program's file or folder may have (`program_tree.path_allowed`): it begins with a
+# letter, a digit or an underscore, and is no cache's. A folder's program leaves out the rest.
+NAME = re.compile(r"(?!__pycache__$)[A-Za-z0-9_][A-Za-z0-9_.-]*")
 # What a seed is: a whole number below 2^62.
 SEEDS_BELOW = 2**62
 # The Python the stand-in needs: tomllib's.
@@ -215,10 +225,10 @@ def play(options: argparse.Namespace) -> int:
         )
         failed = False
         scores = {}
-        per_seed_seconds = None
+        per_seed_seconds = starter_se = None
         call = task.get("program", {}).get("call", "")
         probes = task_audit.degenerate_probes(call) if options.audit and call.isidentifier() else []
-        programs = _programs(folder, target, root, entry, repeat=audit, probes=probes)
+        programs = _programs(folder, target, root, entry, repeat=audit, probes=probes, task=task)
         for number, (name, files) in enumerate(programs):
             if files is None:
                 print(f"  {name}: no such file")
@@ -242,6 +252,7 @@ def play(options: argparse.Namespace) -> int:
             )
             if number == 0 and "score" in said:
                 per_seed_seconds = (time.monotonic() - started) / len(seeds)
+                starter_se = said.get("se")
             scores[name if number else "starter"] = said.get("score")
             print(f"  {name}: {_said(said)}")
             failed |= "failed" in said or (number == 0 and "score" not in said)
@@ -273,6 +284,19 @@ def play(options: argparse.Namespace) -> int:
             for error in report["errors"]:
                 print(f"  audit error: {error}")
             failed |= options.audit and not report["ok"]
+        if not failed and static["ok"] and played["ok"]:
+            # What the audit checked. A trivial answer that matches the starter is only warned of.
+            matched = sum(w.startswith(task_audit.DEGENERATE) for w in played["warnings"])
+            rows = task.get("data", [])
+            private = sum(row["scope"] == "private" for row in rows)
+            spread = "" if starter_se is None else f" ± {starter_se:.3g} standard error"
+            print(
+                f"  audit receipt: starter {scores['starter']:.6g}{spread} (repeat identical); "
+                f"improved ({len(improved)}) beat it; shortcuts rejected ({len(shortcuts)}, and "
+                f"{len(probes) - matched} of {len(probes)} trivial answers, scored lower or "
+                f"refused); [[data]] split disjoint ({len(rows) - private} public, {private} "
+                f"private, no shared file)"
+            )
     return 1 if failed else 0
 
 
@@ -377,33 +401,81 @@ def _lay_room(folder: Path, task: dict, root: Path | None, data: Path | None, ro
 
 
 def _programs(
-    folder: Path, target: dict, root: Path | None, entry: str, *, repeat=False, probes=()
+    folder: Path,
+    target: dict,
+    root: Path | None,
+    entry: str,
+    *,
+    repeat=False,
+    probes=(),
+    task: dict | None = None,
 ):
     """The starter, then each program ``[target]`` names, each its name and its files by their
-    paths in its folder (its one file as ``entry``), or None for one that is not there."""
+    paths in its folder, ``entry`` among them, or None for one that is not there. The starter is
+    a file, laid at ``entry``, or a folder (`_tree`). A program ``[target]`` names, in the task's
+    folder or else the target's, is laid over the starter's files: a file at ``entry``, or a
+    folder's files at their own paths, as each trivial answer of ``probes`` is laid at ``entry``."""
+    # A folder of the target holds more than a program: the task's own folder, any check program
+    # `[target]` names outside `checks/`, and the files of its ``task``'s [[data]] rows.
+    names = tuple(
+        dict.fromkeys(
+            name for key in ("try", "improved", "shortcuts") for name in target.get(key, [])
+        )
+    )
+    rows = (task or {}).get("data", [])
+    left_out = [folder.resolve(), *(root.resolve() / row["path"] for row in rows)] if root else []
+    starter_out = [*left_out, *(root.resolve() / name for name in names)] if root else []
     if "starter" in target:
-        path = root / target["starter"]
-        starter = target["starter"]
-        files = {entry: path.read_bytes()} if path.is_file() else None
+        starter, path = target["starter"], (root / target["starter"] if root else None)
     elif (folder / STARTER).is_file():
-        starter, files = STARTER, {entry: (folder / STARTER).read_bytes()}
+        starter, path = STARTER, folder / STARTER
     else:
-        own = folder / STARTER_FOLDER
-        starter = f"{STARTER_FOLDER}/"
-        files = {
-            path.relative_to(own).as_posix(): path.read_bytes()
-            for path in sorted(own.rglob("*"))
-            if path.is_file() and "__pycache__" not in path.parts
-        }
-    yield starter, files or None
+        starter, path = f"{STARTER_FOLDER}/", folder / STARTER_FOLDER
+    files = (
+        None
+        if path is None
+        else {entry: path.read_bytes()}
+        if path.is_file()
+        else _tree(path, starter_out)
+    )
+    if files is not None and entry not in files:
+        files = None
+    yield starter, files
     if repeat:
-        yield "starter_repeat", files or None
-    names = (name for key in ("try", "improved", "shortcuts") for name in target.get(key, []))
-    for name in dict.fromkeys(names):
-        path = root / name
-        yield name, {entry: path.read_bytes()} if path.is_file() else None
+        yield "starter_repeat", files
+    base = files or {}
+    for name in names:
+        path = folder / name if (folder / name).exists() or root is None else root / name
+        if path.is_file():
+            yield name, {**base, entry: path.read_bytes()}
+        elif patch := _tree(path, left_out):
+            yield name, {**base, **patch}
+        else:
+            yield name, None
     for name, source in probes:
-        yield name, {entry: source.encode()}
+        yield name, {**base, entry: source.encode()}
+
+
+def _tree(directory: Path, left_out: Collection[Path] = ()) -> dict[str, bytes]:
+    """A folder's program, its files by their paths in it, as an offer takes a folder's: each
+    named as a program's file may be (``NAME``), and none beneath its ``checks/``, a crate's build
+    (``target/`` beside its ``Cargo.toml``) or a resolved path of ``left_out``. A link is refused,
+    as an offer refuses it. A folder that is not there holds none."""
+    top = directory.resolve()
+    out = {top / "checks", *left_out}
+    if (top / "Cargo.toml").is_file():
+        out.add(top / "target")
+    files = {}
+    for here, folders, names in top.walk():
+        folders[:] = [name for name in folders if NAME.fullmatch(name) and here / name not in out]
+        for path in (here / name for name in filter(NAME.fullmatch, names)):
+            relative = path.relative_to(top).as_posix()
+            if path in out:
+                continue
+            if path.is_symlink():
+                raise Refused(f"the program's {relative} is a link, not a file")
+            files[relative] = path.read_bytes()
+    return files
 
 
 def _limit(task: dict, part: str, seeds: int) -> float:
@@ -480,7 +552,8 @@ def _said(said: dict) -> str:
     """One program's play in words."""
     seed = f" on seed {said['seed']}" if said.get("seed") is not None else ""
     if "score" in said:
-        return f"{said['score']:.6g} over {said['seeds']} seeds"
+        spread = f" ± {said['se']:.3g}" if "se" in said else ""
+        return f"{said['score']:.6g}{spread} over {said['seeds']} seeds"
     if "refused" in said:
         public = f" {json.dumps(said['public'])}" if said.get("public") else ""
         return f"refused{seed}: {said['refused']}{public}"
@@ -510,8 +583,9 @@ def _room(
     ``confined``, this process takes a room's rights once the program is built, before the grading
     is imported and the program loaded, as a room's processes take them before either, with its
     ``scratch`` folder for a task whose rooms run tools. What it says goes to the result descriptor
-    from the launcher: its score over the seeds, or the first seed's failure, the program's
-    (``broke``, or ``refused`` by the grading) or the task's own (``failed``)."""
+    from the launcher: its score over the seeds and their standard error (``se``), or the first
+    seed's failure, the program's (``broke``, or ``refused`` by the grading) or the task's own
+    (``failed``)."""
     sys.path[:0] = [str(room)]
     sys.path.append(str(room / "target.zip"))
     import scenario_process
@@ -575,7 +649,16 @@ def _room(
         score = float(grading.score(rows))
     except BaseException as exc:  # noqa: BLE001 - the task's own code
         return said(failed=scenario_process.describe(exc, room / "grading.py"), seed=None)
-    return said(score=score, seeds=len(seeds))
+    # The standard error of the seeds' mean [score] compare, as a grade's judge reads it, where
+    # every row holds that number.
+    compare = tomllib.loads((room / "task.toml").read_text()).get("score", {}).get("compare")
+    compared = [row.get(compare) if isinstance(row, dict) else None for row in rows]
+    numbers = all(isinstance(v, int | float) and not isinstance(v, bool) for v in compared)
+    if len(rows) < 2 or not numbers:
+        return said(score=score, seeds=len(seeds))
+    mean = sum(compared) / len(compared)
+    variance = sum((value - mean) ** 2 for value in compared) / (len(compared) - 1)
+    return said(score=score, se=math.sqrt(variance / len(compared)), seeds=len(seeds))
 
 
 def _swept(command: list[str]) -> int:
