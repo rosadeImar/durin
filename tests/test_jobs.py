@@ -371,3 +371,87 @@ else:
     up = _ran(computer, _job([]), lambda _: None, fence)
     assert up[-1]["ended"]["status"]["state"] == "succeeded", up
     assert (computer.directory / "compute" / "one" / SHA).read_text() == SHA
+
+
+def test_a_walled_lab_session_opens_with_no_local_job_python(tmp_path, monkeypatch):
+    """A walled lab runs its work inside its container and carries no local Python folder on the
+    host (`lab.python == ()`); opening it through `host.serve` neither constructs a local job
+    runner nor fails on an empty interpreter list."""
+    from support import scripted_harness
+    from support import scripted_messages_server as messages
+
+    from durin.computer import host, setups
+    from durin.harness import adapter
+    from durin.rosadelmar import relay
+    from durin.session import session_program
+
+    program = scripted_harness.install(tmp_path / "scripted")
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(scripted_harness.VARIABLE, str(tmp_path / "agent"))
+    programs = adapter.programs
+    monkeypatch.setattr(adapter, "programs", lambda: (*programs(), scripted_harness.ADAPTER))
+    empty = SimpleNamespace(directory=tmp_path / "s", lab=SimpleNamespace(python=()))
+    assert Runs(empty, tmp_path, lambda _: asyncio.sleep(0), mask.Mask(tmp_path)).python == (
+        sys.executable
+    )
+
+    with messages.ScriptedMessagesServer(lambda request, turn: [messages.text("Done.")]) as server:
+        provider = session_program.Provider(server.base_url, "placeholder", websockets=False)
+        directory = tmp_path / "ours" / "ada"
+        (directory / "lab").mkdir(parents=True)
+        (tmp_path / "host" / "ada" / "lab").mkdir(parents=True)
+        row = setups.Setup(
+            "scripted-low", scripted_harness.COMMAND, None, scripted_harness.MODEL, "low"
+        )
+        session = session_program.Session(
+            directory=directory,
+            model=scripted_harness.MODEL,
+            effort="low",
+            prompt="Hello.",
+            harness=scripted_harness.COMMAND,
+            setup=row.name,
+            one_launch=True,
+            lab=session_program.Lab(
+                session_program.Network(()),
+                (),
+                {
+                    scripted_harness.VARIABLE: str(tmp_path / "agent"),
+                    "SCRIPTED_URL": server.base_url,
+                    "SCRIPTED_API_KEY": "placeholder",
+                },
+                100,
+                2**30,
+                walled=True,
+            ),
+        )
+        sent: list[dict] = []
+
+        async def run() -> None:
+            down: asyncio.Queue[dict] = asyncio.Queue()
+            down.put_nowait(
+                {
+                    "kind": "open",
+                    "wire": relay.WIRE,
+                    "wakes": False,
+                    "cut": False,
+                    "socket": None,
+                    "session": session.document(tmp_path / "ours"),
+                    "lay": [],
+                }
+            )
+
+            async def send(frame) -> None:
+                sent.append(dict(frame))
+
+            channel = SimpleNamespace(send=send, receive=down.get)
+            await host.serve(
+                channel,
+                tmp_path / "host",
+                provider=provider,
+                rows=(row,),
+                wall=["sh", "-c", 'shift 2; exec "$@"', "wall"],
+            )
+
+        asyncio.run(asyncio.wait_for(run(), 30))
+    (ended,) = [frame for frame in sent if frame["kind"] == "ended"]
+    assert ended["exit_code"] == 0, ended

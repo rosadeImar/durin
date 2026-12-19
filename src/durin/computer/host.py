@@ -1845,7 +1845,7 @@ async def _serve(
 
     runs = (
         None
-        if session.lab is None
+        if session.lab is None or session.lab.walled
         else jobs.Runs(session, root, frames.send, sender.mask, store, fence)
     )
     if runs is not None and not fresh:
