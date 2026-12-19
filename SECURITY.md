@@ -23,9 +23,11 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   with `--login`),
   and each `work` job it runs, runs in a sandbox Durin makes: on a Mac with the Mac's own
   (`sandbox-exec`), and on Linux with the kernel's Landlock, version 2 or later (Linux 5.19). Of
-  your home it reads only its run's folder, Durin's cache and installation, its harness's
+  your home it reads its session, checkout, shared files, installed task tools, Durin, its harness's
   programs, the folders of its PATH there, and each folder you add, one a line, to
-  `~/.config/durin/sandbox-reads`; it writes only its run's folder and its harness's login. Its
+  `~/.config/durin/sandbox-reads`. It writes its session, checkout and harness login. A job also
+  has its own scratch and output folders. The sandbox excludes the run's grader and the cache
+  of downloaded files even when you add their parent folder. Its
   home shows it nothing else of yours, so none of your harnesses' settings reach it: no MCP
   server, hook, plugin or rule you set up for yourself. The rest of the computer it reads as your
   user can, and writes none of it but the system's devices and temporary folders. It still
@@ -69,6 +71,12 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   for your platform, takes no more than the bytes the run says it holds, keeps it only once it is
   the file its SHA-256 names, and unpacks it under `~/durin/cache/toolchains`, running nothing of
   it; your agents then run it, as they run anything.
+- **Local grading.** A run that grades here sends a trusted driver that runs as you, outside
+  the agent sandbox. The driver launches the task and program in separate rooms with access to
+  their own files and tools. The Mac sandbox denies network access. Linux uses an empty network
+  namespace where your kernel permits unprivileged user namespaces. Where it does not, Landlock
+  still limits files, and from version 4 blocks TCP connections and binds. Other traffic can
+  still pass in that case. An agent outside the sandbox can read grading files as you can.
 - **Rosadelmar runs code there.** An agent's `work` commands run on your computer as jobs our
   server sends, and the runs you take part in decide what your agents do. Pair a computer only to
   your own account, and revoke it (`rosadelmar uninstall`, or Settings, Connections) when you stop.

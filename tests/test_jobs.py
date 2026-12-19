@@ -151,7 +151,7 @@ def test_a_job_runs_within_its_labs_fence(computer, sandbox):
     assert ended["status"]["state"] == "succeeded", ended
     (profile,) = [path.read_text() for path in sandbox.iterdir()]
     if sys.platform == "darwin":
-        assert f'(allow file-write* (subpath "{root.resolve()}"))' in profile
+        assert f'(allow file-write* (subpath "{root.resolve()}")' in profile
     else:
         assert f"--write\n{root}\n" in profile
 
@@ -213,3 +213,161 @@ def test_a_job_holds_its_sessions_memory_while_it_runs(computer):
     [(run, sessions)] = held
     assert run == "run" and sessions.keys() == {"session"} and sessions["session"] > 0
     assert resources.sample(computer.tmp)["sessions"] == {}
+
+
+@pytest.mark.parametrize("platform", [None, "macos-arm64", "linux-aarch64"])
+def test_a_runs_grader_uses_its_own_python_and_shares_the_job_queue_and_cache(
+    tmp_path, monkeypatch, platform
+):
+    """A non-agent session receives ordinary jobs. The driver uses Durin's Python, the rooms
+    use the task's, and only the first job asks for a shared input."""
+    from durin import _json as json
+    from durin.computer import host
+    from durin.rosadelmar import relay
+    from durin.session import frames, isolation
+
+    monkeypatch.setattr(isolation, "can_grade", lambda: True)
+    root, cache = tmp_path / "run", Cache(tmp_path / "cache")
+    grader = root / ".grader"
+    session = {"kind": "grader"}
+    world = {}
+    if platform:
+        monkeypatch.setattr(host, "PLATFORM", platform)
+        monkeypatch.setattr(host.platform, "mac_ver", lambda: ("14.0", "", ""))
+        # The tree, wheels and native tool are already in the cache, as after an agent opened.
+        tree = cache.root / "images" / ("a" * 64)
+        (tree / "python").mkdir(parents=True)
+        wheels = {"program": [], "lab": [], "minimum": "12.0"}
+        (tree / "python/platforms.json").write_text(json.dumps({platform: wheels}))
+        (cache.libraries(wheels) / "program/task_library.py").write_text("answer = 42")
+        tool = b"#!/bin/sh\necho native\n"
+        digest = hashlib.sha256(tool).hexdigest()
+        cache.path(digest).write_bytes(tool)
+        row = {
+            "url": "https://example.org/tool",
+            "path": "tool",
+            "file": "bin/tool",
+            "sha256": digest,
+            "bytes": len(tool),
+        }
+        native = {"path": ["bin"], "rows": [row]}
+        world = {
+            "task": {"sha256": tree.name},
+            "toolchains": [{"name": "tool", "platforms": {platform: native}}],
+        }
+        session.update(
+            environment={"TASK_SITE": "/task/python"},
+            libraries={
+                "site": ["/task/python/program"],
+                "scripts": [],
+                "python": host._PYTHON,
+                "platforms": "/task/python/platforms.json",
+            },
+        )
+    script = b"""
+import importlib.util, os, sys, subprocess
+from pathlib import Path
+assert sys.executable == os.environ["DRIVER"]
+assert importlib.util.find_spec("task_library") is None
+room = os.environ["RESEARCH_ROOM_PYTHON"]
+if "COMPUTE_TASK" in os.environ:
+    assert Path(os.environ["TASK_SITE"]) == Path(os.environ["COMPUTE_TASK"]) / "python"
+    assert subprocess.check_output(["tool"]).strip() == b"native"
+    check = "from task_library import answer; assert answer == 42"
+    subprocess.run([room, "-I", "-c", check], check=True)
+else:
+    assert room == sys.executable
+""" + BODY.encode()
+    entry = {"path": "source/driver.py", "type": "file", "mode": 0o444}
+    store = tmp_path / "input"
+    store.write_bytes(DATA)
+    asked = []
+
+    def links(lacks):
+        asked.append(lacks)
+        return {SHA: _linked(store)}
+
+    async def serve():
+        loop, down = asyncio.get_running_loop(), asyncio.Queue()
+        ours = jobs.Jobs()
+        ours.bind(lambda frame: loop.call_soon_threadsafe(down.put_nowait, frame))
+        ended = []
+        down.put_nowait(
+            {
+                "kind": "open",
+                "wire": relay.OTHERS,
+                "session": session,
+                "wakes": False,
+                "world": world,
+                "lay": [entry],
+            }
+        )
+
+        async def send(frame):
+            if frame["kind"] == "lacks":
+                assert frame["paths"] == [entry["path"]]
+                down.put_nowait({"kind": "lay", "lay": [{**entry, "data": frames.encoded(script)}]})
+            elif frame["kind"] == "job":
+                if "running" in frame:
+                    assert jobs._queue().held == 1
+                for answer in ours.received(frame):
+                    down.put_nowait(answer)
+            else:
+                ended.append(frame)
+                ours.close(str(frame))
+
+        channel = SimpleNamespace(send=send, receive=down.get)
+        serving = asyncio.create_task(host.serve(channel, root, cache=cache.root))
+        serving.add_done_callback(lambda _: ours.close("the host stopped"))
+        for name in ("first", "second"):
+            job = dict(
+                _job([SHA]),
+                source="source",
+                argv=["driver.py"],
+                job=name,
+                place=f"results/{name}",
+                environment={"DRIVER": sys.executable},
+            )
+            files = tmp_path / name
+            result = await asyncio.to_thread(ours.run, job, logs=tmp_path, files=files, links=links)
+            assert result["status"]["state"] == "succeeded", (
+                result,
+                (tmp_path / "stderr.log").read_text()
+                if (tmp_path / "stderr.log").exists()
+                else ended,
+            )
+            assert (files / SHA).read_text() == SHA
+        down.put_nowait({"kind": "stop"})
+        await serving
+        assert ended == [{"kind": "ended", "ended": "exit", "exit_code": 0, "error": None}]
+
+    asyncio.run(asyncio.wait_for(serve(), 30))
+    assert asked == [[SHA]] and cache.path(SHA).read_bytes() == DATA
+    assert grader.stat().st_mode & 0o777 == 0o700
+    assert not (root / jobs.KEEP).exists()
+
+
+def test_a_fenced_work_job_sees_its_own_spool_but_not_the_grader(computer):
+    from durin.session import isolation, session_program
+
+    if sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST:
+        pytest.skip("no agent sandbox")
+    root = computer.directory.parents[1]
+    grader = root / ".grader"
+    grader.mkdir()
+    (grader / "private").write_text("private")
+    script = f"""
+from pathlib import Path
+try:
+    Path({str(grader / "private")!r}).read_bytes()
+except PermissionError:
+    pass
+else:
+    raise AssertionError("work read the grader")
+"""
+    (computer.directory.parent / "tools/body.py").write_text(script + BODY)
+    (computer.directory / "lab/model.bin").write_bytes(DATA)
+    fence = Fence(computer.tmp, session_program.python_roots(), (computer.directory,))
+    up = _ran(computer, _job([]), lambda _: None, fence)
+    assert up[-1]["ended"]["status"]["state"] == "succeeded", up
+    assert (computer.directory / "compute" / "one" / SHA).read_text() == SHA

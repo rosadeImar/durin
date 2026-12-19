@@ -187,7 +187,16 @@ from durin.rosadelmar.relay import (
 from durin.session import isolation, jobs, lab_cli, mask, session_mcp, session_program, threads
 from durin.session.clone import ENVIRONMENT
 from durin.session.frames import BEFORE_UP, Frames, decoded, encoded, lab_git, up_files
-from durin.session.session_program import SENT, Message, Provider, Session, below, system_path
+from durin.session.session_program import (
+    GRADER,
+    SENT,
+    Grader,
+    Message,
+    Provider,
+    Session,
+    below,
+    system_path,
+)
 
 # The variable that names where a job of a run finds its task (compute's ``COMPUTE_TASK``), which a
 # lab's shell here is given for where this computer extracted it.
@@ -314,6 +323,8 @@ class Cache:
 
     def __init__(self, root: Path) -> None:
         self.root, self.files = root, root / "files"
+        # Jobs of one session can both ask for a missing input before either link arrives.
+        self._fetching = threading.Lock()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.files.mkdir(exist_ok=True)
 
@@ -333,7 +344,8 @@ class Cache:
     def fetch(self, wanted: Mapping[str, Mapping[str, Any]]) -> None:
         """Each file of ``wanted``, ``{SHA: {"file"}}`` by the link our end handed down, that this
         cache lacks, fetched and kept once it is the file its SHA-256 names."""
-        self._land({sha: entry["file"] for sha, entry in wanted.items()}, links.fetch)
+        with self._fetching:
+            self._land({sha: entry["file"] for sha, entry in wanted.items()}, links.fetch)
 
     def keep(self, sent: Mapping[str, str]) -> None:
         """Each file of ``sent``, ``{SHA: BYTES}`` as a frame carries them, that this cache lacks,
@@ -712,10 +724,10 @@ def _toolchains(
 
 
 def _unwalled(
-    lab: session_program.Lab,
+    lab: session_program.Lab | Grader,
     tree: Path | None,
     laid: tuple[Sequence[str], Mapping[str, str]] | None,
-) -> session_program.Lab:
+) -> session_program.Lab | Grader:
     """A lab here, which runs as its person's own process, in no container of ours and so with no
     ``/task``: its task's files where this computer extracted them, named to its shell as ``TASK``
     and in each of its task's variables that named ``/task``; and its task's programs, on its
@@ -755,11 +767,11 @@ def _unwalled(
 
 
 def _laid(
-    libraries: session_program.Libraries | None, cache: Cache
+    libraries: session_program.Libraries | None, cache: Cache, image_platform: str = IMAGE_PLATFORM
 ) -> tuple[session_program.Libraries | None, str | None]:
     """The task's ``libraries`` a lab's interpreter here takes, their paths this computer's, and
-    why it takes none where it does not: on Linux, the folders of the task's tree, installed for
-    the base's Python, which is durin's here; on a Mac, its own, installed once in the
+    why it takes none where it does not: on the image's platform, the folders of its tree,
+    installed for the base's Python; elsewhere, its own, installed once in the
     ``cache`` from the wheels the tree's file of each platform's names for it (``Cache.libraries``),
     for a macOS no older than that file says."""
     if libraries is None:
@@ -767,7 +779,7 @@ def _laid(
     built, ours = (".".join(version.split(".")[:2]) for version in (libraries.python, _PYTHON))
     if built != ours:
         return None, f"its task's libraries are for Python {built}, and durin's here is {ours}"
-    if not PLATFORM.startswith("macos-"):
+    if PLATFORM == image_platform:
         return libraries, None
     try:
         held = json.loads(Path(libraries.platforms or "").read_text())
@@ -778,10 +790,11 @@ def _laid(
         return None, f"its task's image holds no wheels for {PLATFORM}"
     if "unavailable" in wheels:
         return None, wheels["unavailable"]
-    version = platform.mac_ver()[0]
-    oldest = tuple(map(int, wheels["minimum"].split(".")))
-    if tuple(map(int, version.split(".")[:2])) < oldest:
-        return None, f"its task's wheels need macOS {wheels['minimum']}, and this is {version}"
+    if PLATFORM.startswith("macos-"):
+        version = platform.mac_ver()[0]
+        oldest = tuple(map(int, wheels["minimum"].split(".")))
+        if tuple(map(int, version.split(".")[:2])) < oldest:
+            return None, f"its task's wheels need macOS {wheels['minimum']}, and this is {version}"
     try:
         folder = cache.libraries(wheels)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
@@ -821,6 +834,10 @@ def _spoken(opened: Mapping[str, Any]) -> str | None:
 def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | None:
     """Why this computer cannot serve an ``open`` of a lab our end sends walled (``Lab.walled``),
     a lab of our own machines', or None: it was given no wall to run its turns in (``--wall``)."""
+    if opened["session"].get("kind") == "grader":
+        return (
+            None if isolation.can_grade() else "local grading needs the Mac sandbox or Landlock 3"
+        )
     lab = opened["session"]["lab"]
     if wall is None and lab is not None and lab["walled"]:
         return "its run holds it in a wall, and this computer was given none (--wall)."
@@ -828,9 +845,8 @@ def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | 
 
 
 def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None:
-    """What a lab that is not walled reaches of its person's home here (``sandbox``): its run's
-    folder, which it writes, and the cache, beside what every agent of its harness reaches on the
-    login it runs on, its person's or an account's; None where it runs in no sandbox."""
+    """The agent's own session and checkout, its shared inputs and its task's installations.
+    The run and the cache themselves are never grants, even through a link."""
     lab = session.lab
     if lab is None or lab.walled or session.harness is None:
         return None
@@ -838,7 +854,34 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
     if harness is None:
         return None
     account = harnesses.account(harness, session.account)
-    return sandbox.fence(harness, writable=(root,), readable=(store.root,), account=account)
+    run, cache = root.resolve(), store.root.resolve()
+    excluded = {run / GRADER, cache}
+
+    def within(paths: Sequence[Path]) -> tuple[Path, ...]:
+        return tuple(
+            path
+            for path in map(Path.resolve, paths)
+            if path.is_relative_to(run) and isolation.apart(path, excluded)
+        )
+
+    writable = within((session.directory, session.directory / "lab"))
+    written = within((root / "written", *(p for p in lab.readable if p.name == "written")))
+    # Each installed image, set of libraries or toolchain has its own content-addressed
+    # folder. No agent needs the files/ tree from which the host laid them.
+    installed = set()
+    for path in (lab.task, *lab.python, *map(Path, lab.path)):
+        if path is None or not path.resolve().is_relative_to(cache):
+            continue
+        parts = path.resolve().relative_to(cache).parts
+        if len(parts) >= 2 and parts[0] in {"images", "libraries", "toolchains"}:
+            installed.add(cache / parts[0] / parts[1])
+    return sandbox.fence(
+        harness,
+        writable=writable,
+        readable=(*written, *sorted(installed)),
+        account=account,
+        private=(run.parent, cache),
+    )
 
 
 def _seated(session: Session, row: setups.Setup | None) -> Session:
@@ -1015,6 +1058,35 @@ def _lab_python(folder: Path, libraries: session_program.Libraries | None) -> tu
     its libraries' scripts."""
     _Interpreter(() if libraries is None else libraries.site).create(folder)
     return (folder / "bin", *map(Path, () if libraries is None else libraries.scripts))
+
+
+def _provision(
+    equipment: session_program.Lab | Grader,
+    directory: Path,
+    tree: Path | None,
+    world: Mapping[str, Any],
+    store: Cache,
+) -> session_program.Lab | Grader:
+    """The task's tools and interpreter, shared by local agents and the run's grader.
+    A missing tool can be reported to an agent, but a grader must have its task's environment."""
+    laid, missing = (
+        (None, []) if tree is None or equipment.task is None else _toolchains(world, store)
+    )
+    equipment = _unwalled(equipment, tree, laid)
+    libraries, why = _laid(equipment.libraries, store, world.get("platform", IMAGE_PLATFORM))
+    if why is not None:
+        missing.append(("task libraries", why))
+    for name, reason in missing:
+        message = f"{directory.name}: missing {name}: {reason}"
+        if isinstance(equipment, Grader):
+            raise ValueError(message)
+        print(message, file=sys.stderr)
+    python = (
+        ()
+        if isinstance(equipment, Grader) and libraries is None
+        else _lab_python(directory / "python", libraries)
+    )
+    return replace(equipment, python=python, libraries=libraries)
 
 
 class _Bridge:
@@ -1562,6 +1634,35 @@ def _stale(entry: Mapping[str, Any], root: Path, cache: Cache) -> bool:
     return False
 
 
+async def _grade(
+    grader: Grader,
+    frames: Frames,
+    store: Cache,
+    held: Path | None,
+    early: list[Mapping[str, Any]],
+    fresh: bool,
+) -> None:
+    """One run's jobs, without a harness, turns, a bridge or a transcript."""
+    runs = jobs.Runs(grader, grader.directory, frames.send, mask.Mask(grader.directory), store)
+    try:
+        if not fresh:
+            await runs.resume()
+        pending = deque(early)
+        while True:
+            frame = pending.popleft() if pending else await frames.receive()
+            if frame["kind"] == "stop":
+                break
+            if frame["kind"] == jobs.KIND:
+                await runs.handle(frame)
+        await runs.close()
+        ended = {"kind": "ended", "ended": "exit", "exit_code": 0, "error": None}
+        if held is not None:
+            held.write_text(json.dumps({"ended": ended}))
+        await frames.send(ended)
+    finally:
+        runs.abandon()
+
+
 async def _serve(
     frames: Frames,
     root: Path,
@@ -1634,7 +1735,16 @@ async def _serve(
         held.parent.mkdir(parents=True, exist_ok=True)
         held.write_text(json.dumps({"opening": True}))
     store = Cache(root / CACHE if cache is None else cache)
+    document = opened["session"]
     try:
+        grader = Grader.of(document, root) if document.get("kind") == "grader" else None
+        if grader is not None:
+            # Lay relative to the grader's own root, never by way of an agent's folders.
+            root = grader.directory
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if root.is_symlink():
+                raise ValueError("the grader folder is a link")
+            root.chmod(0o700)
         tree = await asyncio.to_thread(_needs, opened, store)
         if fresh:
             # The folders its lab is granted are laid around what this computer holds: its
@@ -1643,6 +1753,10 @@ async def _serve(
             # as listed.
             laying, stale = await _asked(opened["lay"], root, store, frames, early)
             await asyncio.to_thread(lay, laying, root, store, over=stale)
+        if grader is not None:
+            grader = await asyncio.to_thread(
+                _provision, grader, root, tree, opened.get("world") or {}, store
+            )
     except Exception as error:
         # What our end handed down did not arrive whole: a lab's first turn rests on why, and any
         # other session ends with it.
@@ -1655,6 +1769,9 @@ async def _serve(
         raise
     if fresh and held is not None:
         held.write_text("{}")
+    if grader is not None:
+        say("resting", None)
+        return await _grade(grader, frames, store, held, early, fresh)
     clock = _Clock(opened["remaining"]) if "remaining" in opened else None
     # The cut our end says, which ends the turn in progress at once: our end looks at its run's.
     cut = asyncio.Event()
@@ -1687,26 +1804,12 @@ async def _serve(
                 else (),
             )
         if not lab.walled:
-            # Its `python` is made here from durin's own interpreter, with its task's libraries
-            # as this computer lays them, first on its shell's PATH: our end makes none for it.
-            # Its task's toolchains follow, the tree's own or those laid here for this computer.
-            world = opened.get("world") or {}
-            laid, left_out = (
-                (None, [])
-                if tree is None or lab.task is None
-                else await asyncio.to_thread(_toolchains, world, store)
+            # Landlock grants a directory that exists when the turn starts. Replies to an
+            # agent's first board command can arrive later, while that same turn is running.
+            (root / "written").mkdir(exist_ok=True)
+            lab = await asyncio.to_thread(
+                _provision, lab, session.directory, tree, opened.get("world") or {}, store
             )
-            for name, why in left_out:
-                print(f"{session.directory.name}: its shell has no {name}: {why}", file=sys.stderr)
-            lab = _unwalled(lab, tree, laid)
-            libraries, why = await asyncio.to_thread(_laid, lab.libraries, store)
-            if why is not None:
-                print(
-                    f"{session.directory.name}: its python has no task's libraries: {why}",
-                    file=sys.stderr,
-                )
-            python = await asyncio.to_thread(_lab_python, session.directory / "python", libraries)
-            lab = replace(lab, python=python, libraries=libraries)
         session = replace(session, lab=lab)
     if first and (unready := await asyncio.to_thread(_unready, named, row)) is not None:
         if bridge is not None:

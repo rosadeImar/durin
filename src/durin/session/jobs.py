@@ -65,6 +65,7 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -72,8 +73,8 @@ from typing import Any, Protocol
 from durin import _json as json
 from durin.session import mask as masks
 from durin.session.frames import decoded, encoded
-from durin.session.isolation import FIRST, GROUPS, SCORE, Fence, fenced
-from durin.session.session_program import Session, below
+from durin.session.isolation import FIRST, GROUPS, SCORE, Fence, fenced, launch_process
+from durin.session.session_program import GRADER, Grader, Session, below
 
 KIND = "job"
 # The SHA-256 a computer names an output it kept by.
@@ -398,6 +399,8 @@ class Cache(Protocol):
     """What this computer keeps of its runs' files, each once by its SHA-256
     (``durin.computer.host.Cache``)."""
 
+    root: Path
+
     def path(self, sha: str) -> Path:
         """Where the file of ``sha`` is kept, if it is."""
         ...
@@ -414,11 +417,12 @@ class Runs:
     kept when its computer last stopped, sent again (``resume``); and, as the session ends, each it
     holds ended and sent (``close``). Each runs within the fence its lab's turns run in, which
     ``fence()`` gives as it starts, where it gives one (``isolation``), since it runs what its lab
-    wrote."""
+    wrote. A grader has no clone or lab fence. Its trusted driver starts separate fenced
+    rooms for the task and the program."""
 
     def __init__(
         self,
-        session: Session,
+        session: Session | Grader,
         root: Path,
         send: Callable[[Mapping[str, Any]], Awaitable[None]],
         mask: masks.Mask,
@@ -431,13 +435,30 @@ class Runs:
         # one its run sends by its link is kept. A computer given none finds them in its lab's
         # folder alone, and asks for none.
         self.cache = cache
-        self.clone = (session.directory / "lab").resolve()
-        # The folders of the interpreter its lab's shell runs (`host._lab_python`), whose ``python``
-        # runs each job's body.
-        self.python = session.lab.python
-        # The run's folder, which holds what a fetch may send.
-        self.root = root.resolve()
-        self.keep = root / KEEP / session.directory.name
+        self.environment = {"PATH": os.environ.get("PATH", os.defpath)}
+        if isinstance(session, Grader):
+            self.root = session.directory.resolve()
+            self.keep = self.root / KEEP
+            self.clone = None
+            # Never load task packages (including executable .pth files) in the trusted
+            # driver. Only the rooms it launches use the task interpreter.
+            self.python = sys.executable
+            self.environment.update(session.environment)
+            self.environment["RESEARCH_ROOM_PYTHON"] = (
+                str(session.python[0] / "python") if session.python else sys.executable
+            )
+            self.environment["PATH"] = os.pathsep.join(
+                (
+                    *map(str, session.python or (Path(sys.executable).parent,)),
+                    *session.path,
+                    os.defpath,
+                )
+            )
+        else:
+            self.root = root.resolve()
+            self.keep = root / KEEP / session.directory.name
+            self.clone = (session.directory / "lab").resolve()
+            self.python = str(session.lab.python[0] / "python")
         self.tasks: dict[str, asyncio.Task[None]] = {}
         # Why each job asked to end does, each running one's process group, and how far each of
         # its logs has gone up.
@@ -468,8 +489,19 @@ class Runs:
         for name in (frame["output"], *frame["logs"]):
             below(name)
         for name in (frame["source"], frame["place"]):
-            if not (self.directory / name).resolve().is_relative_to(self.root):
+            if not self._allowed((self.directory / name).resolve()):
                 raise ValueError(f"{name!r} is no folder of this run")
+
+    def _allowed(self, path: Path) -> bool:
+        if not path.is_relative_to(self.root):
+            return False
+        if self.clone is None:
+            return True
+        return (
+            path != self.root
+            and not path.is_relative_to(self.root / GRADER)
+            and (self.cache is None or not path.is_relative_to(self.cache.root.resolve()))
+        )
 
     async def resume(self) -> None:
         """After this computer started again: each job it kept goes up again as it first went, a
@@ -535,7 +567,7 @@ class Runs:
         folder.mkdir(parents=True)
         _write(folder / JOB, {"fetch": asked, "logs": [], "place": ""})
         path = (self.directory / asked).resolve()
-        if path.is_relative_to(self.root) and path.is_file():
+        if self._allowed(path) and path.is_file():
             ended = {
                 "status": {"state": "succeeded"},
                 "outputs": {path.name: path.stat().st_size},
@@ -614,6 +646,7 @@ class Runs:
             live.cancel()
             self.groups.pop(name, None)
         process.returncode = code = os.waitstatus_to_exitcode(waited)
+        _signal(process.pid, signal.SIGKILL)
         finished = time.time()
         peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
         state = self.stopping.get(name) or ("succeeded" if code == 0 else "failed")
@@ -655,6 +688,10 @@ class Runs:
         for entry in sorted((self.directory / frame["source"]).iterdir()):
             if entry.is_file():
                 (source / entry.name).symlink_to(entry.resolve())
+        for each in ("tmp", "output"):
+            (folder / each).mkdir(exist_ok=True)
+        if self.clone is None:
+            return None
         objects = source / "git" / "objects"
         (objects / "info").mkdir(parents=True)
         clone = self.clone / ".git" / "objects"
@@ -670,8 +707,6 @@ class Runs:
             )
             if made.stdout.decode().strip() != tree["id"]:
                 return f"the tree {tree['id']} its run sent is not what its id names"
-        for each in ("tmp", "output"):
-            (folder / each).mkdir(exist_ok=True)
         return None
 
     async def _large(self, frame: Mapping[str, Any], folder: Path) -> str | None:
@@ -749,10 +784,14 @@ class Runs:
             if sha in found:
                 continue
             kept = None if self.cache is None else self.cache.path(sha)
-            path = self.clone / below(name)
             if kept is not None and kept.is_file():
                 found[sha] = kept
-            elif path.is_file() and not path.is_symlink():
+            elif (
+                self.clone is not None
+                and (path := self.clone / below(name)).is_file()
+                and not path.is_symlink()
+                and self._allowed(path.resolve())
+            ):
                 with path.open("rb") as stream:
                     if hashlib.file_digest(stream, "sha256").hexdigest() == sha:
                         found[sha] = path
@@ -767,7 +806,7 @@ class Runs:
         all it starts are killed first as memory runs out (``isolation.FIRST``), before its lab."""
         environment = {
             **frame["environment"],
-            "PATH": os.environ.get("PATH", os.defpath),
+            **self.environment,
             "HOME": str(folder / "tmp"),
             "TMPDIR": str(folder / "tmp"),
             "COMPUTE_OUTPUT": str(folder / "output"),
@@ -775,20 +814,30 @@ class Runs:
         }
         program, *words = frame["argv"]
         source = folder / "source"
+        fence = None if self.fence is None else self.fence()
+        if fence is not None:
+            # A turn never needs the job spool. Each job sees its own inputs and helper,
+            # and writes only its own scratch and output beside the agent's folders.
+            helpers = (path.resolve() for path in source.iterdir() if path.is_symlink())
+            fence = replace(
+                fence,
+                readable=(*fence.readable, source, *filter(self._allowed, helpers)),
+                writable=(*fence.writable, folder / "tmp", folder / "output"),
+            )
         stdout, stderr = frame["logs"]
         with (folder / stdout).open("wb") as out, (folder / stderr).open("wb") as err:
-            process = subprocess.Popen(
+            process = launch_process(
                 fenced(
-                    [str(self.python[0] / "python"), "-I", str(source / program), *words],
-                    None if self.fence is None else self.fence(),
+                    [self.python, "-I", str(source / program), *words],
+                    fence,
                 ),
                 cwd=source,
-                env=environment,
-                stdin=subprocess.DEVNULL,
+                environment=environment,
                 stdout=out,
                 stderr=err,
-                start_new_session=True,
-            )
+                tied=True,
+            ).process
+            process.stdin.close()
         if sys.platform == "linux":
             Path(f"/proc/{process.pid}/{SCORE}").write_text(str(FIRST))
         return process

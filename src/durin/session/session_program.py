@@ -61,6 +61,7 @@ _REFUSED_DOUBLINGS = 4
 _REFUSED_DELAY_SECONDS = 15.0
 # Each user turn after a lab's first, as it was sent: one line of its kind and its parts.
 SENT = "sent.jsonl"
+GRADER = ".grader"
 # Each turn's room, a line a turn: when it started, the limits it was given, what it used (its
 # CPU, the CPU held back at its limit, its peak memory and its kills for memory) and its series.
 ROOMS = "lab-series.jsonl"
@@ -155,6 +156,38 @@ class Libraries:
     scripts: tuple[str, ...]
     python: str
     platforms: str | None = None
+
+    @classmethod
+    def of(cls, document: Mapping[str, Any] | None) -> Libraries | None:
+        if document is None:
+            return None
+        return cls(
+            tuple(document["site"]),
+            tuple(document["scripts"]),
+            document["python"],
+            document.get("platforms"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Grader:
+    """A run's job session. It has the task's environment but no agent, login or turns."""
+
+    directory: Path
+    environment: Mapping[str, str]
+    path: tuple[str, ...]
+    libraries: Libraries | None
+    task: Path | None = Path("/task")
+    python: tuple[Path, ...] = ()
+
+    @classmethod
+    def of(cls, document: Mapping[str, Any], root: Path) -> Grader:
+        return cls(
+            root / GRADER,
+            document.get("environment", {}),
+            tuple(document.get("path", ())),
+            Libraries.of(document.get("libraries")),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -430,14 +463,7 @@ class Session:
                 task=None if lab["task"] is None else root / lab["task"],
                 python=tuple(root / path for path in lab["python"]),
                 path=tuple(lab["path"]),
-                libraries=None
-                if lab.get("libraries") is None
-                else Libraries(
-                    tuple(lab["libraries"]["site"]),
-                    tuple(lab["libraries"]["scripts"]),
-                    lab["libraries"]["python"],
-                    lab["libraries"].get("platforms"),
-                ),
+                libraries=Libraries.of(lab.get("libraries")),
                 cores=lab.get("cores"),
                 walled=lab["walled"],
             ),

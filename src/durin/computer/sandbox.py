@@ -3,7 +3,7 @@ reaches of their home, at each of its turns, each of its jobs, and the doctor's 
 harness.
 
 It is on unless its person turned it off (``durin sandbox off``: a file beside the computer's key,
-``OFF``). Within it an agent writes its run's folder, and reads that, the cache, Durin's own
+``OFF``). Within it an agent writes its own session, and reads its task's tools, Durin's own
 installation, its harness's programs and the folders of its PATH (``harnesses.reach``), and each
 folder its person adds, one a line, in a file beside the key (``READS``); it reads and writes its
 login's copies (``durin.harness.logins``) and each folder of its login. A harness whose facts do
@@ -59,6 +59,7 @@ def fence(
     writable: Sequence[Path] = (),
     readable: Sequence[Path] = (),
     account: logins.Account | None = None,
+    private: tuple[Path, ...] = (),
 ) -> isolation.Fence | None:
     """The fence an agent of ``harness`` runs in here, on its person's login or its ``account``,
     writing ``writable`` and reading ``readable`` beside what every agent of it reaches on that
@@ -67,12 +68,17 @@ def fence(
     if not on() or reached is None or _unmade() is not None:
         return None
     reaches, login = reached
+    # An installation, a PATH entry or a personal grant above a run or the cache must not
+    # reopen either. Only the host names paths inside them.
+    roots = {path.resolve() for path in private}
+    common = (*session_program.installed(), *reaches, *reads())
     return isolation.Fence(
         home=Path.home(),
         readable=tuple(
-            dict.fromkeys((*session_program.installed(), *reaches, *readable, *reads()))
+            dict.fromkeys((*readable, *(p for p in common if isolation.apart(p, roots))))
         ),
-        writable=(*writable, *login),
+        writable=(*writable, *(p for p in login if isolation.apart(p, roots))),
+        private=private,
     )
 
 
@@ -106,7 +112,7 @@ def said(harness: harnesses.Harness) -> str:
             f"`rosadelmar computer harness add {harness.word} --login PATH` says, a file or a "
             "folder ending in / for each"
         )
-    return "in the sandbox: it reads only its run's folders of your home"
+    return "in the sandbox: it reads its own session and shared files of the run"
 
 
 __all__ = ["MADE", "OFF", "READS", "checked", "fence", "on", "reads", "said", "turn"]

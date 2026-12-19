@@ -74,6 +74,21 @@ folder, its session and its turns.
    post, a note to the run, or a person's word wakes it on the same thread; a turn that failed
    rests until a person brings it back. When the run ends, so does the session.
 
+## A run's local grader
+
+A computer that can fence grading rooms says `"grader": true` in its word. A run opens one
+job session there with `wire: relay.OTHERS`, `wakes: false` and `session.kind: "grader"`. It
+uses the same `world` as an agent. The session's optional `environment`, `path` and `libraries`
+describe its task in the same format as an agent's. Its root for `lay` and job paths is
+`ROOT/RUN/.grader`. No setup, harness, bridge or turn takes part. The host serves `job` frames
+until `stop`, including the usual requests for links and replay of jobs after a restart.
+
+The driver runs on Durin's Python. It starts each room with its own `isolation.Fence` and
+`RESEARCH_ROOM_PYTHON`, the installed task interpreter or Durin's Python for a task without
+libraries. `COMPUTE_TASK` names the extracted image when there is one. The task interpreter,
+scripts and native toolchains come first on `PATH`. The run supplies the driver and reads its
+results. Durin schedules these jobs on the same queue as agents' `work` jobs.
+
 ## Harnesses are data
 
 A harness is any program that speaks ACP. Its person adds it once, `rosadelmar computer harness

@@ -23,8 +23,14 @@ WALLS = {
     # The command dispatches pull, which uses its paired site client to read the source.
     "durin.cli": ("durin.rosadelmar", "durin.computer", "durin.play", "durin.pull"),
     "durin.pull": ("durin.cli",),
-    # Only play's command side uses the shared checks. The auditor needs just the standard library.
-    "durin.play": ("durin.cli", "durin.task_audit"),
+    # The play launcher uses the session fence and the same child sweep as a room.
+    # The task's own Python still runs the room with the standard library alone.
+    "durin.play": (
+        "durin.cli",
+        "durin.task_audit",
+        "durin.session.isolation",
+        "durin.scenario_process",
+    ),
     "durin.task_audit": (),
     # How a task's grading calls a program, which ``play`` runs by its path, as research's rooms
     # run their copy of it.
