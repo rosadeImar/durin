@@ -3,6 +3,20 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.4
+
+- **`rosadelmar play` plays a program of many files.** `[program] file` may be in a folder, such
+  as `src/lib.rs`, and `[target] starter` may name a folder of the target, `.` included. A starter
+  folder leaves out the task's own folder, `checks/`, declared check programs, its `[[data]]`
+  rows' files, dotfiles, caches and a crate's `target/`.
+  - A program in `[target] try`, `improved` or `shortcuts` may be a file or a folder, found in the
+    task's folder before the target's, such as `rosadelmar/checks/faster/`. It is laid over the
+    starter's files: a file in place of the program's file, a folder's files at their own paths.
+    `--audit`'s trivial answers are laid over the starter the same way.
+- **Each score says its standard error.** A score is followed by `±` the standard error of the
+  task's `[score] compare` over the seeds, and an audit with no errors ends with a receipt of what
+  it checked.
+
 ## 2.6.3
 
 - **Grade runs locally on your Mac or Linux computer without Docker.** Your paired computer can
