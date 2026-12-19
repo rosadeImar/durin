@@ -98,7 +98,16 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
             ),
         )
     }
-    word = setups.word(rows, False, [{**said, "whole": True}], readings)
+    resources = {
+        "pressure": "warn",
+        "ram_available_gib": 1.3,
+        "ram_total_gib": 16.0,
+        "swap_used_gib": 2.0,
+        "agents": 3,
+        "woke": {"at": 1765101600, "slept_s": 90},
+    }
+    word = setups.word(rows, False, [{**said, "whole": True}], readings, resources)
+    assert "resources" not in setups.word(rows, True, resources=resources)
 
     async def scripted():
         came: list[dict] = []
@@ -192,12 +201,20 @@ def test_our_end_says_its_examples_and_reads_the_relays():
         await asyncio.wait_for(had.wait(), 5)
         running.cancel()
         server.close()
-        said = (relay.computers, relay.offered, relay.unready, relay.room, relay.wire, relay.size)
+        said = (
+            relay.computers,
+            relay.offered,
+            relay.unready,
+            relay.room,
+            relay.wire,
+            relay.size,
+            relay.resources,
+        )
         return came, answered, said, relay._unknown
 
     came, answered, said, unknown = asyncio.run(scripted())
     computers = down["computers"][-1]
-    keys = ("computers", "setups", "unready", "room", "wire", "size")
+    keys = ("computers", "setups", "unready", "room", "wire", "size", "resources")
     assert said == tuple(computers[key] for key in keys) and unknown == 0
     assert answered == down["frame"][-1]["frame"]
     for kind, example in up.items():

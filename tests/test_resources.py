@@ -89,8 +89,8 @@ def test_a_session_holds_what_its_turn_and_its_jobs_started_in_any_group():
     assert resources.sessions(ps, groups) == {"one": {"ada": 1.51}, "two": {"bo": 0.12}}
 
 
-def test_a_host_keeps_its_memory_for_its_person_without_churning_its_word(tmp_path, monkeypatch):
-    """The reading lands in `.serving.json`, and does not enter the relay's `word`."""
+def test_a_host_keeps_session_memory_local_and_sends_only_totals(tmp_path, monkeypatch):
+    """The complete reading lands in `.serving.json`, only totals in the relay’s word."""
     read = {**NOTHING, "ram_total_gib": 16.0, "sessions": {}}
     monkeypatch.setattr(resources, "sample", lambda root: read)
     monkeypatch.setattr(host, "LIST_SECONDS", 0.0)
@@ -109,7 +109,7 @@ def test_a_host_keeps_its_memory_for_its_person_without_churning_its_word(tmp_pa
     )
     with pytest.raises(host.Unpaired, match="seen"):
         asyncio.run(asyncio.wait_for(host._serving(arguments), 30))
-    assert "resources" not in arguments.word
+    assert arguments.word["resources"] == {**NOTHING, "ram_total_gib": 16.0, "agents": 0}
     assert host.memory(kept) == read
 
 
@@ -130,3 +130,19 @@ def test_status_prints_memory_when_serving_has_written_it(tmp_path, monkeypatch,
 
     assert cli.status(SimpleNamespace(json=False)) == 0
     assert f"resources: {json.dumps(read)}" in capsys.readouterr().out
+
+
+def test_published_totals_move_by_two_gib_or_on_a_change_of_pressure_agents_or_wake():
+    sample = {**resources.linux(MEMINFO.format(available=8388608)), "sessions": {"private": {}}}
+    first = resources.published(sample, 1, None, None)
+    assert "sessions" not in first and "woke" not in first
+    for key in ("ram_available_gib", "swap_used_gib"):
+        moved = {**sample, key: sample[key] + 1.9}
+        assert resources.published(moved, 1, None, first) is first
+        moved[key] += 0.1
+        assert resources.published(moved, 1, None, first)[key] == moved[key]
+    assert resources.published({**sample, "pressure": "warn"}, 1, None, first)["pressure"] == "warn"
+    assert resources.published(sample, 2, None, first)["agents"] == 2
+    assert host._wake((1, 1), (100, 71)) is None
+    woke = host._wake((1, 1), (100, 70))
+    assert resources.published(sample, 1, woke, first)["woke"] == {"at": 100, "slept_s": 30}

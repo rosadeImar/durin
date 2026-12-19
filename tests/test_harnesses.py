@@ -865,3 +865,13 @@ def test_a_message_without_a_switch_reads_as_before():
     switched = dataclasses.replace(plain, switch=("cursor:Auto", None))
     assert session_program.Message.of(switched.document) == switched
     assert session_program.Message.of(plain.document) == plain
+
+
+def test_a_probe_names_a_timeout_only_when_its_timer_ended_the_program(monkeypatch):
+    harness = harnesses.Harness("mine", "mine", "1", None, (sys.executable, "-c", "pass"), "")
+    assert harnesses.check(harness).why == "it ended before it opened a session"
+    monkeypatch.setattr(harnesses, "CHECK_SECONDS", 0.1)
+    stuck = dataclasses.replace(
+        harness, start=(sys.executable, "-c", "import time; time.sleep(30)")
+    )
+    assert harnesses.check(stuck).why == "did not open a session within 0.1s"

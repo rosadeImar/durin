@@ -236,6 +236,8 @@ LIST_SECONDS = 30.0
 # How often a person's computer starts each of its harnesses again, with no model call, for what it
 # says of them (``durin.computer.setups.persons``).
 LISTING_SECONDS = 600.0
+UNREADY_RETRY_SECONDS = 30.0
+SLEEP_GAP_SECONDS = 30.0
 # How often it looks whether a harness was added, renewed or removed, or an account of one.
 HARNESS_SECONDS = 2.0
 # How often it reads the limits of each setup's plan (``durin.computer.quota``), and how long a
@@ -2417,11 +2419,17 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     listing = asyncio.ensure_future(_listing(arguments))
     copying = asyncio.ensure_future(_keeping())
     quoting = asyncio.ensure_future(_quoting(arguments))
+    clocks = time.time(), time.monotonic()
+    published = woke = None
     try:
         while True:
             standing.resources = await asyncio.to_thread(resources.sample, arguments.root)
+            before, clocks = clocks, (time.time(), time.monotonic())
+            woke = _wake(before, clocks) or woke
+            agents = sum(len(run) for run in standing.sessions.values())
+            published = resources.published(standing.resources, agents, woke, published)
             now = setups.word(
-                arguments.setups, False, arguments.harnesses, arguments.limits.quota()
+                arguments.setups, False, arguments.harnesses, arguments.limits.quota(), published
             )
             if now != arguments.word:
                 arguments.word = now
@@ -2536,23 +2544,44 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
             connection.cancel()
 
 
+def _wake(before: tuple[float, float], now: tuple[float, float]) -> dict[str, int] | None:
+    """Time elapsed on the wall clock while the monotonic clock stood still."""
+    gap = (now[0] - before[0]) - (now[1] - before[1])
+    if gap >= SLEEP_GAP_SECONDS:
+        return {"at": int(now[0]), "slept_s": round(gap)}
+    return None
+
+
 async def _listing(arguments: argparse.Namespace) -> None:
     """This computer's rows and what it says of its harnesses (``setups.persons``), each started
     once (``harnesses.check``), as the host starts, as soon as one is added, renewed or removed, and
     every ``LISTING_SECONDS``: each session it opens from then on is served on them, and its list
-    loop says them as they change."""
-    held, since = None, 0.0
+    loop says them as they change. Retry failed logins alone between full checks."""
+    held, full, retry = None, 0.0, float("inf")
+    delay = UNREADY_RETRY_SECONDS
+    checked: dict[tuple[str, str | None], harnesses.Checked] = {}
     relist: asyncio.Event | None = getattr(arguments, "relist", None)
     while True:
         root = harnesses.ROOT.expanduser()
         files = sorted([*root.glob(f"*/{harnesses.FILE}"), *root.glob(f"*/{harnesses.ACCOUNTS}")])
         now = [(str(path), path.stat().st_mtime_ns) for path in files if path.exists()]
         asked = relist is not None and relist.is_set()
-        if asked or now != held or time.monotonic() - since >= LISTING_SECONDS:
-            if relist is not None:
-                relist.clear()
-            held, since = now, time.monotonic()
-            arguments.setups, arguments.harnesses = await asyncio.to_thread(_checked)
+        at = time.monotonic()
+        changed = asked or now != held
+        if changed or at >= min(full, retry):
+            if changed:
+                delay = UNREADY_RETRY_SECONDS
+                if relist is not None:
+                    relist.clear()
+            if changed or at >= full:
+                checked.clear()
+                held, full = now, at + LISTING_SECONDS
+            arguments.setups, arguments.harnesses = await asyncio.to_thread(_checked, checked)
+            if any(result.why is not None for result in checked.values()):
+                retry = time.monotonic() + delay
+                delay = min(delay * 2, LISTING_SECONDS)
+            else:
+                retry, delay = float("inf"), UNREADY_RETRY_SECONDS
             if getattr(arguments, "limits", None) is not None:
                 arguments.limits.rows = arguments.setups
         if relist is None:
@@ -2612,16 +2641,23 @@ async def _keeping() -> None:
         await asyncio.sleep(logins.SECONDS)
 
 
-def _checked() -> tuple[tuple[setups.Setup, ...], list[dict[str, Any]]]:
-    """This computer's rows, each harness and each account of it started once
-    (``harnesses.check``), and what it says of each harness (``setups.persons``)."""
+def _checked(
+    checked: dict[tuple[str, str | None], harnesses.Checked],
+) -> tuple[tuple[setups.Setup, ...], list[dict[str, Any]]]:
+    """Start each login without a successful check, reusing the rest."""
+
+    def probe(each: harnesses.Harness, account: str | None = None) -> harnesses.Checked:
+        key = each.word, account
+        if key not in checked or checked[key].why is not None:
+            checked[key] = sandbox.checked(each, account)
+        return checked[key]
+
     added = harnesses.added()
     return setups.persons(
-        [(each, sandbox.checked(each)) for each in added],
+        [(each, probe(each)) for each in added],
         {
             each.word: [
-                (account, sandbox.checked(each, account.name))
-                for account in harnesses.accounts(each)
+                (account, probe(each, account.name)) for account in harnesses.accounts(each)
             ]
             for each in added
         },

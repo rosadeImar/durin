@@ -1,7 +1,7 @@
 """How much memory a person's computer has left and what each session here holds of it now
 (``sample``), which its host keeps in ``.serving.json`` (``durin.computer.host``) and
-``durin status`` prints (``durin.computer.cli``): a local report alone, by which nothing here is
-started, held back or ended.
+``durin status`` prints (``durin.computer.cli``): only the computer totals go to the relay
+(``published``). Nothing here acts on them.
 
 The computer's is what its system says of itself, ``/proc/meminfo`` on Linux (``linux``), ``sysctl``
 and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its processes hold
@@ -46,6 +46,31 @@ def sample(root: Path) -> dict[str, Any]:
         if root in folder.parents
     }
     return {**memory, "sessions": sessions(_said(*PS), groups) if groups else {}}
+
+
+def published(
+    sample: Mapping[str, Any],
+    agents: int,
+    woke: Mapping[str, int] | None,
+    previous: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Keep session details local. Between changes in pressure, wake or count, report only
+    movements of at least two GiB since the last report."""
+    current = {"pressure": sample["pressure"], "agents": agents}
+    if woke:
+        current["woke"] = dict(woke)
+    for key in ("ram_available_gib", "ram_total_gib", "swap_used_gib"):
+        value = sample[key]
+        current[key] = None if value is None else round(value, 1)
+    if previous is None or any(
+        current.get(key) != previous.get(key) for key in ("pressure", "agents", "woke")
+    ):
+        return current
+    for key in ("ram_available_gib", "swap_used_gib"):
+        old, new = previous[key], current[key]
+        if old is not None and new is not None and round(abs(new - old), 1) >= 2:
+            return current
+    return previous
 
 
 def linux(meminfo: str) -> dict[str, Any]:
@@ -157,4 +182,4 @@ def _said(*command: str) -> str:
         return ""
 
 
-__all__ = ["linux", "mac", "sample", "sessions"]
+__all__ = ["linux", "mac", "published", "sample", "sessions"]
