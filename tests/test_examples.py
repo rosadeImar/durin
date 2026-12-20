@@ -107,7 +107,7 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
         "agents": 3,
         "woke": {"at": 1765101600, "slept_s": 90},
     }
-    word = setups.word(rows, False, [{**said, "whole": True}], readings, resources)
+    word = setups.word(rows, False, [said], readings, resources)
     assert "resources" not in setups.word(rows, True, resources=resources)
 
     async def scripted():

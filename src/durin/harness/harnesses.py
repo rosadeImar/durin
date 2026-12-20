@@ -130,9 +130,8 @@ class Facts:
     ending in ``/``, which a sandbox lets them reach (``login``: ``reach``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); the words of a turn that failed on its plan's limit (``limited``, else
-    ``LIMITED``); the program of its own that says its plan's limits, and the method it is asked
-    by (``quota``: ``command`` and ``method``, ``quota_program``); and whether the models
-    it lists are all it takes (``whole``)."""
+    ``LIMITED``); and the program of its own that says its plan's limits, and the method it is asked
+    by (``quota``: ``command`` and ``method``, ``quota_program``)."""
 
     word: str
     names: tuple[str, ...] = ()
@@ -150,7 +149,6 @@ class Facts:
     failing: Mapping[str, Any] | None = None
     limited: str | None = None
     quota: Mapping[str, Any] | None = None
-    whole: bool = True
 
 
 @functools.cache

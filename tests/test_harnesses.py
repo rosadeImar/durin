@@ -263,6 +263,60 @@ def test_a_labs_mode_is_set_where_its_agent_offers_it_and_a_single_shots_always(
         acp_client._set(_Spoken(), "s", {}, acp_client._MODE, "ask", "mode")
 
 
+class _Holding(_Spoken):
+    """An agent that answers each setting of an option with the options it then holds."""
+
+    def __init__(self, answer: dict) -> None:
+        super().__init__()
+        self.answer = answer
+
+    def call(self, method, params):
+        super().call(method, params)
+        return self.answer
+
+
+MODELS = {
+    "id": "model",
+    "category": "model",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+        {"value": "default", "name": "Default"},
+        {"value": "opus", "name": "claude-opus-5-5"},
+        {"value": "gpt-6"},
+    ],
+}
+
+
+def _holds(value: str) -> dict:
+    return {"configOptions": [MODES, {**MODELS, "currentValue": value}]}
+
+
+def test_a_model_the_session_says_it_holds_in_place_of_the_one_sent_is_the_one_returned():
+    """An agent that takes a model without refusing it, and says it then holds another, runs a
+    session on that other model: what ``_set`` returns, and so what the record says, is the one it
+    holds."""
+    opened = {"configOptions": [MODES, MODELS]}
+    spoken = _Holding(_holds("default"))
+    assert acp_client._set(spoken, "s", opened, acp_client._MODEL, "gpt-6", "model") == "default"
+    assert spoken.calls == [
+        ("session/set_config_option", {"sessionId": "s", "configId": "model", "value": "gpt-6"})
+    ]
+
+
+def test_a_model_held_as_sent_or_not_said_is_returned_as_it_was_asked():
+    """Where the agent says it holds the value sent, under a name of its own too (`opus`, asked as
+    `claude-opus-5-5`), or says nothing of what it holds, the model asked is the one returned."""
+    opened = {"configOptions": [MODES, MODELS]}
+    for answer, asked in (
+        (_holds("gpt-6"), "gpt-6"),
+        (_holds("opus"), "claude-opus-5-5"),
+        ({}, "gpt-6"),
+    ):
+        got = acp_client._set(_Holding(answer), "s", opened, acp_client._MODEL, asked, "model")
+        assert got == asked
+
+
 def test_the_doctor_sets_a_harness_in_its_facts_mode_as_its_labs_are_set(
     scripted, tmp_path, monkeypatch
 ):
