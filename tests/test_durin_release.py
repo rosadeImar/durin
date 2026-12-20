@@ -139,18 +139,18 @@ def test_releases_lie_side_by_side_and_current_names_the_one_used(tmp_path):
 
 
 def test_a_lay_puts_the_persons_command_on_their_path_once_where_it_is_not(tmp_path):
-    """Where ``~/.local/bin`` is not on the PATH the install ran with, the lay writes the line that
-    puts it there at the end of the startup file of its person's shell, once, and says so; where
-    it is on it, or the shell is one whose file it does not know, it writes nothing, and the latter
-    is told to put it there themselves."""
+    """Each zsh gets the line once, even when the installer got its PATH from an older lay."""
     home, bin = tmp_path, tmp_path / ".local/bin"
-    zshrc = home / ".zshrc"
-    zshrc.write_text("alias ll='ls -l'")
-    environ = {"HOME": str(home), "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin"}
-    assert "is put on your PATH in" in release.pathed(environ, bin)
+    dots = home / "dots"
+    dots.mkdir()
+    zshrc, zshenv = dots / ".zshrc", dots / ".zshenv"
+    zshrc.write_text(f"{release.PATH_LINE}\n")
+    zshenv.write_text("export LANG=C")
+    environ = {"HOME": str(home), "SHELL": "/bin/zsh", "ZDOTDIR": str(dots), "PATH": "/usr/bin"}
+    assert str(zshenv) in release.pathed({**environ, "PATH": f"{bin}:/usr/bin"}, bin)
     assert release.pathed(environ, bin) is None
-    assert zshrc.read_text() == f"alias ll='ls -l'\n{release.PATH_LINE}\n"
-    assert release.pathed({**environ, "PATH": f"{bin}:/usr/bin"}, bin) is None
+    assert zshenv.read_text() == f"export LANG=C\n{release.PATH_LINE}\n"
+    assert zshrc.read_text() == f"{release.PATH_LINE}\n"
     told = release.pathed({**environ, "SHELL": "/usr/bin/fish"}, bin)
     assert told == f"rosadelmar: put {bin} on your PATH to run rosadelmar by name"
 

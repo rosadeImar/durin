@@ -946,7 +946,9 @@ def uninstall(argv: list[str]) -> int:
         )
     for named in release.links(release.BIN, release.ROOT):
         step(f"{shown_path(named)}, removed", named.unlink)
-    for file in release.profiles(os.environ).values():
+    profiles = release.profiles(os.environ)
+    # Older installs put the line in .zshrc, which only interactive shells read.
+    for file in (*profiles.values(), profiles["zsh"].with_name(".zshrc")):
         if file.is_file() and release.PATH_LINE in file.read_text().splitlines():
             step(
                 f"the line putting {shown_path(release.BIN)} on your PATH, removed from "
