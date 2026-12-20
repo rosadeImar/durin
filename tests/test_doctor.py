@@ -106,6 +106,7 @@ def test_each_harness_says_whether_it_works_and_its_models_on_lines_of_its_own(
     report = doctor.check(computer)
     assert report.code == doctor.UNRUNNABLE
     assert "rosadelmar computer harness add claude" in report.failed["action"]
+    assert "rosadelmar computer harness add WORD -- COMMAND" in report.failed["action"]
 
 
 def test_a_fetched_harness_blocked_where_its_own_program_is_installed_names_that_one(monkeypatch):
@@ -432,7 +433,9 @@ def test_setup_pairs_a_computer_with_no_key_serves_and_waits_only_for_what_passe
 
 
 @pytest.mark.parametrize("held", [False, True], ids=["not added", "added already"])
-def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(monkeypatch, held):
+def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(
+    monkeypatch, held, capsys
+):
     """A person setting up from Claude Code's chat with OpenCode installed, which speaks ACP itself
     and is added on its own (`harnesses.installed`), has Claude Code added too, so that their agents
     can work where they set up; one added already is not fetched again."""
@@ -440,7 +443,7 @@ def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(mo
 
     def installed(fence):
         done.append("opencode")
-        return ["opencode"]
+        return {"other": "it did not start"}
 
     monkeypatch.setattr(harnesses, "installed", installed)
     monkeypatch.setattr(harnesses, "named_by", lambda word: held or None)
@@ -449,6 +452,7 @@ def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(mo
     monkeypatch.setenv("CLAUDECODE", "1")
     cli._added(False)
     assert done == ["opencode"] + ([] if held else ["claude"])
+    assert "other is not added: it did not start" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

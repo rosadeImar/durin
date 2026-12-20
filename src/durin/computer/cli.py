@@ -162,7 +162,8 @@ def _added(as_json: bool) -> None:
     process (``harnesses.chat``) where it is not among them, whatever else is, so that its person
     sets up once and their agents can work in the program they set up from; a refusal said,
     stopping nothing, since the doctor says what to do next."""
-    harnesses.installed(sandbox.fence)
+    for word, why in harnesses.installed(sandbox.fence).items():
+        _step(as_json, "harness", f"{word} is not added: {why}")
     word = harnesses.chat(os.environ)
     if word is None or harnesses.named_by(word) is not None:
         return

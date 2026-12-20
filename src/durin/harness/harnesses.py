@@ -1392,20 +1392,19 @@ def remove(word: str) -> None:
     shutil.rmtree(folder)
 
 
-def installed(fence: Fenced) -> list[Harness]:
-    """Every harness we hold facts of that is on this computer already, its ACP's own command on the
-    PATH of this process or in ``~/.local/bin``, and was never added: added as its person's own
-    command, checked within ``fence``'s (``add``), so that what ran here before harnesses were added
-    runs on. Nothing is fetched."""
-    found = []
+def installed(fence: Fenced) -> dict[str, str]:
+    """Add each known harness installed here already that was never added, by its own command
+    (``own``), checked within ``fence``. Nothing is fetched. Return why each refusal was made."""
+    refused = {}
     here = {each.word for each in added()}
     for held in known():
-        command = own(held)
-        if held.word in here or command is None:
+        if held.word in here or (command := own(held)) is None:
             continue
-        with contextlib.suppress(Refused):
-            found.append(add(held.word, command, fence=fence)[0])
-    return found
+        try:
+            add(held.word, command, fence=fence)
+        except (Refused, OSError) as error:
+            refused[held.word] = str(error)
+    return refused
 
 
 def own(held: Facts) -> tuple[str, ...] | None:
