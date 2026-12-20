@@ -3047,7 +3047,7 @@ def main(argv: list[str] | None = None) -> None:
             _floored(arguments.root)
         print(
             f"the relay refused this computer's key: {why(str(refused))}: pair it again "
-            "(remove the key, then `rosadelmar computer setup`)",
+            "(`rosadelmar computer setup`)",
             file=sys.stderr,
         )
         sys.exit(UNPAIRED)

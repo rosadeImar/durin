@@ -2,8 +2,8 @@
 Mac and on Linux:
 
 - ``durin setup [--code CODE] [--name NAME] [--wait SECONDS] [--json]``: pairs the computer
-  where it keeps no key, by the setup ``CODE`` the website's line carries where it has one and that
-  code may pair (``pair.redeem``, no approval), else by its person's one browser step (``durin
+  where its key is missing or refused, by the setup ``CODE`` where the website gives one and it
+  may pair (``pair.redeem``, no approval), else by its person's one browser step (``durin
   pair``); lays Git's credential helper for the Git host its key opens (``durin.rosadelmar.git``);
   adds the harness whose chat runs it where it is not added yet, beside each one installed here
   (``_added``); serves as its person's service from its folders (``durin service
@@ -65,7 +65,7 @@ from durin import _json as json
 from durin.computer import doctor, host, sandbox, service
 from durin.harness import harnesses
 from durin.rosadelmar import git, pair, release, site, update
-from durin.rosadelmar.relay import Unpaired
+from durin.rosadelmar.relay import Unpaired, runs
 
 # How often setup reads the doctor again while it waits for it to pass, and the checks it waits on:
 # those that pass by themselves, a service that is starting and a relay out of reach a while. Any
@@ -90,13 +90,23 @@ VERBS = {"doctor": doctor.main, "pair": _pair, "service": service.main, "host": 
 
 
 def paired(name: str, code: str | None, as_json: bool) -> Path:
-    """This computer paired where it keeps no key, by the setup ``code`` where one is given and it
-    may pair (``pair.redeem``, no approval), else by its person's one browser step, then Git's
+    """This computer paired where its key is missing or refused, by the setup ``code`` where it may
+    pair (``pair.redeem``, no approval), else by its person's one browser step, then Git's
     credential helper for the Git host its key opens laid (``git.configure``); its key's path.
     ``rosadelmar login`` is this alone, its service left as it is."""
     key = pair.KEY.expanduser()
+    document = site.read(path=key.parent / site.KEPT.name).document
+    if key.is_file():
+        try:
+            runs(document.relay, key.read_text().strip())
+        except Unpaired as refused:
+            if host.reason(str(refused)) != "outdated":
+                aside = key.replace(key.with_suffix(".refused"))
+                _step(as_json, "pair", f"key refused by the relay: set aside as {aside}")
+        except (OSError, ValueError):
+            pass  # A relay out of reach decides nothing about the key.
     if not key.is_file():
-        page = site.read(path=key.parent / site.KEPT.name).document.site.rstrip("/")
+        page = document.site.rstrip("/")
         answer = None
         if code:
             _step(as_json, "pair", f"pairing as {name} by its setup code")
@@ -111,14 +121,14 @@ def paired(name: str, code: str | None, as_json: bool) -> Path:
             answer = pair.pair(name, page, key, lines=as_json)
         pair.said(answer, key, lines=as_json)
     elif code:
-        _step(as_json, "pair", f"paired already, by the key in {key}: the code is not used")
+        _step(as_json, "pair", f"keeping the key in {key}: the code is not used")
     if said := git.configure():
         _step(as_json, "git", said)
     return key
 
 
 def setup(arguments: argparse.Namespace) -> int:
-    """Pair where no key is kept, by the setup code where one is given and it may pair, say the
+    """Pair where the key is missing or refused, by the setup code where it may pair, say the
     sign-in of the programs that need it, serve, and the doctor's code once it passes or the wait
     ends; each step said as it begins."""
     key = paired(arguments.name, arguments.code, arguments.json)

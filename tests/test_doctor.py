@@ -14,7 +14,6 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -49,6 +48,7 @@ def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "runs",
         lambda relay, token: {"computer": {"name": "laptop"}, "runs": [run], "ended": []},
     )
+    monkeypatch.setattr(cli, "runs", doctor.runs)
     monkeypatch.setattr(awake, "probe", lambda: ("sleeping", None))
     return key
 
@@ -387,22 +387,18 @@ def test_durin_gives_each_of_its_modules_verbs_its_own_words(monkeypatch):
     ],
 )
 def test_setup_pairs_a_computer_with_no_key_serves_and_waits_only_for_what_passes_by_itself(
-    monkeypatch, tmp_path, keyed, failing, code, reads
+    computer, monkeypatch, tmp_path, keyed, failing, code, reads
 ):
     """`durin setup` pairs the computer only where it keeps no key, adds the harness whose chat
     runs it (`cli._added`), turns its service on from its folders, and reads the doctor again while
     it fails on what passes by itself (a service starting, a relay out of reach), exiting with its
     code; a check that asks the person, no harness that works, ends it at once."""
-    key = tmp_path / "config/computer-key"
-    key.parent.mkdir()
-    if keyed:
-        key.write_text("held")
+    key = computer
+    if not keyed:
+        key.unlink()
     monkeypatch.setattr(cli.pair, "KEY", key)
     monkeypatch.setattr(cli, "POLL_SECONDS", 0.0)
     paired, served, read = [], [], []
-    monkeypatch.setattr(
-        cli.site, "read", lambda path: SimpleNamespace(document=SimpleNamespace(site="https://s/"))
-    )
 
     def pairing(name, page, path, lines=False):
         paired.append((name, page, path))
@@ -429,7 +425,7 @@ def test_setup_pairs_a_computer_with_no_key_serves_and_waits_only_for_what_passe
     with pytest.raises(SystemExit) as end:
         cli.main(["setup", "--name", "ada", "--wait", "60"])
     assert end.value.code == code
-    assert paired == ([] if keyed else [("ada", "https://s", key)])
+    assert paired == ([] if keyed else [("ada", "https://app.test", key)])
     assert added == ["claude"]
     assert served == [service.arguments(*folders, key)]
     assert read == [key] * reads and all(folder.is_dir() for folder in folders)
@@ -457,28 +453,42 @@ def test_setup_adds_the_harness_whose_chat_runs_it_whatever_else_is_installed(mo
 
 @pytest.mark.parametrize(
     ("keyed", "redeemed", "paired_by"),
-    [(False, True, ["redeem"]), (False, False, ["redeem", "pair"]), (True, True, [])],
+    [
+        ("missing", True, ["redeem"]),
+        ("missing", False, ["redeem", "pair"]),
+        ("refused", True, ["redeem"]),
+        ("held", True, []),
+        ("outdated", True, []),
+        ("unreached", True, []),
+    ],
 )
-def test_setup_with_a_code_pairs_by_it_falls_back_to_approval_and_never_redeems_over_a_key(
-    monkeypatch, tmp_path, capsys, keyed, redeemed, paired_by
+def test_setup_pairs_by_its_code_or_approval_only_where_the_key_is_missing_or_refused(
+    computer, monkeypatch, tmp_path, capsys, keyed, redeemed, paired_by
 ):
-    """`durin setup --code` pairs a computer with no key by redeeming the code; where the code
-    carries no right to pair, by its person's approval; and where a key is kept, by neither. It
-    reads no stdin and says each step as a JSON line for an agent."""
-    key = tmp_path / "config/computer-key"
-    key.parent.mkdir()
-    if keyed:
-        key.write_text("held")
+    """Setup asks once about a key it holds. Only a refusal of the key sets it aside, never
+    a refusal of this version or a relay out of reach."""
+    key = computer
+    if keyed == "missing":
+        key.unlink()
     monkeypatch.setattr(cli.pair, "KEY", key)
-    monkeypatch.setattr(
-        cli.site, "read", lambda path: SimpleNamespace(document=SimpleNamespace(site="https://s/"))
-    )
+    asked = []
+
+    def runs(relay, token):
+        asked.append((relay, token))
+        if keyed == "unreached":
+            raise OSError()
+        if keyed in ("refused", "outdated"):
+            raise Unpaired(json.dumps({"error": keyed}))
+        return {}
+
+    monkeypatch.setattr(cli, "runs", runs)
+    monkeypatch.setattr(harnesses, "chat", lambda environ: None)
     whose = {"name": "ada", "email": "ada@example.com", "org": {"id": "o", "name": "Team"}}
     used = []
 
     def redeem(code, name, page, path):
         used.append("redeem")
-        assert (code, name, page, path) == (CODE_SHAPE, "ada", "https://s", key)
+        assert (code, name, page, path) == (CODE_SHAPE, "ada", "https://app.test", key)
         return whose if redeemed else None
 
     def pairing(name, page, path, lines=False):
@@ -495,19 +505,23 @@ def test_setup_with_a_code_pairs_by_it_falls_back_to_approval_and_never_redeems_
     with pytest.raises(SystemExit) as end:
         cli.main(["setup", "--name", "ada", "--code", CODE_SHAPE, "--wait", "0", "--json"])
     assert end.value.code == 0 and used == paired_by
+    assert asked == ([] if keyed == "missing" else [("wss://relay.test", KEY)])
+    if keyed != "missing":
+        kept = key.with_suffix(".refused") if keyed == "refused" else key
+        assert kept.read_text() == f"{KEY}\n"
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     steps = [line["step"] for line in lines if line.get("event") == "step"]
     assert steps[-2:] == ["service", "doctor"] and steps[0] == "pair"
-    assert any(line.get("event") == "paired" for line in lines) is not keyed
+    assert any(line.get("event") == "paired" for line in lines) == bool(paired_by)
 
 
-def test_a_setup_that_fails_part_way_says_to_run_setup_again(monkeypatch, tmp_path, capsys):
+def test_a_setup_that_fails_part_way_says_to_run_setup_again(
+    computer, monkeypatch, tmp_path, capsys
+):
     """A step that fails after the code is spent says so, and that `durin setup` run again goes
     on from there, not the website's line."""
-    key = tmp_path / "config/computer-key"
-    key.parent.mkdir()
-    key.write_text("held")
-    monkeypatch.setattr(cli.pair, "KEY", key)
+    monkeypatch.setattr(cli.pair, "KEY", computer)
+    monkeypatch.setattr(harnesses, "chat", lambda environ: None)
     monkeypatch.setattr(cli.service, "ROOT", tmp_path / "runs")
     monkeypatch.setattr(cli.service, "CACHE", tmp_path / "cache")
 
