@@ -5,6 +5,8 @@ those inside a function and under ``TYPE_CHECKING`` too, so the test needs nothi
 from __future__ import annotations
 
 import ast
+import warnings
+from importlib.util import resolve_name
 from pathlib import Path
 
 import durin
@@ -54,17 +56,22 @@ def _modules() -> dict[str, Path]:
 MODULES = _modules()
 
 
-def _imports(path: Path) -> list[str]:
-    """Each module ``path`` imports: of ``from A import B``, ``A.B`` where that is a module."""
-    found = []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+def _targets(source: str, package: str):
+    """Include relative imports, resolving ``from A import B`` to A.B where that is a module."""
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
-            found += [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
             for alias in node.names:
-                whole = f"{node.module}.{alias.name}"
-                found.append(whole if whole in MODULES else node.module)
-    return found
+                yield node.lineno, alias.name
+        elif isinstance(node, ast.ImportFrom):
+            module = resolve_name("." * node.level + (node.module or ""), package)
+            for alias in node.names:
+                whole = f"{module}.{alias.name}"
+                yield node.lineno, whole if whole in MODULES else module
+
+
+def _imports(path: Path) -> list[str]:
+    package = ".".join(path.relative_to(SRC).parent.parts)
+    return [name for _, name in _targets(path.read_text(encoding="utf-8"), package)]
 
 
 def _within(name: str, *places: str) -> bool:
@@ -131,6 +138,32 @@ def test_only_a_launcher_imports_the_command():
         if _within(target, *command)
     ]
     assert importers == []
+
+
+def _external_imports(path, source):
+    package = ".".join(path.parent.parts)
+    for line, name in _targets(source, package):
+        if _within(name, "research", "durin_ours"):
+            yield f"{path}:{line} imports {name}"
+
+
+def test_report_server_imports_even_when_those_packages_are_absent():
+    for path in DURIN.values():
+        for finding in _external_imports(path.relative_to(SRC), path.read_text(encoding="utf-8")):
+            warnings.warn(finding, stacklevel=1)
+
+
+def test_relative_launchers_and_type_only_server_imports_are_visible():
+    path = Path("durin/session/example.py")
+    source = (
+        "from .. import cli\nfrom .. import _json\n"
+        "if TYPE_CHECKING:\n    import research.site\n    from durin_ours import wall\n"
+    )
+    assert list(_targets(source, "durin.session"))[:2] == [(1, "durin.cli"), (2, "durin._json")]
+    assert list(_external_imports(path, source)) == [
+        f"{path}:4 imports research.site",
+        f"{path}:5 imports durin_ours",
+    ]
 
 
 # What a remote shell is made of: the modules that make a terminal and the calls that open one.

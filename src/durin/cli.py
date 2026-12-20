@@ -12,9 +12,8 @@
     rosadelmar tools
         the tools and their arguments, as the server lists them
     rosadelmar TOOL [ARG]… [--NAME VALUE]…
-        call one: read summary; `rosadelmar TOOL --help` says its arguments
-    rosadelmar read summary --run RUN --wait ended
-        wait until the run is over, however long it takes, then print its summary
+        call a site tool. `rosadelmar TOOL --help` lists its arguments and examples
+        use `--wait ended` on a run summary to wait until the run is over
     rosadelmar pull RUN [--request REQUEST] [--into FOLDER]
         save a graded program in FOLDER (default: program) and print a JSON summary
     rosadelmar upload TASK [FOLDER]
@@ -61,16 +60,15 @@ durin's, `update` or `--version`.
 It is one more MCP client of `https://app.rosadelmar.com/mcp`, and nothing else: each call is the
 server's `tools/call`, so what a tool answers, who may read what and how a long answer is cut are
 the server's, and a tool or an argument the server adds is here with no change to this file. A
-tool's required arguments may be given bare, in the order its schema lists them (`computer list`,
-`read lines`), and any as `--name value` or NAME=VALUE, the value taken as the tool's schema
+tool's required arguments may be given bare in the order its schema lists them,
+and any as `--name value` or NAME=VALUE, the value taken as the tool's schema
 says (a string as it is, but `true` and `false` as a yes or no where the tool takes one; anything
 else as JSON: `--fields '["at","id"]'`), or all of them as one JSON object with `--json`. `--all`
 follows a cut answer's `after` to its end.
 
 One connection reaches every team its person is in. A call acts in their default team (their one
 team, or, where they are in several, the one this computer was paired in), or in the team its
-`team` argument names, by name or id, which every tool but `guide` takes: `session` lists the teams,
-`rosadelmar read summary --team NAME` reads another's.
+`team` argument names, by name or id. `session` lists your teams.
 
 It signs in by this computer's key alone (``durin.rosadelmar.pair.KEY``), which `login` pairs and
 the site takes as its person's bearer, never in argv, the environment or the output, and which
@@ -699,9 +697,7 @@ def connect(argv: list[str]) -> int:
             "Your agent loads its MCP servers when a session starts: start a new session for "
             "rosadelmar's tools."
         )
-    print(
-        f"Until then the same tools work from a shell: {shlex.join(launched())} read runs summary"
-    )
+    print(f"See what you can read with `{shlex.join([*launched(), 'read', '--help'])}`.")
     return 0
 
 

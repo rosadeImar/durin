@@ -54,6 +54,7 @@ import argparse
 import json
 import os
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -75,7 +76,11 @@ REPO = Path(__file__).resolve().parents[1]
 # How long the service's host has to be refused.
 SERVING_SECONDS = 90.0
 # The one tool the stand-in website lists, as the site's `/mcp` lists its own.
-TOOL = {"name": "computer", "description": "this person's computers", "inputSchema": {}}
+TOOL = {
+    "name": "read",
+    "description": "This team's runs",
+    "inputSchema": {"required": ["view"], "properties": {"view": {}}},
+}
 
 
 def said(kind: str, **facts: Any) -> dict[str, Any]:
@@ -128,7 +133,10 @@ def website(
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if self.path == "/mcp":
                 asked.append(("POST", self.path, body["method"], self.headers.get("Authorization")))
-                answer = {"jsonrpc": "2.0", "id": body["id"], "result": {"tools": [TOOL]}}
+                result = {"tools": [TOOL]}
+                if body["method"] == "tools/call":
+                    result = {"content": [{"type": "text", "text": '{"email":"ada@example.org"}'}]}
+                answer = {"jsonrpc": "2.0", "id": body["id"], "result": result}
                 self._send(json.dumps(answer).encode())
                 return
             asked.append(("POST", self.path, body))
@@ -192,6 +200,25 @@ def laid() -> None:
                 env={**os.environ, "ROSADELMAR_SITE": address},
                 timeout=120,
             )
+            connected = subprocess.run(
+                [command, "connect", "--agent", "none"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "ROSADELMAR_SITE": address},
+                timeout=120,
+            )
+            launcher = str(current / "bin/rosadelmar")
+            assert shlex.join([launcher, "read", "--help"]) in connected.stdout, connected.stdout
+            help_text = subprocess.run(
+                [launcher, "read", "--help"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "ROSADELMAR_SITE": address},
+                timeout=120,
+            )
+            assert TOOL["description"] in help_text.stdout, help_text.stdout
     finally:
         key.unlink()
     assert listed.returncode == 0, listed.stderr
