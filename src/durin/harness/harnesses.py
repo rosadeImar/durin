@@ -436,7 +436,8 @@ def reach(
 ) -> tuple[tuple[Path, ...], tuple[Path, ...]] | None:
     """What of its person's home an agent of ``harness`` reaches in a sandbox
     (``isolation.Fence``): to read, the folder of Durin's own harnesses and their Node (``ROOT``'s),
-    the installation of each program its start and its facts name, and each folder of its PATH;
+    the installation of each program its start and its facts name, each folder of its PATH,
+    and what its own folder links of its person's beside its login;
     to read and write, its ``account``'s folder where it runs on one, and no other login's, else
     the folder of its login's copies and each folder of its login. None where it runs on its
     person's login and neither they nor its facts say what that is: it runs in no sandbox, which
@@ -449,8 +450,14 @@ def reach(
         for command in (() if held is None else held.runs.values())
     )
     programs = [Path(word) for word in (*harness.start, *runs) if word and os.path.isabs(word)]
+    linked = []
+    if account is None and held is not None and held.own is not None:
+        theirs = Path(held.own["from"]).expanduser()
+        login_paths = {Path(path).expanduser() for path in named or ()}
+        linked = [theirs / name for name in held.own["link"] if theirs / name not in login_paths]
     readable = (
         ROOT.expanduser().parent,
+        *linked,
         *(_installation(program) for program in programs if program.exists()),
         *(
             Path(folder)

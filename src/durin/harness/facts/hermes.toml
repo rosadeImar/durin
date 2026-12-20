@@ -1,12 +1,16 @@
 # Nous Research's Hermes Agent. It runs every session of one Hermes folder in one background program, whose variables are the
-# first session's, so each session has a folder of its own, which links its person's. (0.23.6, the trial of 3 December 2026.)
+# first session's, so each session has a folder of its own, which links only what it needs.
 word = "hermes"
 names = ["hermes-agent"]
 ids = []
 command = "hermes"
 serve = ["acp"]
+# Its provider keys and sign-ins, which its agents hold copies of.
+login = ["~/.hermes/.env", "~/.hermes/auth.json"]
 
+# Its installation is read only. Leave installs to the session: Hermes 1.0.8 locks its dependency environment there
+# and, given its person's installs, rewrites their launchers to run the Python under this temporary HERMES_HOME.
 [own]
 variable = "HERMES_HOME"
 from = "~/.hermes"
-link = ["config.yaml", ".env", "auth.json", "skills", "tools", "installs", "hermes-agent", "SOUL.md"]
+link = ["config.yaml", ".env", "auth.json", "skills", "tools", "hermes-agent", "SOUL.md"]

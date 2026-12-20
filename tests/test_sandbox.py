@@ -68,6 +68,11 @@ def test_a_mac_fence_without_keychains_puts_the_no_keychain_security_shim_first_
     assert subprocess.run([shim, "add-generic-password", "-s", "x"]).returncode == 1
 
 
+def test_every_harness_we_hold_facts_of_names_its_login():
+    for held in harnesses.known():
+        assert held.login, held.word
+
+
 def test_an_agent_is_fenced_unless_its_person_turned_it_off_or_its_login_is_unknown(
     tmp_path, monkeypatch
 ):
@@ -86,11 +91,16 @@ def test_an_agent_is_fenced_unless_its_person_turned_it_off_or_its_login_is_unkn
     assert not any(path.is_relative_to(tmp_path / ".codex") for path in fence.writable)
     assert tmp_path / "toolchains" in fence.readable
     hermes = harnesses.Harness("hermes", "hermes-agent", "1", None, ("/h", "acp"), "")
-    assert sandboxes.fence(hermes) is None
-    login = (f"{tmp_path}/.hermes/auth.json", f"{tmp_path}/d/")
-    declared = dataclasses.replace(hermes, login=login)
+    fence = sandboxes.fence(hermes)
+    assert fence is not None and fence.writable == (logins.folder("hermes"),)
+    assert tmp_path / ".hermes/hermes-agent" in fence.readable
+    assert tmp_path / ".hermes/auth.json" not in fence.readable
+    mine = harnesses.Harness("mine", "mine", "1", None, ("/m",), "")
+    assert sandboxes.fence(mine) is None
+    login = (f"{tmp_path}/.mine/auth.json", f"{tmp_path}/d/")
+    declared = dataclasses.replace(mine, login=login)
     fence = sandboxes.fence(declared)
-    assert fence is not None and fence.writable == (logins.folder("hermes"), tmp_path / "d")
+    assert fence is not None and fence.writable == (logins.folder("mine"), tmp_path / "d")
     sandboxes.turn(False)
     assert sandboxes.fence(CODEX) is None
     sandboxes.turn(True)
