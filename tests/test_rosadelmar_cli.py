@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -47,8 +48,10 @@ COMPUTER_SCHEMA = {
     },
     "required": ["action"],
 }
-READ = {
+# An older site advertised two required arguments. Their order comes from that site.
+LEGACY_READ = {
     "name": "read",
+    "description": "Read a view of a log.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -74,7 +77,8 @@ class Arguments(unittest.TestCase):
     def test_required_arguments_bare_in_order_and_the_rest_as_flags(self) -> None:
         self.assertEqual(
             rosadelmar.arguments(
-                READ, ["runs", "lines", "--kind", "made", '--fields=["at"]', "--after", "r:12"]
+                LEGACY_READ,
+                ["runs", "lines", "--kind", "made", '--fields=["at"]', "--after", "r:12"],
             ),
             {"log": "runs", "view": "lines", "kind": "made", "fields": ["at"], "after": "r:12"},
         )
@@ -88,11 +92,12 @@ class Arguments(unittest.TestCase):
 
     def test_name_value_pairs_still_work_and_a_bare_text_may_hold_one(self) -> None:
         self.assertEqual(
-            rosadelmar.arguments(READ, ["log=runs", "view=summary"]),
+            rosadelmar.arguments(LEGACY_READ, ["log=runs", "view=summary"]),
             {"log": "runs", "view": "summary"},
         )
         self.assertEqual(
-            rosadelmar.arguments(READ, ["view=summary", "runs"]), {"log": "runs", "view": "summary"}
+            rosadelmar.arguments(LEGACY_READ, ["view=summary", "runs"]),
+            {"log": "runs", "view": "summary"},
         )
         self.assertEqual(rosadelmar.arguments(FEEDBACK, ["a=b is wrong"]), {"text": "a=b is wrong"})
 
@@ -115,12 +120,12 @@ class Arguments(unittest.TestCase):
 
     def test_what_a_tool_cannot_take_is_refused_saying_what_it_takes(self) -> None:
         with self.assertRaisesRegex(rosadelmar.Refused, "takes LOG VIEW bare"):
-            rosadelmar.arguments(READ, ["runs", "summary", "extra"])
+            rosadelmar.arguments(LEGACY_READ, ["runs", "summary", "extra"])
         with self.assertRaisesRegex(rosadelmar.Refused, "no argument 'kinds'"):
-            rosadelmar.arguments(READ, ["runs", "lines", "--kinds", "made"])
+            rosadelmar.arguments(LEGACY_READ, ["runs", "lines", "--kinds", "made"])
 
     def test_a_tools_help_names_its_arguments(self) -> None:
-        said = rosadelmar.usage(READ)
+        said = rosadelmar.usage(LEGACY_READ)
         self.assertTrue(
             said.startswith(
                 "rosadelmar read LOG VIEW [--kind KIND] [--after AFTER] [--fields FIELDS] [--all]"
@@ -189,6 +194,7 @@ class AgentSite:
 
     def __init__(self) -> None:
         self.calls = []
+        self.read = {"name": "read", "inputSchema": {}}
         site = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -228,7 +234,7 @@ class AgentSite:
                             "serverInfo": {"name": "rosadelmar"},
                         }
                     elif method == "tools/list":
-                        result = {"tools": [{"name": "read", "inputSchema": {}}]}
+                        result = {"tools": [site.read]}
                     elif method == "tools/call" and message["params"]["name"] == "session":
                         who = {
                             "email": "ada@example.org",
@@ -345,6 +351,39 @@ class Connecting(unittest.TestCase):
         self.assertIn("not paired: run `rosadelmar login` first", said.stderr)
         self.assertEqual(self.site.calls, [])
         self.assertNotIn("Traceback", said.stderr)
+
+    def test_the_shell_hint_follows_the_connected_sites_read_schema(self) -> None:
+        self.site.read = {
+            "name": "read",
+            "description": "List your runs with `rosadelmar read summary`.",
+            "inputSchema": {"properties": {"view": {}, "run": {}}, "required": ["view"]},
+        }
+        connected = self.connect("--agent", "none")
+        self.assertEqual(connected.returncode, 0, connected.stderr)
+        self.assertEqual([c["message"]["method"] for c in self.site.calls], ["tools/call"])
+        launcher = [sys.executable, "-I", "-m", "durin.cli"]
+        _, found, args = connected.stdout.splitlines()[-1].partition(shlex.join(launcher))
+        self.assertTrue(found, connected.stdout)
+        hint = shlex.split(args.strip(" `."))
+
+        def run(args):
+            return subprocess.run(
+                [*launcher, *args],
+                env=self.environment(),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            ).stdout
+
+        shown = run(hint)
+        self.assertIn("rosadelmar read VIEW [--run RUN]", shown)
+        self.assertIn(self.site.read["description"], shown)
+        run(["read", "summary"])
+        self.assertEqual(self.site.calls[-1]["message"]["params"]["arguments"], {"view": "summary"})
+        self.site.read = LEGACY_READ
+        run(["tools"])
+        self.assertIn("rosadelmar read LOG VIEW", run(hint))
 
     def test_a_site_named_over_plain_http_off_this_computer_is_refused(self) -> None:
         """The key goes only over HTTPS, or HTTP on loopback, so no agent is given another site."""
@@ -902,18 +941,18 @@ WAITING = {
     "name": "read",
     "inputSchema": {
         "properties": {
-            "log": {"type": "string"},
+            "run": {"type": "string"},
             "view": {"type": "string"},
             "wait": {"type": ["boolean", "string"]},
         },
-        "required": ["log", "view"],
+        "required": ["view"],
     },
 }
 
 
 @pytest.fixture
 def wait(monkeypatch, tmp_path):
-    """`rosadelmar read RUN summary --wait ended` of a site that answers the calls in order: a
+    """`rosadelmar read summary --run RUN --wait ended` of a site that answers the calls in order: a
     tool's text, an HTTP status and its body, or a connection that drops. Its exit, the calls made
     and how long it slept between them, on a clock that moves only as it sleeps."""
     key = tmp_path / "computer-key"
@@ -945,7 +984,7 @@ def wait(monkeypatch, tmp_path):
             return 200, {"result": {"content": [{"type": "text", "text": answer}]}}
 
         monkeypatch.setattr(rosadelmar, "fetch", fetch)
-        return rosadelmar.main(["read", "RUN", "summary", "--wait", "ended"]), calls, slept
+        return rosadelmar.main(["read", "summary", "--run", "RUN", "--wait", "ended"]), calls, slept
 
     return run
 
@@ -968,7 +1007,7 @@ def test_a_wait_for_a_runs_end_asks_again_through_failures_and_prints_the_last_a
     )
     said = capsys.readouterr()
     assert code == 0 and said.out == 'over\n{"ended": true}\n'
-    assert calls == [{"log": "RUN", "view": "summary", "wait": "ended"}] * 8
+    assert calls == [{"run": "RUN", "view": "summary", "wait": "ended"}] * 8
     assert slept == [rosadelmar.AGAIN_SECONDS] * 7
     assert [line.endswith("; trying again") for line in said.err.splitlines()] == [True] * 5
     assert "HTTP 502" in said.err and "reset by peer" in said.err
