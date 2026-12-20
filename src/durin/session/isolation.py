@@ -19,6 +19,8 @@ them too. Which computers have a fence is ``durin.computer.sandbox``'s."""
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import ctypes
 import functools
 import os
@@ -35,7 +37,14 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, NoReturn, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, NoReturn, Sequence, TypeVar
+
+if TYPE_CHECKING:
+    # Each function that needs it imports it as it runs, which a loop already has: this file is a
+    # program too, a tether and a fence, and starts without it.
+    import asyncio
+
+T = TypeVar("T")
 
 # How long a process stopped has between its SIGTERM and its SIGKILL.
 GRACE_SECONDS = 5
@@ -147,6 +156,35 @@ def launch_process(
         cwd=cwd,
     )
     return RunningIsolation(process=process, process_group=process.pid)
+
+
+async def launch_async(
+    command: Sequence[str],
+    *,
+    environment: Mapping[str, str] | None = None,
+    stdin: Any = subprocess.PIPE,
+    stdout: Any = subprocess.PIPE,
+    stderr: Any = subprocess.PIPE,
+    cwd: Path | None = None,
+    tied: bool = False,
+) -> asyncio.subprocess.Process:
+    """``launch_process`` on the running loop, which watches its end with no thread of its own on
+    Linux (a pidfd), so that a turn waiting on its program holds no thread of the loop's pool."""
+    import asyncio
+
+    if tied:
+        command = [sys.executable, "-I", __file__, str(_tie()), "--", *command]
+    return await asyncio.create_subprocess_exec(
+        *command,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=stderr,
+        close_fds=True,
+        pass_fds=(_tie(),) if tied else (),
+        start_new_session=True,
+        env=None if environment is None else dict(environment),
+        cwd=cwd,
+    )
 
 
 def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
@@ -467,6 +505,92 @@ def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> Non
                             running.request_stop()
                     finally:
                         cleanup()
+
+
+async def stop_async(
+    process: asyncio.subprocess.Process,
+    process_group: int | None = None,
+    grace: float = GRACE_SECONDS,
+) -> None:
+    """``stop_process`` of a process ``launch_async`` started, on the loop: SIGTERM, ``grace``
+    seconds to end by itself, then SIGKILL, and SIGKILL of its group."""
+    import asyncio
+
+    try:
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), grace)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(process.wait(), GRACE_SECONDS)
+    finally:
+        if process_group is not None:
+            with contextlib.suppress(*_GONE):
+                os.killpg(process_group, signal.SIGKILL)
+
+
+async def wait4_async(pid: int) -> tuple[int, int, resource.struct_rusage]:
+    """``os.wait4(pid, 0)`` on the running loop: a child that has ended is reaped at once, and one
+    that runs is waited on by its pidfd, which the loop watches, or, where there is none (a Mac),
+    by a thread of its own, never one of the loop's pool."""
+    import asyncio
+
+    waited = os.wait4(pid, os.WNOHANG)
+    if waited[0] == pid:
+        return waited
+    try:
+        pidfd = os.pidfd_open(pid, 0)  # Linux's alone
+    except (AttributeError, OSError):
+        return await run_unpooled(os.wait4, pid, 0)
+    loop = asyncio.get_running_loop()
+    ended: asyncio.Future[tuple[int, int, resource.struct_rusage]] = loop.create_future()
+
+    def readable() -> None:
+        # A pidfd is readable once its process has ended, one that ended before it was watched
+        # too, so that the wait below returns at once.
+        if not ended.done():
+            try:
+                ended.set_result(os.wait4(pid, 0))
+            except OSError as error:
+                ended.set_exception(error)
+
+    loop.add_reader(pidfd, readable)
+    try:
+        return await ended
+    finally:
+        loop.remove_reader(pidfd)
+        os.close(pidfd)
+
+
+async def run_unpooled(fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
+    """``fn(*args, **kwargs)``, in this context, on a thread of its own, never one of the loop's
+    pool, which is kept for quick work on local files: a call that waits on a program or the
+    network for as long as it takes holds none of them, so that a call that comes back to this
+    loop (a lab's Git through its bridge) finds one free."""
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[T] = loop.create_future()
+    context = contextvars.copy_context()
+
+    def settle(outcome: Callable[[Any], None], value: Any) -> None:
+        if not future.done():
+            outcome(value)
+
+    def run() -> None:
+        try:
+            value, outcome = context.run(fn, *args, **kwargs), future.set_result
+        except BaseException as error:  # noqa: BLE001 - it is its caller's to raise
+            value, outcome = error, future.set_exception
+        with contextlib.suppress(RuntimeError):  # its loop has closed: no one waits for it
+            loop.call_soon_threadsafe(settle, outcome, value)
+
+    threading.Thread(target=run, daemon=True).start()
+    return await future
 
 
 def end_group(group: int, grace: float = GRACE_SECONDS) -> None:

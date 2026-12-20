@@ -3,6 +3,16 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.6
+
+- **Many agents at once no longer stall one another.** A computer's service waits on each agent's
+  turn, each grading job and each agent's last push without holding one of the few threads it keeps
+  for its quick work, so that forty agents at once, or more, each find a thread free for their Git
+  and their tools' calls, and a paused agent stops at once. What an agent prints goes straight into
+  its session's `events.jsonl` and `stderr.log`.
+- **An agent's last push that takes too long ends whole.** A push that outlasts its five minutes is
+  stopped with the helper that carries it, so that the agent's end is said rather than left waiting.
+
 ## 2.6.5
 
 - **Walled agent sessions open without a local job interpreter.** A walled agent runs its work

@@ -43,8 +43,8 @@ from durin.session.isolation import (
     SCORE,
     Fence,
     fenced,
-    launch_process,
-    stop_process,
+    launch_async,
+    stop_async,
 )
 from durin.session.reading import jsonl_gained, jsonl_records
 
@@ -1104,51 +1104,33 @@ async def _turn(
         command = fenced(command, None if fence is None else fence())
     # In its own folder, which a program that names where it runs (Claude Code) names, as who it
     # runs as, as a lab's program is: on a Mac Claude Code finds its person's login in the Keychain
-    # by their user name, and with none it answers "Not logged in".
-    running = launch_process(
-        command,
-        environment={**environment, **identity()},
-        cwd=directory if session.lab is None else (directory / "lab").resolve(),
-        tied=True,
-    )
-    group = running.process.pid
+    # by their user name, and with none it answers "Not logged in". What it prints it writes to the
+    # session's files itself, which only it holds open once it has started.
+    with (directory / "events.jsonl").open("ab") as events, stderr.open("ab") as errors:
+        process = await launch_async(
+            command,
+            environment={**environment, **identity()},
+            stdin=asyncio.subprocess.PIPE,
+            stdout=events,
+            stderr=errors,
+            cwd=directory if session.lab is None else (directory / "lab").resolve(),
+            tied=True,
+        )
+    group = process.pid
     GROUPS[group] = directory
 
-    def communicate() -> int:
-        process = running.process
-        assert process.stdin and process.stdout and process.stderr
-        failures: list[Exception] = []
-
-        def copy(stream: Any, path: Path) -> None:
-            try:
-                with path.open("ab") as output:
-                    while chunk := stream.read1(64 * 1024):
-                        output.write(chunk)
-                        output.flush()
-                    os.fsync(output.fileno())
-            except Exception as exc:  # noqa: BLE001 - a dead pump must not leave a program blocked
-                failures.append(exc)
-                process.terminate()
-
-        pumps = [
-            threading.Thread(target=copy, args=(stream, directory / name))
-            for stream, name in ((process.stdout, "events.jsonl"), (process.stderr, "stderr.log"))
-        ]
-        for pump in pumps:
-            pump.start()
+    async def communicate() -> int:
+        assert process.stdin is not None
         try:
             process.stdin.write(prompt.encode())
+            await process.stdin.drain()
             process.stdin.close()
-        except BrokenPipeError:
+            await process.stdin.wait_closed()
+        except (BrokenPipeError, ConnectionResetError):
             pass  # the exit code and stderr describe this failed launch
-        code = process.wait()
-        for pump in pumps:
-            pump.join()
-        if failures:
-            raise RuntimeError("session artifact capture failed") from failures[0]
-        return code
+        return await process.wait()
 
-    communication = asyncio.create_task(asyncio.to_thread(communicate))
+    communication = asyncio.create_task(communicate())
     cutting = asyncio.create_task(_never() if cut is None else cut())
     try:
         done, _ = await asyncio.wait(
@@ -1163,8 +1145,12 @@ async def _turn(
         cutting.cancel()
         # A wall has its program's grace and then its room's stop.
         grace = GRACE_SECONDS + (ROOM_SECONDS if walls else 0)
-        await asyncio.to_thread(stop_process, running, grace)
+        await stop_async(process, group, grace)
         outcome = (await asyncio.gather(communication, return_exceptions=True))[0]
+        # What it wrote is on the disk once it has stopped, as a turn's end keeps it.
+        for name in ("events.jsonl", "stderr.log"):
+            with (directory / name).open("ab") as written:
+                os.fsync(written.fileno())
     if isinstance(outcome, BaseException):
         raise outcome
     if walls and (directory / UNSTARTED).exists():
