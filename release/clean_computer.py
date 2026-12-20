@@ -33,9 +33,10 @@ and site with a key no one paired (``serving``, ``doctor``, ``by_code`` and ``by
 - the one line with no option (``install.sh``), on the computer ``by_code`` paired, piped to
   ``sh`` with no terminal against the same stand-in website: it asks for the release by the key the
   computer keeps, borne as its bearer, lays the tar the build made, and runs its person's command's
-  setup with no code, which pairs nothing and keeps the key, turns the service on and, the relay
-  refusing that key, ends with the doctor's code and says to run ``rosadelmar computer setup``
-  again (``by_update``);
+  setup with no code, which asks the relay of that key and, the relay refusing it, sets it aside
+  and pairs again by its person's step, which the stand-in approves, keeps the key it is given,
+  turns the service on and, the relay refusing that key too, ends with the doctor's code and says
+  to run ``rosadelmar computer setup`` again (``by_update``);
 - ``rosadelmar uninstall`` leaves no unit or agent, no link of ours in ``~/.local/bin`` and no
   release, and has the agent installed there, a stand-in ``codex``, remove rosadelmar
   (``uninstalled``), last, since it removes the interpreter the check runs on.
@@ -107,8 +108,9 @@ def website(
     """A stand-in website on this runner's loopback, its address and what it was asked: its
     document, naming the relay; the ``line`` of the release a setup code names (``VERSION URL
     SHA256``), the same line of the release a computer's key takes (``/api/v1/computers/releases``,
-    kept with the bearer it bore), and ``key`` for its redeem; and ``/mcp``, which lists ``TOOL``,
-    each asking kept with its method and the bearer it bore."""
+    kept with the bearer it bore), ``key`` for its redeem, and for a pairing its person approves at
+    once: a code, then ``key`` for its token; and ``/mcp``, which lists ``TOOL``, each asking kept
+    with its method and the bearer it bore."""
     asked: list[tuple[Any, ...]] = []
 
     class Website(BaseHTTPRequestHandler):
@@ -140,6 +142,11 @@ def website(
                 self._send(json.dumps(answer).encode())
                 return
             asked.append(("POST", self.path, body))
+            if self.path == "/api/v1/computers/pair":
+                page = f"http://127.0.0.1:{self.server.server_port}/computer"
+                code = {"device_code": "device", "user_code": "CODE", "verification_uri": page}
+                self._send(json.dumps({**code, "interval": 0, "expires_in": 600}).encode())
+                return
             whose = {"email": "ada@example.org", "org": {"id": "org_ci", "name": "CI"}}
             self._send(json.dumps({"key": key, "name": "runner", **whose}).encode())
 
@@ -343,12 +350,14 @@ def by_code() -> None:
 def by_update() -> None:
     """The one line with no option, piped to ``sh`` with no terminal, on the
     computer ``by_code`` paired, against a stand-in website that names the tar the build made to
-    the key it keeps: the release is asked for by that key, and setup runs with no code, keeping
-    it."""
+    the key it keeps: the release is asked for by that key, and setup runs with no code. The live
+    relay holds no key a stand-in gave, so setup sets that key aside and pairs again by its
+    person's step, which the stand-in approves at once with another key."""
     entry, tar = _built()
     kept = pair.KEY.expanduser()
-    key = kept.read_text().strip()
-    with website(f"{entry['version']} file://{tar} {entry['sha256']}\n") as (address, asked):
+    refused = kept.read_text().strip()
+    key = "rdmc_" + secrets.token_urlsafe(32)[:43]
+    with website(f"{entry['version']} file://{tar} {entry['sha256']}\n", key) as (address, asked):
         done = subprocess.run(
             ["sh", "-s"],
             input=(REPO / "install.sh").read_text(),
@@ -363,12 +372,15 @@ def by_update() -> None:
         )
     platform = release.PLATFORM
     route = f"/api/v1/computers/releases?platform={platform}&format=text"
-    assert ("GET", route, f"Bearer {key}") in asked, asked
-    assert not [one for one in asked if one[0] == "POST" and one[1] != "/mcp"], asked
-    assert kept.read_text() == f"{key}\n", "the key the computer keeps is kept"
+    assert ("GET", route, f"Bearer {refused}") in asked, asked
+    posted = [one[1] for one in asked if one[0] == "POST" and one[1] != "/mcp"]
+    assert posted == ["/api/v1/computers/pair", "/api/v1/computers/token"], (asked, done.stderr)
+    assert kept.read_text() == f"{key}\n", "the key the pairing gave is kept"
+    aside = kept.with_name(f"{kept.name}.refused")
+    assert aside.read_text().strip() == refused, "the key the relay refused is set aside"
     steps = [line for line in done.stdout.splitlines() if line.startswith("rosadelmar: ")]
+    assert any("set aside" in line for line in steps), done.stdout
     assert any("service on" in line for line in steps), done.stdout
-    assert not any("pairing" in line for line in steps), done.stdout
     assert done.returncode != 0 and "run `rosadelmar computer setup` again" in done.stderr, (
         done.stderr
     )
