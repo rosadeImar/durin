@@ -46,11 +46,11 @@ updates itself to each release we sign, unless you turn that off (`rosadelmar up
   keep every other helper from storing the key. `rosadelmar uninstall` removes them.
 - It keeps the harnesses you add under `~/.local/share/durin/harnesses`, beside its releases.
 - When a run you take part in asks for an agent, its service starts a harness you added, as your
-  own user, in a folder under `~/durin/runs`. An agent of Claude Code, Codex, Cursor, OpenCode or
-  Antigravity, or of a harness you add saying where its login is (`--login PATH`), runs in a
-  sandbox that lets
-  it read nothing of your home but its run's folders, its harness and its login (`rosadelmar
-  computer sandbox`), on a Mac and on Linux; any other runs with no container around it.
+  own user, in a folder under `~/durin/runs`. An agent of Claude Code, Codex, Cursor, OpenCode,
+  Hermes or Antigravity, or of a harness you add saying where its login is (`--login PATH`),
+  runs in a sandbox that lets it read nothing of your home but its run's folders, its harness,
+  the entries it links and its login (`rosadelmar computer sandbox`), on a Mac and on Linux;
+  any other runs with no container around it.
 - A harness you signed in yourself runs on your login: Durin keeps a copy of each of its login's
   files under `~/.local/state/durin/logins`, which its agents use and its service keeps in step
   with yours. One you sign in through Durin (`rosadelmar computer harness add WORD --sign-in WAY`)

@@ -4,8 +4,8 @@ harness.
 
 It is on unless its person turned it off (``durin sandbox off``: a file beside the computer's key,
 ``OFF``). Within it an agent writes its own session, and reads its task's tools, Durin's own
-installation, its harness's programs and the folders of its PATH (``harnesses.reach``), and each
-folder its person adds, one a line, in a file beside the key (``READS``); it reads and writes its
+installation, its harness's programs, the entries its folder links and the folders of its PATH
+(``harnesses.reach``), and each folder its person adds in ``READS``; it reads and writes its
 login's copies (``durin.harness.logins``) and each folder of its login. A harness whose facts do
 not say what its login is, and whose person did not either, runs in none, as does every agent on a
 computer whose sandbox Durin does not make (``MADE``: a Mac's, and Linux's where its kernel takes
