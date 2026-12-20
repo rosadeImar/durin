@@ -835,6 +835,7 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     key.write_text("k")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("ZDOTDIR", raising=False)
+    (home / ".zshenv").write_text(f"{release.PATH_LINE}\n")
     (home / ".zshrc").write_text(f"alias ll='ls -l'\n{release.PATH_LINE}\n")
     monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
@@ -877,6 +878,7 @@ def test_uninstall_revokes_the_key_and_leaves_nothing_of_ours(
     monkeypatch.setattr(rosadelmar.subprocess, "run", ran)
     assert rosadelmar.uninstall(["--all"]) == 0
     assert gitconfig.read_text() == "[user]\n\tname = person\n"
+    assert (home / ".zshenv").read_text() == ""
     assert (home / ".zshrc").read_text() == "alias ll='ls -l'\n"
     assert done == [
         "off",

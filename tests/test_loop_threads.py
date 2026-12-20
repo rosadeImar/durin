@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -39,6 +41,36 @@ with socket.create_connection(("127.0.0.1", int(os.environ["BRIDGE"])), timeout=
         time.sleep(600)
 sys.exit(3)
 """
+
+
+def test_a_turn_ends_a_child_that_started_its_own_group():
+    """When the harness ends first, its command still goes with the turn."""
+    program = """
+import os, time
+if not os.fork():
+    os.setsid()
+    print(os.getpid(), flush=True)
+    os.close(1)
+    os.close(2)
+time.sleep(30)
+"""
+
+    async def cut():
+        process = await isolation.launch_async([sys.executable, "-c", program], tied=True)
+        child = int(await asyncio.wait_for(process.stdout.readline(), 5))
+        try:
+            await isolation.stop_async(process, process.pid)
+            while True:
+                try:
+                    os.killpg(child, 0)
+                except (ProcessLookupError, PermissionError):
+                    return
+                await asyncio.sleep(0.05)
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(child, signal.SIGKILL)
+
+    asyncio.run(asyncio.wait_for(cut(), 10))
 
 
 class _NoPool(concurrent.futures.ThreadPoolExecutor):

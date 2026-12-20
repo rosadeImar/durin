@@ -163,7 +163,7 @@ def refused() -> SignedOut:
     """The site would not take this computer's key."""
     return SignedOut(
         "the site refused this computer's key, revoked or its person no longer in its "
-        f"organisation: remove {computer_key()} and run `rosadelmar login`, which pairs it again"
+        "organisation: run `rosadelmar login`, which pairs it again"
     )
 
 
@@ -857,7 +857,7 @@ class Relay:
 # A person's computer: its verbs are durin's (durin.computer.cli), run in this process, and every
 # other `computer` call is the site's `computer` tool (`computer list`, `pair --user-code CODE`,
 # `revoke --id ID`). durin's own `pair` is no verb here: `computer pair` is the tool's, and
-# `computer setup` pairs wherever this computer keeps no key.
+# `computer setup` pairs where this computer's key is missing or refused.
 DURIN_VERBS = ("setup", "status", "doctor", "service", "harness", "sandbox")
 
 
@@ -946,7 +946,9 @@ def uninstall(argv: list[str]) -> int:
         )
     for named in release.links(release.BIN, release.ROOT):
         step(f"{shown_path(named)}, removed", named.unlink)
-    for file in release.profiles(os.environ).values():
+    profiles = release.profiles(os.environ)
+    # Older installs put the line in .zshrc, which only interactive shells read.
+    for file in (*profiles.values(), profiles["zsh"].with_name(".zshrc")):
         if file.is_file() and release.PATH_LINE in file.read_text().splitlines():
             step(
                 f"the line putting {shown_path(release.BIN)} on your PATH, removed from "

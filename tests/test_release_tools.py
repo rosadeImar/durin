@@ -207,9 +207,8 @@ def test_the_install_line_lays_the_release_the_site_names_and_sets_the_computer_
     """The one line, with no option: the script asks the site for the release this computer takes,
     as a plain line, bearing its key in a header (never in curl's arguments) where it keeps one and
     none where it keeps none, lays it, and runs the laid release's setup with no code, the same site
-    and no stdin, which pairs a computer with no key and keeps the key of one that has it; a key the
-    site does not take (401) is set aside beside itself, said, and the release asked for as by a
-    computer with none, whose setup pairs it; `--update`, which older lines say, is the same line; a
+    and no stdin. A key the site refuses (401) stays for setup to check, and the release is asked
+    for again without it; `--update`, which older lines say, is the same line; a
     setup that fails says to run `rosadelmar computer setup` again, and of no code."""
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -282,9 +281,7 @@ def test_the_install_line_lays_the_release_the_site_names_and_sets_the_computer_
         assert refused.returncode == 0, refused.stderr
         route = f"/api/v1/computers/releases?platform={platform}&format=text"
         assert asked[-2:] == [(route, f"Bearer {stale}"), (route, None)]
-        assert not kept.exists()
-        assert kept.with_name(f"{kept.name}.refused").read_text() == f"{stale}\n"
-        assert f"set aside as {kept}.refused" in refused.stderr
+        assert kept.read_text() == f"{stale}\n"
         assert (home / "setup").read_text() == f"rosadelmar {site} computer setup\n"
         (home / "setup").unlink()
         assert install("--setup", f"rdms_{'x' * 43}", "--url", "file:///x").returncode == 2

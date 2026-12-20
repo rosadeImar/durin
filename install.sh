@@ -101,21 +101,19 @@ durin_install() {
       printf 'Authorization: Bearer %s\n' "$key" > "$incoming/authorization"
     fi
     asked="$site/api/v1/computers/releases?platform=$platform&format=text"
-    # A key the site does not take (401: one a durin before 1.5.0 kept here, or one revoked) is set
-    # aside beside itself, and the computer asks again as one with none, which its setup pairs.
+    # On a 401 ask for the release as anyone may. Setup checks the key with the relay.
     while :; do
       if ! status=$(curl -sSL -H "@$incoming/authorization" -o "$incoming/release.txt" -w '%{http_code}' "$asked"); then
         echo "install: $site is out of reach: try the line again" >&2
         exit 5
       fi
       if [ "$status" != 401 ] || [ ! -s "$incoming/authorization" ]; then break; fi
-      mv "$keyed" "$keyed.refused"
       : > "$incoming/authorization"
-      echo "install: $site does not take the key this computer kept, so it is set aside as $keyed.refused and this computer pairs afresh" >&2
+      echo "install: $site refused the key: asking for the release without it" >&2
     done
     case "$status" in
       200) ;;
-      401 | 403) echo "install: $site refuses this computer's key (revoked, or its person is in no team now): remove $keyed and run this line again, which pairs it afresh" >&2; exit 6 ;;
+      401 | 403) echo "install: $site refused the request for this computer's release ($status)" >&2; exit 6 ;;
       409) echo "install: $site names no release of rosadelmar for $platform yet: try the line again later" >&2; exit 6 ;;
       *) echo "install: $site answered $status for this computer's release: try the line again" >&2; exit 5 ;;
     esac
@@ -145,7 +143,7 @@ durin_install() {
   [ -z "$laid_only" ] || return 0
   # Setup reads nothing of stdin, which under `curl | sh` is this script: a pairing that needs its
   # person prints the link they approve at, and a sign-in that needs them reads their terminal
-  # itself. On a computer that keeps its key it pairs nothing.
+  # itself. Setup pairs where this computer's key is missing or refused.
   if [ -n "$code" ]; then set -- --code "$code"; else set --; fi
   if ROSADELMAR_SITE=$site "$share/current/bin/rosadelmar" computer setup "$@" < /dev/null; then
     return 0
