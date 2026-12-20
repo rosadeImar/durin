@@ -119,8 +119,8 @@ def test_a_row_runs_the_model_it_names_else_the_one_its_run_gives_it():
 
 def test_a_persons_computer_says_a_row_of_each_harness_and_what_each_says_of_itself():
     """A run reads from a computer's word which harnesses it has, which cannot run a lab now and
-    why, and each one's models, all it takes where its list is whole: so that a model it does not
-    have is refused before any agent is seated. One not started yet is a row and no more."""
+    why, and the models each lists, for a picker to show. One not started yet is a row and no
+    more."""
     hermes = harnesses.Harness("hermes", "hermes", None, None, ("/bin/hermes", "acp"), "")
     claude = harnesses.Harness(
         "claude", "@agentclientprotocol/claude-agent-acp", None, "claude-acp", ("/c",), ""
@@ -142,13 +142,9 @@ def test_a_persons_computer_says_a_row_of_each_harness_and_what_each_says_of_its
             "name": "hermes-agent",
             "version": "0.23.6",
             "models": ["gemma4:12b"],
-            "whole": True,
         },
-        {"harness": "claude", "name": "Claude Agent", "version": "1", "models": [], "whole": False},
+        {"harness": "claude", "name": "Claude Agent", "version": "1", "models": []},
     ]
-    # Claude Code takes names it does not list.
-    _, [listed] = setups.persons([(claude, harnesses.Checked(None, models=("haiku",)))])
-    assert listed["whole"] is False
     # Each runs what a run names by its word, and the default by the word alone.
     for model in ("hermes:gemma4:12b", "hermes:"):
         assert setups.serving(word["setups"], model, "high")["name"] == "hermes"
@@ -181,7 +177,6 @@ def test_a_persons_computer_says_a_row_of_each_account_and_never_its_folder():
             "name": "codex-acp",
             "version": "1",
             "models": ["gpt-6-luna"],
-            "whole": True,
         }
     ]
 

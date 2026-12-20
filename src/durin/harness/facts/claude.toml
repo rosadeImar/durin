@@ -6,8 +6,6 @@ ids = ["claude-acp"]
 command = "claude-agent-acp"
 chat = "CLAUDECODE"
 mode = "bypassPermissions"
-# It also takes a model's whole name, which its list gives another (`haiku` for `claude-haiku-5-5`).
-whole = false
 # Its login: the Keychain's on a Mac, which it reads and writes in a sandbox, and elsewhere its file, which its agents hold a
 # copy of (`durin.harness.logins`).
 login = ["~/Library/Keychains/", "~/.claude/.credentials.json"]

@@ -118,7 +118,7 @@ def persons(
     when it was last started (``harnesses.check``; None before it was). And what the computer says
     of each it has started, as the first of its logins that can run a lab said it, else its
     person's own: its program's command, the name and version it says of itself, the models it
-    lists, as a run names them after its word, and whether those are all it takes (``whole``)."""
+    lists, as a run names them after its word."""
     rows, said = [], []
     for harness, held in checked:
         command = harness.program.command
@@ -131,14 +131,12 @@ def persons(
         started = [each for each in (held, *(its for _, its in more)) if each is not None]
         if started:
             listing = next((each for each in started if each.why is None), started[0])
-            facts = harness.facts
             said.append(
                 {
                     "harness": command,
                     "name": listing.name or harness.name,
                     "version": listing.version,
                     "models": list(listing.models),
-                    "whole": bool(listing.models) and (facts is None or facts.whole),
                 }
             )
     return tuple(rows), said
