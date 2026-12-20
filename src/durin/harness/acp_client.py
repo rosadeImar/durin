@@ -370,12 +370,15 @@ def _set(
     needed: bool = True,
 ) -> str | None:
     """Set the session's ``what`` (its model, its effort, its mode) to ``wanted``, among its
-    options, else by its own list's method where only that offers it (``_LISTED``); the value it
-    then holds, None where it names none. The agent says whether it takes a value, which may be one
-    it lists under another name (Claude Code's `opus` for `claude-opus-5-5`); one it refuses fails
-    the turn in its words, beside those it offers. One not ``needed`` is set only where it is
-    offered, the session's own held otherwise: a lab's mode, whose every permission is granted
-    whatever mode asks it."""
+    options, else by its own list's method where only that offers it (``_LISTED``). It returns
+    ``wanted``, unless the agent's answer to ``session/set_config_option`` says that the option
+    then holds a value other than the one sent (``_chosen``): then it returns that value, so that
+    what is recorded is what the session runs. Where nothing was set, it returns the value the
+    session already holds, None where it names none. The agent says whether it takes a value, which
+    may be one it lists under another name (Claude Code's `opus` for `claude-opus-5-5`); one it
+    refuses fails the turn in its words, beside those it offers. One not ``needed`` is set only
+    where it is offered, the session's own held otherwise: a lab's mode, whose every permission is
+    granted whatever mode asks it."""
     option = _option(list(opened.get("configOptions") or ()), kind)
     key, entries, identity, current, method, parameter = _LISTED.get(kind, ("",) * 6)
     listed = opened.get(key) if key else None
@@ -397,10 +400,21 @@ def _set(
         params = {parameter: value}
     offered = [name or value for value, name in choices]
     try:
-        connection.call(method, {"sessionId": session, **params})
+        answer = connection.call(method, {"sessionId": session, **params})
     except _Refused as refused:
         said = f"{refused}; it offers the {what}s {', '.join(offered)}"
         raise _Refused({**refused.error, "message": said}) from None
+    # ACP's answer to `session/set_config_option` gives each option's current value; its answers
+    # to `session/set_model` and `session/set_mode` give none.
+    if option is not None:
+        after = (
+            each
+            for each in answer.get("configOptions") or ()
+            if isinstance(each, Mapping) and each.get("id") == option["id"]
+        )
+        held = next(after, {}).get("currentValue")
+        if isinstance(held, str) and held != value:
+            return held
     return wanted
 
 
