@@ -24,6 +24,7 @@ import contextvars
 import ctypes
 import functools
 import os
+import re
 import resource
 import select
 import signal
@@ -35,6 +36,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping, NoReturn, Sequence, TypeVar
@@ -50,6 +53,8 @@ T = TypeVar("T")
 GRACE_SECONDS = 5
 # The process group of each turn and each job that runs here now, and its session's folder.
 GROUPS: dict[int, Path] = {}
+# Each column an option of its own: a Mac's `ps` takes all that follows a first `=` as a heading.
+PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
 # What Linux reads of a process to choose which it kills as memory runs out, and the score of one it
 # kills first, which all that process starts has too.
 SCORE, FIRST = "oom_score_adj", 1000
@@ -474,10 +479,53 @@ def _tethered(tie: int, command: Sequence[str]) -> NoReturn:
 _GONE = (ProcessLookupError, PermissionError)
 
 
+def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int]] | None:
+    """Each process in ``groups`` or started by one: its starting group, its own group and
+    its resident KiB. None where ``ps`` said nothing."""
+    rows = [
+        tuple(map(int, row))
+        for row in re.findall(r"^ *(\d+) +(\d+) +(\d+) +(\d+) *$", ps, re.MULTILINE)
+    ]
+    if not rows:
+        return None
+    started = defaultdict(list)
+    for pid, parent, _, _ in rows:
+        started[parent].append(pid)
+    holder = {pid: group for pid, _, group, _ in rows if group in groups}
+    found = list(holder)
+    for pid in found:  # which grows as it is walked
+        for child in started[pid]:
+            if child not in holder:
+                holder[child] = holder[pid]
+                found.append(child)
+    return [(holder[pid], group, kib) for pid, _, group, kib in rows if pid in holder]
+
+
+def groups(group: int) -> set[int]:
+    """The session's group and those its commands started, before the first signal can orphan
+    them. Where ps fails we can still end the group we started."""
+    try:
+        ps = subprocess.check_output(
+            PS, stderr=subprocess.DEVNULL, text=True, timeout=GRACE_SECONDS
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {group}
+    return {group} | {own for _, own, _ in processes(ps, {group}) or ()}
+
+
+def _kill(held: set[int]) -> None:
+    for group in held:
+        with contextlib.suppress(*_GONE):
+            os.killpg(group, signal.SIGKILL)
+
+
 def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> None:
-    """Stop a process: SIGTERM, ``grace`` seconds to end by itself, then SIGKILL of its group."""
+    """Stop a process: SIGTERM, ``grace`` seconds to end by itself, then SIGKILL of its groups."""
+    held = set() if running.process_group is None else {running.process_group}
     try:
         if running.process.poll() is None:
+            if running.process_group is not None:
+                held = groups(running.process_group)
             running.process.terminate()
             try:
                 running.process.wait(timeout=grace)
@@ -486,12 +534,8 @@ def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> Non
                 running.process.wait(timeout=GRACE_SECONDS)
     finally:
         try:
-            group, running.process_group = running.process_group, None
-            if group is not None:
-                try:
-                    os.killpg(group, signal.SIGKILL)
-                except _GONE:
-                    pass
+            running.process_group = None
+            _kill(held)
         finally:
             try:
                 if running.protocol is not None:
@@ -513,11 +557,14 @@ async def stop_async(
     grace: float = GRACE_SECONDS,
 ) -> None:
     """``stop_process`` of a process ``launch_async`` started, on the loop: SIGTERM, ``grace``
-    seconds to end by itself, then SIGKILL, and SIGKILL of its group."""
+    seconds to end by itself, then SIGKILL, and SIGKILL of its groups."""
     import asyncio
 
+    held = set() if process_group is None else {process_group}
     try:
         if process.returncode is None:
+            if process_group is not None:
+                held = await run_unpooled(groups, process_group)
             with contextlib.suppress(ProcessLookupError):
                 process.terminate()
             try:
@@ -528,9 +575,7 @@ async def stop_async(
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(process.wait(), GRACE_SECONDS)
     finally:
-        if process_group is not None:
-            with contextlib.suppress(*_GONE):
-                os.killpg(process_group, signal.SIGKILL)
+        _kill(held)
 
 
 async def wait4_async(pid: int) -> tuple[int, int, resource.struct_rusage]:

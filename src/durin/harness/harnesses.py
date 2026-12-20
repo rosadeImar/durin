@@ -600,8 +600,10 @@ def _opening(
             return _answered(said, f"{why}: {printed}" if printed else why)
         finally:
             late.cancel()
+            groups = isolation.groups(process.pid)
             acp_client._end(process)
-            isolation.end_group(process.pid)
+            for group in groups:
+                isolation.end_group(group)
 
 
 def _opened(connection: Any, said: Mapping[str, Any], folder: Path, held: Facts | None) -> Checked:

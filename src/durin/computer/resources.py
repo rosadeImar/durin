@@ -14,7 +14,7 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -23,8 +23,6 @@ from durin.session import isolation
 
 MEMINFO = Path("/proc/meminfo")
 SYSCTL = ("sysctl", "hw.memsize", "vm.swapusage", "kern.memorystatus_vm_pressure_level")
-# Each column an option of its own: a Mac's `ps` takes all that follows a first `=` as a heading.
-PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
 # The longest a command may take to answer.
 SECONDS = 5
 # How a Mac says its memory's pressure; and, since Linux names no such levels, the share of its
@@ -45,7 +43,7 @@ def sample(root: Path) -> dict[str, Any]:
         for group, folder in isolation.GROUPS.copy().items()
         if root in folder.parents
     }
-    return {**memory, "sessions": sessions(_said(*PS), groups) if groups else {}}
+    return {**memory, "sessions": sessions(_said(*isolation.PS), groups) if groups else {}}
 
 
 def published(
@@ -100,31 +98,17 @@ def mac(sysctl: str, vm_stat: str) -> dict[str, Any]:
 
 
 def sessions(ps: str, groups: Mapping[int, tuple[str, str]]) -> dict[str, dict[str, float]] | None:
-    """What each session's processes hold in memory, in GiB, by its run and its name, from ``PS``'s
+    """What each session's processes hold in memory, in GiB, by its run and its name, from ``ps``'s
     lines and the session of each process group that runs a turn or a job of one: the processes of
     those groups and all they started, in whatever group, since a harness runs each command of its
     agent's in a group of its own (Claude Code's does). A page two processes share counts twice.
     None where ``ps`` said nothing."""
-    rows = [
-        tuple(map(int, row))
-        for row in re.findall(r"^ *(\d+) +(\d+) +(\d+) +(\d+) *$", ps, re.MULTILINE)
-    ]
-    if not rows:
+    processes = isolation.processes(ps, groups)
+    if processes is None:
         return None
-    started = defaultdict(list)
-    for pid, parent, _, _ in rows:
-        started[parent].append(pid)
-    holder = {pid: groups[group] for pid, _, group, _ in rows if group in groups}
-    found = list(holder)
-    for pid in found:  # which grows as it is walked
-        for child in started[pid]:
-            if child not in holder:
-                holder[child] = holder[pid]
-                found.append(child)
     held = Counter()
-    for pid, _, _, kib in rows:
-        if pid in holder:
-            held[holder[pid]] += kib
+    for owner, _, kib in processes:
+        held[groups[owner]] += kib
     said: dict[str, dict[str, float]] = {}
     for (run, name), kib in sorted(held.items()):
         said.setdefault(run, {})[name] = _gib(kib * 2**10)
