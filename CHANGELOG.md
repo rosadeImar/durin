@@ -3,6 +3,35 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.7
+
+- **An agent of Hermes runs in the sandbox.** It reads its own installation and writes none of it,
+  and holds copies of its sign-in files, as an agent of Claude Code, Codex, Cursor or OpenCode
+  does. Before, it ran with all of your home in reach, and each ten-minute check of it rewrote
+  Hermes's own launcher to point into a folder that was then deleted, so that `hermes` stopped
+  running by name. Each agent of Hermes now prepares its dependencies in its own session as it
+  opens, about 500 MB while it lives.
+- **Stopping an agent ends every command it started.** A harness runs each command of its agent's
+  in a process group of its own, and those outlived the agent when its run was stopped. They now
+  end with it.
+- **Setup pairs a computer again when the site refuses its key.** `rosadelmar computer setup` asks
+  once whether the key it keeps is taken, sets a refused one aside as `computer-key.refused` and
+  pairs, by its setup code or your one step in the browser. A site out of reach changes nothing.
+  The install line no longer sets a key aside itself.
+- **`rosadelmar` runs by name in every zsh.** The line that puts `~/.local/bin` on your PATH is
+  written in `.zshenv`, which a shell that an agent or a script starts reads too, in place of
+  `.zshrc`, which only a terminal reads. An uninstall removes it from both.
+- **Setup says why it could not add a program it found,** and the doctor spells the command for a
+  program of your own: `rosadelmar computer harness add WORD -- COMMAND`.
+- **A check of a harness keeps what the harness prepares.** The service checks each harness you
+  added every ten minutes; what a harness prepares in its own folder then is kept from one check
+  to the next, under `~/.local/state/durin/checks`, and goes when you remove the harness.
+- **Your computer no longer says whether a harness's list of models is all it runs.** The harness
+  decides which models it takes as an agent opens, and the model its session says it holds is the
+  one recorded, where the harness says it.
+- **`rosadelmar connect` points to the command's own help for a first read,** in place of an
+  example the site no longer takes.
+
 ## 2.6.6
 
 - **Many agents at once no longer stall one another.** A computer's service waits on each agent's
