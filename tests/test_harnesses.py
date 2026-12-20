@@ -166,6 +166,28 @@ def test_the_doctor_starts_a_harness_in_a_home_like_its_labs(
     assert seen.read_text().split() == ["login"]
 
 
+def test_only_checks_of_the_same_login_reuse_what_a_harness_prepares(
+    scripted, tmp_path, monkeypatch, sandbox
+):
+    """The check may prepare dependencies in its own folder once. A second check finds them
+    there, in a fresh working folder, and another login and a lab each prepare their own."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    seen = tmp_path / "seen"
+    start = (
+        "/bin/sh",
+        "-c",
+        'if test -e "$CLAUDE_CONFIG_DIR/ready"; then echo ready; else echo new; fi '
+        f'>> "{seen}"; touch "$CLAUDE_CONFIG_DIR/ready"; exec "{scripted}"',
+    )
+    harness = harnesses.Harness("claude", "claude", "1", "claude-acp", start, os.environ["PATH"])
+    fence = isolation.Fence(home=tmp_path, readable=(), writable=())
+    for account in (None, None, logins.Account("work", tmp_path / "work")):
+        assert harnesses.check(harness, fence, account).why is None
+    assert seen.read_text().splitlines() == ["new", "ready", "new"]
+    _, environment, _ = harnesses.start(harness, None, None, tmp_path / "lab")
+    assert not (Path(environment["CLAUDE_CONFIG_DIR"]) / "ready").exists()
+
+
 def test_the_doctor_leaves_nothing_of_a_harness_behind(scripted, tmp_path, monkeypatch):
     """What a harness starts may outlive it, and the doctor ends that too before its folder goes:
     Claude Code's own program, its adapter's child, wrote in the doctor's folder for seconds after

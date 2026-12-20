@@ -74,6 +74,8 @@ FILE = "harness.json"
 # names one: out of ``ROOT``'s folder, which every agent reads (``reach``).
 ACCOUNTS = "accounts.json"
 FOLDERS = Path("~/.local/state/durin/accounts")
+# What a harness prepares in its own folder at a check, outside what a lab of it reaches.
+CHECKS = Path("~/.local/state/durin/checks")
 # The account a harness's own login is once Durin signed it in (``sign_in``), its folder's name
 # among its accounts', which no account of its person's takes.
 DEFAULT = "default"
@@ -303,6 +305,8 @@ def remove_account(word: str, name: str) -> logins.Account:
 
 def _accounts(harness: Harness, held: Sequence[logins.Account]) -> None:
     """``held`` as the accounts of ``harness``, in its file whole; the file gone where none is."""
+    for old in set(accounts(harness)).difference(held):
+        shutil.rmtree(CHECKS.expanduser() / harness.word / old.name, ignore_errors=True)
     path = ROOT.expanduser() / harness.word / ACCOUNTS
     if not held:
         path.unlink(missing_ok=True)
@@ -542,13 +546,22 @@ def _opening(
     harness: Harness, fence: isolation.Fence | None, account: logins.Account | None = None
 ) -> Checked:
     """``harness`` started in an empty folder and a home of its own, a session opened as a lab's
-    is; and all it started gone before the folder goes."""
+    is; and all it started gone before the folder goes. Fenced checks of one login take turns
+    on one folder of the harness's own, so it need only prepare its dependencies once. Its home
+    and working folder are new each time."""
     held = harness.facts
-    with tempfile.TemporaryDirectory(prefix="durin-harness-") as folder:
+    with contextlib.ExitStack() as stack:
+        folder = stack.enter_context(tempfile.TemporaryDirectory(prefix="durin-harness-"))
         empty, own_home = Path(folder) / "empty", Path(folder) / "home"
         empty.mkdir()
         own_home.mkdir()
         home(own_home, fence, harness, account)
+        own = Path(folder) / "own"
+        if fence is not None and held is not None and held.own is not None:
+            checks = CHECKS.expanduser() / harness.word / (account.name if account else ".person")
+            stack.enter_context(_making(checks))
+            own = checks / "own"
+            fence = dataclasses.replace(fence, writable=(*fence.writable, own))
         environment = {
             **os.environ,
             "PATH": _path(harness),
@@ -556,7 +569,7 @@ def _opening(
             **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
             "HOME": str(own_home),
             **_environment(harness, held, account, session=folder),
-            **_own(harness, Path(folder) / "own", account),
+            **_own(harness, own, account),
         }
         try:
             process = subprocess.Popen(
@@ -857,7 +870,7 @@ def add(
         if laid is not None and (before is None or not _under(before, laid)):
             shutil.rmtree(laid)
         if before is None:
-            shutil.rmtree(logins.folder(word), ignore_errors=True)
+            _forget(word)
         raise
     file = root / word / FILE
     file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1384,13 +1397,19 @@ def named_by(word: str) -> Harness | None:
     return next((each for each in added() if each.word == word), None)
 
 
+def _forget(word: str) -> None:
+    """Discard the login copies and checks of a harness no longer added here."""
+    shutil.rmtree(logins.folder(word), ignore_errors=True)
+    shutil.rmtree(CHECKS.expanduser() / word, ignore_errors=True)
+
+
 def remove(word: str) -> None:
     """The harness ``word`` gone from this computer; one of its person's own stays installed."""
     folder = ROOT.expanduser() / word
     harness = named_by(word)
     if harness is None or not (folder / FILE).is_file():
         raise Refused(f"no harness {word} is added here")
-    shutil.rmtree(logins.folder(word), ignore_errors=True)
+    _forget(word)
     shutil.rmtree(folder)
 
 

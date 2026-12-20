@@ -106,6 +106,11 @@ agents share, which the host keeps in step with its person's (`durin.harness.log
 folder its person's own. A sandboxed check that finds it signed out, where it is signed in outside
 the sandbox, says that its login is where Durin keeps no copy of it.
 
+Each check starts in a fresh home and an empty working folder. Where the facts name a folder of
+the harness's own, sandboxed checks of one login take turns on one such folder under
+`~/.local/state/durin/checks`, so the harness can reuse what it prepares there. Each agent has its
+own in its session.
+
 A harness Durin signs in (`harness add WORD --sign-in WAY`), its person declaring no login of
 theirs, keeps its login in a folder of Durin's own, `~/.local/state/durin/accounts/WORD/default`,
 and any harness may hold accounts beside it (`harness add WORD --account NAME`): each a folder that

@@ -8,8 +8,8 @@ serve = ["acp"]
 # Its provider keys and sign-ins, which its agents hold copies of.
 login = ["~/.hermes/.env", "~/.hermes/auth.json"]
 
-# Its installation is read only. Leave installs to the session: Hermes 1.0.8 locks its dependency environment there
-# and, given its person's installs, rewrites their launchers to run the Python under this temporary HERMES_HOME.
+# Leave installs to each lab and to the check. Hermes 1.0.8 locks its dependencies there and, given its person's
+# installs, rewrites their launchers to run the Python under the lab's or the check's HERMES_HOME.
 [own]
 variable = "HERMES_HOME"
 from = "~/.hermes"
