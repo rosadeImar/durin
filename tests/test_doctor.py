@@ -99,6 +99,7 @@ def test_each_harness_says_whether_it_works_and_its_models_on_lines_of_its_own(
     report = doctor.check(computer)
     assert report.code == doctor.UNRUNNABLE and report.reach == len(doctor.CHECKS) - 1
     assert report.failed["reason"] == "no agent can run here yet: hermes blocked"
+    assert "add it again once fixed" in report.failed["action"]
     [line] = [each["detail"] for each in report.checks if each["check"] == "harness hermes"]
     assert line.startswith("blocked: it is not signed in")
     assert "rosadelmar computer harness add hermes --sign-in web (Browser)" in line

@@ -209,8 +209,9 @@ def check(key: Path, service: bool = False) -> Report:
 
 # What its person does where no harness works.
 ADD = (
-    "rosadelmar computer harness add claude (or codex, cursor, opencode), "
-    "or for your own program: rosadelmar computer harness add WORD -- COMMAND"
+    "add your program, or add it again once fixed\n"
+    "rosadelmar computer harness add claude (or codex, cursor, opencode)\n"
+    "for your own command, use rosadelmar computer harness add WORD -- COMMAND"
 )
 
 
