@@ -28,8 +28,8 @@
         rosadelmar to every agent installed here, as `connect --agent all` does
     rosadelmar computer status | doctor | service on|off|status
         where this computer stands, and its service's own verbs, as `--help` of each says
-    rosadelmar computer harness [add WORD [-- COMMAND...] | remove WORD]
-        the programs this computer's agents run on, each with its models, one added or removed
+    rosadelmar computer harness [add [WORD [-- COMMAND...]] | remove WORD]
+        list agents and models, choose an agent with `add`, or add or remove one by name
     rosadelmar computer sandbox [on|off]
         where each program's agents run here, in the sandbox that keeps them to their run's
         folders of your home or outside it, and the sandbox turned on or off
@@ -883,17 +883,9 @@ def joined(served: bool, as_json: bool) -> None:
     each agent said in a line, one that failed with the command to run
     by hand, and none of it failing setup. Where it served, its last line says what to do next."""
     command, env = server_command()
-    lines = [configured(agent, command, env) for agent in installed()] or [
-        "no Codex or Claude Code is installed here to add rosadelmar to yet: "
-        "`rosadelmar computer setup` adds it once one is"
-    ]
+    lines = [configured(agent, command, env) for agent in installed()]
     if served:
-        # Where a run starts: the website, which shows how in its own words and may change them (a
-        # section to copy from, then its chat), and the person's agent, which has our tools.
-        lines.append(
-            f"next: start a run on {SITE}, or ask a new session of your agent, which has "
-            "rosadelmar's tools, to start one"
-        )
+        lines.append(f"Choose this computer on {SITE}.")
     for line in lines:
         if as_json:
             print(json.dumps({"event": "step", "step": "connect", "said": line}), flush=True)

@@ -44,11 +44,11 @@ USER = "rosadelmar"
 MARK = "git-laid"
 
 
-def present() -> bool:
+def present(path: str | None = None) -> bool:
     """Whether Git is on this computer: on a Mac, only where the Command Line Tools are, whose
     ``git`` is otherwise a shim that opens Apple's install dialog, so ``xcode-select -p`` is asked
     there and ``git`` never run."""
-    if shutil.which("git") is None:
+    if shutil.which("git", path=path) is None:
         return False
     return (
         sys.platform != "darwin"

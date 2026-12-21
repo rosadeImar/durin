@@ -12,8 +12,8 @@ named for its program's command, on their own login, and one for each account of
 ``COMMAND/ACCOUNT`` (``persons``), each naming no model and no effort: the run sets every
 agent's, which its host passes on as given, and none where it gives none, so that its harness runs
 at its own default. Beside its rows it says of each harness its name, its version and the models it
-lists (``persons``), so that a run that names a model it does not have is refused before any agent
-is seated (``word``); and, where it has read them, the limits of each row's plan (``quota``,
+lists (``persons``), for the model picker. On the computer's own connection it also says how to
+sign in or add a login. Where it has read them it includes the limits of each row's plan (``quota``,
 ``durin.computer.quota``), none of its login.
 
 A session runs on the row it names (``chosen``), but where that row cannot run a lab now, or its
@@ -42,6 +42,7 @@ host reads (``read``).
 from __future__ import annotations
 
 import os
+import re
 import time
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
@@ -52,7 +53,7 @@ from typing import Any
 from durin import _json as json
 from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar.relay import LABS, WIRE
-from durin.session import isolation
+from durin.session import isolation, mask
 
 # The name of the file of rows our end writes for its run's machine.
 FILE = "setups.toml"
@@ -62,6 +63,7 @@ _KEYS = ("name", "harness", "folder", "model", "effort")
 # a word it refuses would close the connection each time the host dials.
 MOST = 64
 WORD = 256
+_WAY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +80,8 @@ class Setup:
     # On a person's computer, the account of its harness it runs on (``harnesses.accounts``), by
     # its name, which ``folder`` holds; None for its person's own login.
     account: str | None = None
+    # Ways to sign in here or add another login. Empty when signed out with no offered method.
+    sign_in: tuple[tuple[str, str], ...] | None = None
 
     @property
     def said(self) -> dict[str, str | None]:
@@ -108,6 +112,19 @@ class Setup:
         return self.why
 
 
+def _login(
+    command: str, checked: harnesses.Checked | None, account: logins.Account | None = None
+) -> Setup:
+    return Setup(
+        command if account is None else f"{command}/{account.name}",
+        command,
+        None if account is None else account.folder,
+        why=None if checked is None else checked.why,
+        account=None if account is None else account.name,
+        sign_in=checked.sign_in if checked and (checked.signed_out or checked.sign_in) else None,
+    )
+
+
 def persons(
     checked: Iterable[tuple[harnesses.Harness, harnesses.Checked | None]],
     accounts: Mapping[str, Sequence[tuple[logins.Account, harnesses.Checked | None]]] | None = None,
@@ -122,12 +139,9 @@ def persons(
     rows, said = [], []
     for harness, held in checked:
         command = harness.program.command
-        rows.append(Setup(command, command, None, why=None if held is None else held.why))
+        rows.append(_login(command, held))
         more = tuple((accounts or {}).get(harness.word, ()))
-        for account, its in more:
-            why = None if its is None else its.why
-            name = f"{command}/{account.name}"
-            rows.append(Setup(name, command, account.folder, why=why, account=account.name))
+        rows.extend(_login(command, its, account) for account, its in more)
         started = [each for each in (held, *(its for _, its in more)) if each is not None]
         if started:
             listing = next((each for each in started if each.why is None), started[0])
@@ -183,12 +197,28 @@ def said(rows: Iterable[Setup]) -> list[dict[str, str | None]]:
     return [row.said for row in offered(rows)]
 
 
+def _ways(methods: tuple[tuple[str, str], ...]) -> list[dict[str, str]]:
+    """Only the method id and its display name, within the relay's limits."""
+    ways = {}
+    for way, label in methods:
+        if way in ways or not _WAY.fullmatch(way):
+            continue
+        if mask.masked(way.encode(), mask.SHAPES) != way.encode():
+            continue
+        ways[way] = mask.masked(label.encode(), mask.SHAPES).decode()[:128]
+        if len(ways) == 8:
+            break
+    return [{"way": way, "label": label} for way, label in ways.items()]
+
+
 def word(
     rows: Iterable[Setup],
     room: bool,
-    harnesses: Sequence[Mapping[str, Any]] = (),
+    harnesses: Sequence[Mapping[str, Any]] | None = (),
     quota: Mapping[str, Mapping[str, Any]] | None = None,
     resources: Mapping[str, Any] | None = None,
+    *,
+    private: bool = False,
 ) -> dict[str, Any]:
     """What a computer says beside its presence, one message: each row it offers, as it says it
     (``setups``); of those, each it cannot run a lab on now, by its name, with why (``unready``);
@@ -198,17 +228,24 @@ def word(
     person added (``harnesses``, ``persons``); the oldest and newest wire whose labs its host
     serves (``wire``); and, where it has read any, the limits of the plan of each row it offers, by
     its name (``quota``, ``durin.computer.quota.reading``): said only then, so that what an older
-    relay reads stays as it was."""
+    relay reads stays as it was. On the computer's own connection (``private``) the page gets
+    the sign-in methods by setup and can tell a first check in progress (``harnesses`` None)
+    from a check that found no programs."""
     offering = offered(rows)
     names = {row.name for row in offering}
     readings = {name: dict(each) for name, each in (quota or {}).items() if name in names}
+    methods = {
+        row.name: _ways(row.sign_in) for row in offering if private and row.sign_in is not None
+    }
     return {
         "setups": [row.said for row in offering],
         "unready": {row.name: why for row in offering if (why := row.unready()) is not None},
         "room": room,
         "wire": [LABS, WIRE],
         **({"grader": True} if not room and isolation.can_grade() else {}),
-        **({} if room else {"size": size(), "harnesses": list(harnesses)}),
+        **({} if room else {"size": size(), "harnesses": list(harnesses or ())}),
+        **({"checking": True} if private and harnesses is None else {}),
+        **({"sign_in": methods} if methods else {}),
         **({"quota": readings} if readings else {}),
         **({"resources": dict(resources)} if not room and resources else {}),
     }

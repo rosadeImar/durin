@@ -171,7 +171,7 @@ from durin import __version__
 from durin import _json as json
 from durin.computer import awake, carriage, erofs, quota, resources, sandbox, setups
 from durin.harness import harnesses, logins
-from durin.rosadelmar import links, release, site, update
+from durin.rosadelmar import git, links, release, site, update
 from durin.rosadelmar.relay import (
     CONTROL,
     DIAL,
@@ -1012,12 +1012,28 @@ class _Limits:
         }
 
 
-def _unready(named: str | None, row: setups.Setup | None) -> str | None:
+def missing_git() -> str | None:
+    """How to provide Git on the path a board agent uses on a person's computer."""
+    if git.present(system_path(None)):
+        return None
+    install = (
+        "Run `xcode-select --install`"
+        if sys.platform == "darwin"
+        else "Install Git with your system package manager"
+    )
+    return f"Board checkouts need Git. {install}, then run `rosadelmar computer setup`."
+
+
+def _unready(named: str | None, row: setups.Setup | None, session: Session) -> str | None:
     """Why a lab cannot start here that its first turn would not say, or None: the setup it names
-    not among this computer's, or its harness not starting as it was last started (``Setup.why``),
-    and not now either."""
+    not among this computer's, a checkout here without Git, or its harness not starting as it
+    was last started (``Setup.why``), and not now either."""
     if named is not None and row is None:
         return f"this computer offers no setup named {named} now."
+    if session.lab is not None and not session.lab.walled:
+        checkout = lab_git(session)
+        if checkout is not None and checkout.exists() and (why := missing_git()):
+            return why
     if row is None or row.why is None:
         return None
     harness = harnesses.named(row.harness)
@@ -1824,7 +1840,7 @@ async def _serve(
                 _provision, lab, session.directory, tree, opened.get("world") or {}, store
             )
         session = replace(session, lab=lab)
-    if first and (unready := await isolation.run_unpooled(_unready, named, row)) is not None:
+    if first and (unready := await isolation.run_unpooled(_unready, named, row, session)):
         if bridge is not None:
             bridge.close()
         return _UNSTARTED.format(unready)
@@ -2059,7 +2075,8 @@ class _Control:
     text and why of it masked as what leaves the computer is (``durin.session.mask``):
 
     - a harness signed in with no person at its screen (``sign_in``: its ``session``, the
-      harness's ``word``, the ``way`` and the ``account``, its own login's where null), as
+      harness's ``word``, the ``way`` and the ``account``, its own login's where null,
+      ``add`` true only for a new named login), as
       ``harnesses.sign_in_headless`` signs it in, one at a time of each login, given what its
       person pastes (``sign_in_input``) and stopped as they cancel it (``sign_in_cancel``) or after
       ``SIGN_IN_SECONDS``, each event said as ``{"sign_in_event": {"session", "event", ...}}``, and
@@ -2146,6 +2163,10 @@ class _Control:
             return
         said = self._said("sign_in_event", {"session": session})
         word, way, name = asked.get("word"), asked.get("way"), asked.get("account")
+        adding = asked.get("add", False)
+        if not isinstance(adding, bool) or (adding and not name):
+            said({"event": "error", "why": "a new login needs an account name"})
+            return
         if not (isinstance(word, str) and isinstance(way, str)) or not (
             name is None or isinstance(name, str)
         ):
@@ -2169,6 +2190,7 @@ class _Control:
                     way,
                     name,
                     emit=said,
+                    adding=adding,
                     read_input=signing.given.get,
                     timeout=SIGN_IN_SECONDS,
                     cancel=signing.cancel,
@@ -2531,8 +2553,9 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
         {each.word: [(account, None) for account in harnesses.accounts(each)] for each in added},
     )
     arguments.limits.rows = arguments.setups
-    arguments.harnesses, arguments.word = [], None
-    listing = asyncio.ensure_future(_listing(arguments))
+    arguments.harnesses, arguments.word = None, None
+    publish = None if computer is None else computer.changed
+    listing = asyncio.ensure_future(_listing(arguments, publish))
     copying = asyncio.ensure_future(_keeping())
     quoting = asyncio.ensure_future(_quoting(arguments))
     clocks = time.time(), time.monotonic()
@@ -2545,7 +2568,12 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
             agents = sum(len(run) for run in standing.sessions.values())
             published = resources.published(standing.resources, agents, woke, published)
             now = setups.word(
-                arguments.setups, False, arguments.harnesses, arguments.limits.quota(), published
+                arguments.setups,
+                False,
+                arguments.harnesses,
+                arguments.limits.quota(),
+                published,
+                private=computer is not None,
             )
             if now != arguments.word:
                 arguments.word = now
@@ -2668,19 +2696,30 @@ def _wake(before: tuple[float, float], now: tuple[float, float]) -> dict[str, in
     return None
 
 
-async def _listing(arguments: argparse.Namespace) -> None:
+def _registrations() -> dict[Path, int]:
+    """Which programs and accounts are registered, including a terminal sign-in's touch."""
+    root = harnesses.ROOT.expanduser()
+    found = {}
+    for name in (harnesses.FILE, harnesses.ACCOUNTS):
+        for path in root.glob(f"*/{name}"):
+            with contextlib.suppress(FileNotFoundError):
+                found[path] = path.stat().st_mtime_ns
+    return found
+
+
+async def _listing(arguments: argparse.Namespace, publish: asyncio.Event | None = None) -> None:
     """This computer's rows and what it says of its harnesses (``setups.persons``), each started
     once (``harnesses.check``), as the host starts, as soon as one is added, renewed or removed, and
     every ``LISTING_SECONDS``: each session it opens from then on is served on them, and its list
-    loop says them as they change. Retry failed logins alone between full checks."""
-    held, full, retry = None, 0.0, float("inf")
+    loop says them as they change. Wake that loop after a check so its report can go at once.
+    Retry failed logins alone between full checks."""
+    held: dict[Path, int] = {}
+    full, retry = 0.0, float("inf")
     delay = UNREADY_RETRY_SECONDS
     checked: dict[tuple[str, str | None], harnesses.Checked] = {}
     relist: asyncio.Event | None = getattr(arguments, "relist", None)
     while True:
-        root = harnesses.ROOT.expanduser()
-        files = sorted([*root.glob(f"*/{harnesses.FILE}"), *root.glob(f"*/{harnesses.ACCOUNTS}")])
-        now = [(str(path), path.stat().st_mtime_ns) for path in files if path.exists()]
+        now = _registrations()
         asked = relist is not None and relist.is_set()
         at = time.monotonic()
         changed = asked or now != held
@@ -2689,10 +2728,27 @@ async def _listing(arguments: argparse.Namespace) -> None:
                 delay = UNREADY_RETRY_SECONDS
                 if relist is not None:
                     relist.clear()
-            if changed or at >= full:
+            if at >= full or (asked and now == held):
                 checked.clear()
-                held, full = now, at + LISTING_SECONDS
-            arguments.setups, arguments.harnesses = await isolation.run_unpooled(_checked, checked)
+                full = at + LISTING_SECONDS
+            else:
+                # An add or removal should not wait for unrelated programs to start again.
+                dirty = {path.parent.name for path, _ in now.items() ^ held.items()}
+                checked = {
+                    key: result
+                    for key, result in checked.items()
+                    if key[0] not in dirty and (at < retry or result.why is None)
+                }
+            held = now
+            try:
+                report = await isolation.run_unpooled(_checked, checked)
+            except (harnesses.Refused, FileNotFoundError):
+                if held == _registrations():
+                    raise
+                continue  # Removed while starting a check.
+            if held != _registrations():
+                continue  # Never publish a login that changed while a check was running.
+            arguments.setups, arguments.harnesses = report
             if any(result.why is not None for result in checked.values()):
                 retry = time.monotonic() + delay
                 delay = min(delay * 2, LISTING_SECONDS)
@@ -2700,6 +2756,8 @@ async def _listing(arguments: argparse.Namespace) -> None:
                 retry, delay = float("inf"), UNREADY_RETRY_SECONDS
             if getattr(arguments, "limits", None) is not None:
                 arguments.limits.rows = arguments.setups
+            if publish is not None:
+                publish.set()
         if relist is None:
             await asyncio.sleep(HARNESS_SECONDS)
         else:
@@ -2760,11 +2818,11 @@ async def _keeping() -> None:
 def _checked(
     checked: dict[tuple[str, str | None], harnesses.Checked],
 ) -> tuple[tuple[setups.Setup, ...], list[dict[str, Any]]]:
-    """Start each login without a successful check, reusing the rest."""
+    """Start each login without a current check, reusing the rest."""
 
     def probe(each: harnesses.Harness, account: str | None = None) -> harnesses.Checked:
         key = each.word, account
-        if key not in checked or checked[key].why is not None:
+        if key not in checked:
             checked[key] = sandbox.checked(each, account)
         return checked[key]
 
@@ -2796,7 +2854,7 @@ async def _woken(
     standing: _Standing, computer: Computer | None, connection: asyncio.Future[None] | None
 ) -> None:
     """``LIST_SECONDS`` on, or sooner: once the relay refuses the key on a run's connection, or, on
-    the second wire, once the one connection brings a list or ends, which it does where the relay
+    the second wire, once local discovery finishes, the connection brings a list or the relay
     refuses the key (``Unpaired``), raised here."""
     if computer is None or connection is None:
         with contextlib.suppress(TimeoutError):
@@ -3116,6 +3174,7 @@ __all__ = [
     "Cache",
     "lay",
     "main",
+    "missing_git",
     "reason",
     "serve",
     "turning",

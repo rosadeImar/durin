@@ -99,15 +99,25 @@ def test_each_harness_says_whether_it_works_and_its_models_on_lines_of_its_own(
     report = doctor.check(computer)
     assert report.code == doctor.UNRUNNABLE and report.reach == len(doctor.CHECKS) - 1
     assert report.failed["reason"] == "no agent can run here yet: hermes blocked"
-    assert "add it again once fixed" in report.failed["action"]
+    assert "choose another agent" in report.failed["action"]
     [line] = [each["detail"] for each in report.checks if each["check"] == "harness hermes"]
     assert line.startswith("blocked: it is not signed in")
     assert "rosadelmar computer harness add hermes --sign-in web (Browser)" in line
     monkeypatch.setattr(harnesses, "added", lambda: ())
     report = doctor.check(computer)
     assert report.code == doctor.UNRUNNABLE
-    assert "rosadelmar computer harness add claude" in report.failed["action"]
-    assert "rosadelmar computer harness add WORD -- COMMAND" in report.failed["action"]
+    assert "`rosadelmar computer harness add`" in report.failed["action"]
+
+
+def test_missing_git_explains_the_next_step_without_preventing_pairing(computer, monkeypatch):
+    monkeypatch.setattr(doctor.host.git, "present", lambda path: False)
+    report = doctor.check(computer)
+    assert report.code == 0
+    [notice] = [each for each in report.checks if each["check"] == "git"]
+    assert not notice["ok"] and not notice["stops"]
+    how = "xcode-select --install" if sys.platform == "darwin" else "Install Git"
+    assert how in notice["detail"]
+    assert "rosadelmar computer setup" in notice["detail"]
 
 
 def test_a_fetched_harness_blocked_where_its_own_program_is_installed_names_that_one(monkeypatch):

@@ -222,6 +222,42 @@ def test_a_harness_way_or_account_it_does_not_have_is_refused_saying_what_it_has
     assert not _own().exists()
 
 
+def test_adding_a_login_publishes_only_a_success_and_never_overwrites_a_retained_login(signing):
+    harness = harnesses.named_by("fake")
+    work = _own().with_name("work")
+    for name in (None, "default", "../bad"):
+        assert _kinds(_signed("fake", "web", name, adding=True)) == ["error"]
+    assert not signing.exists()
+    assert _kinds(_signed("fake", "unknown", "work", adding=True)) == ["error"]
+    assert not work.exists() and not harnesses.accounts(harness)
+    assert _signed("fake", "web", "work", adding=True)[-1] == {"event": "signed_in"}
+    assert harnesses.account(harness, "work").folder == work
+    assert (work / ".fake/auth.json").read_text() == str(work)
+    assert not _own().exists()
+    (work / ".fake/auth.json").write_text("keep")
+    assert _kinds(_signed("fake", "web", "work", adding=True)) == ["error"]
+    harnesses.remove_account("fake", "work")
+    assert _kinds(_signed("fake", "web", "work", adding=True)) == ["error"]
+    assert (work / ".fake/auth.json").read_text() == "keep"
+
+
+def test_a_concurrent_add_cannot_displace_an_account_or_erase_its_login(signing, monkeypatch):
+    harness = harnesses.named_by("fake")
+    existing = Path.home() / "other"
+
+    def during(*args):
+        assert not harnesses.accounts(harness)
+        assert _kinds(_signed("fake", "web", "work", adding=True)) == ["error"]
+        harnesses.add_account("fake", "work", existing)
+        (existing / "auth").write_text("keep")
+
+    monkeypatch.setattr(harnesses, "_headless", during)
+    assert _kinds(_signed("fake", "web", "work", adding=True)) == ["error"]
+    assert harnesses.account(harness, "work").folder == existing
+    assert (existing / "auth").read_text() == "keep"
+    assert not _own().with_name("work").exists()
+
+
 @pytest.mark.parametrize("way", ["web", "device"])
 def test_a_sign_in_cancelled_or_out_of_time_stops_its_harness(signing, monkeypatch, way):
     """A sign-in its person cancels, or that is not done within its time, stops its harness and all
@@ -235,8 +271,12 @@ def test_a_sign_in_cancelled_or_out_of_time_stops_its_harness(signing, monkeypat
             cancel.set()
 
     events: list[dict] = []
-    harnesses.sign_in_headless("fake", way, emit=said, cancel=cancel, timeout=60)
+    harnesses.sign_in_headless(
+        "fake", way, "work", adding=True, emit=said, cancel=cancel, timeout=60
+    )
     assert events[-1] == {"event": "error", "why": "its sign-in was cancelled"}
+    assert not _own().with_name("work").exists()
+    assert not harnesses.accounts(harnesses.named_by("fake"))
     events = _signed("fake", way, timeout=1.5)
     assert events[-1] == {"event": "error", "why": "it did not sign in within 1.5 seconds"}
     for line in signing.read_text().splitlines():

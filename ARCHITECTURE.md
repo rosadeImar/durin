@@ -36,7 +36,12 @@ folder, its session and its turns.
    site's document (`durin.rosadelmar.site`, at `/.well-known/durin.json`), which names the relay,
    the oldest version the relay serves and each platform's release, and dials the relay with the
    key (`durin.rosadelmar.relay`). It says which setups it offers: each harness added here, with
-   the models it lists (`durin.computer.setups`). The relay lists the runs that want this computer.
+   the models it lists (`durin.computer.setups`). On the computer's private connection, optional
+   `checking: true` distinguishes the first check in progress from an empty list. Optional
+   `sign_in` names the methods that each setup offers, including ways to add another login.
+   An empty list means the signed-out agent offers no method. Changes to a program or its
+   accounts trigger a fresh check and wake the sender. The relay lists the runs that want this
+   computer.
    Locally, the host records how much memory is left here and each agent holds
    (`durin.computer.resources`) in `.serving.json` for `durin status` to print, a report nothing
    acts on and nothing sends to the relay yet.
@@ -91,16 +96,18 @@ results. Durin schedules these jobs on the same queue as agents' `work` jobs.
 
 ## Harnesses are data
 
-A harness is any program that speaks ACP. Its person adds it once, `rosadelmar computer harness
-add WORD` (`durin.harness.harnesses`): Durin fetches what ACP's registry lists for that word, at
+A harness is any program that speaks ACP. In a terminal `rosadelmar computer harness add` offers
+installed programs, ACP registry entries and a custom command. It uses the same operation as
+`add WORD` in a script (`durin.harness.harnesses`). Durin fetches what ACP's registry lists at
 the version it lists, or takes a command already on the computer (`add WORD -- COMMAND...`),
 checks that it opens a session, and keeps it as one file under `~/.local/share/durin/harnesses`,
 beside what it fetched. What Durin knows of a few harnesses is a file of data each,
 `src/durin/harness/facts/WORD.toml`, found by the registry's id a harness was added by, else by the
 names it says of itself: above all, what keeps
 its person's own settings and connected accounts out of an agent, which is granted everything it
-asks. A harness with no facts is added only with `--yes`; facts for another are one file and a pull
-request. Where its login is, which facts say and its person may say as they add it (`--login
+asks. A harness with no facts requires approval in the terminal or `--yes` in a named command.
+Facts for another are one file and a pull request. Where its login is, which facts say and its
+person may say as they add it (`--login
 PATH`), is what runs its agents in the sandbox on its person's own login: each file of it a copy its
 agents share, which the host keeps in step with its person's (`durin.harness.logins`), and each
 folder its person's own. A sandboxed check that finds it signed out, where it is signed in outside
@@ -138,7 +145,9 @@ and answers as it goes, every text masked as what leaves the computer is:
   opens nothing and says the link; what it prints is said a line at a time, a device's code beside
   the link it is entered at; and a way of its terminal's runs the harness's own command alone,
   with pipes and no terminal, given the lines its person pastes (`sign_in_input`). One sign-in of
-  each login runs at a time. The command says the same with no relay: `rosadelmar computer
+  each login runs at a time. A new named account requires `add: true` and a fresh folder. It
+  becomes available after sign-in succeeds. Existing and retained logins keep their folders.
+  The command says the same with no relay: `rosadelmar computer
   harness sign-in WORD WAY --headless`, a JSON line an event.
 - **A thread's turn** (`thread_turn`, `durin.session.threads`): a message to an agent of an added
   harness, outside any run, run as a lab's turn is (our ACP client around its command, its facts,

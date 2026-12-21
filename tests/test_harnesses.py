@@ -25,6 +25,7 @@ import pytest
 from support import scripted_harness
 from support import scripted_messages_server as messages
 
+from durin import cli
 from durin.computer import resources
 from durin.harness import acp_client, adapter, harnesses, logins
 from durin.session import isolation, session_program
@@ -94,6 +95,54 @@ def _listed(data: bytes, version: str = "1", sha256: str | None = None) -> list[
             "distribution": {"binary": {system: binary}},
         }
     ]
+
+
+def _choose(monkeypatch, answers: str, *, terminal: bool = True) -> None:
+    stdin = io.StringIO(answers)
+    monkeypatch.setattr(stdin, "isatty", lambda: terminal)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    with pytest.raises(SystemExit) as end:
+        cli.computer(["harness", "add"])
+    assert end.value.code == (0 if terminal else 2)
+    if not terminal:
+        assert stdin.tell() == 0
+
+
+def test_add_offers_installed_programs_without_a_download_and_names_from_the_registry(
+    scripted, monkeypatch, capsys
+):
+    local = harnesses.Facts("mine", ("scripted",), command=scripted.name, serve=("acp",))
+    other = harnesses.Facts("other", ids=("new-agent",))
+    monkeypatch.setattr(harnesses, "known", lambda: (other, local))
+    monkeypatch.setattr(harnesses, "registry", lambda: pytest.fail("unexpected download"))
+    _choose(monkeypatch, "1\n")
+    menu = capsys.readouterr().out
+    assert "1. mine (installed)" in menu and "2. other (ACP registry)" in menu
+    assert harnesses.named_by("mine").start == (str(scripted), "acp")
+    data = _archive(scripted)
+    monkeypatch.setattr(harnesses, "registry", lambda: _listed(data))
+    monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
+    _choose(monkeypatch, "2\n")
+    assert harnesses.named_by("other").id == "new-agent"
+
+
+def test_only_an_interactive_add_with_consent_can_start_an_unfamiliar_agent(
+    scripted, monkeypatch, capsys
+):
+    monkeypatch.setattr(harnesses, "known", lambda: ())
+    answers = f'1\nmine\n"{scripted}" acp "two words"\n'
+    _choose(monkeypatch, answers + "y\n", terminal=False)
+    _choose(monkeypatch, answers + "\n")
+    assert "is new to rosadelmar" in capsys.readouterr().out
+    assert not harnesses.added()
+    _choose(monkeypatch, answers + "yes\n")
+    assert harnesses.named_by("mine").start == (str(scripted), "acp", "two words")
+    data = _archive(scripted)
+    monkeypatch.setattr(harnesses, "registry", lambda: _listed(data))
+    monkeypatch.setattr(harnesses, "_fetched", lambda url: data)
+    _choose(monkeypatch, "3\n1\ny\n")
+    assert "New Agent (new-agent)" in capsys.readouterr().out
+    assert harnesses.named_by("new-agent").id == "new-agent"
 
 
 def test_what_the_registry_lists_is_fetched_whole_and_started_and_a_failed_renewal_changes_nothing(
@@ -337,6 +386,16 @@ def test_a_model_held_as_sent_or_not_said_is_returned_as_it_was_asked():
     ):
         got = acp_client._set(_Holding(answer), "s", opened, acp_client._MODEL, asked, "model")
         assert got == asked
+
+
+def test_a_working_login_keeps_the_methods_the_agent_offers_to_add_another(tmp_path):
+    said = {
+        "agentCapabilities": {"loadSession": True},
+        "authMethods": [{"id": "browser", "name": "Use your browser"}, {"id": "device"}],
+    }
+    result = harnesses._opened(_Holding({"sessionId": "s"}), said, tmp_path, None)
+    assert not result.signed_out and result.why is None
+    assert result.sign_in == (("browser", "Use your browser"), ("device", "device"))
 
 
 def test_the_doctor_sets_a_harness_in_its_facts_mode_as_its_labs_are_set(
