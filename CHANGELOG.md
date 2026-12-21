@@ -3,6 +3,16 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.8
+
+- **Choose an agent in Terminal.** Run `rosadelmar computer harness add` to pick an installed
+  agent, browse the ACP registry or enter a custom command. Scripts can still give a name.
+- **See agent changes sooner.** After you add, remove or sign in to an agent, the computer
+  reports the change to Rosadelmar. It can now show the sign-in methods available for each
+  login. A new account appears only after sign-in succeeds.
+- **Know when you need Git.** You can set up a computer from any folder. If a board needs
+  a checkout and Git is missing, the computer tells you how to install it.
+
 ## 2.6.7
 
 - **An agent of Hermes runs in the sandbox.** It reads its own installation and writes none of it,
