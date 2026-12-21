@@ -12,6 +12,7 @@ Mac and on Linux:
   under ``curl | sh`` is the script, and says each step as it begins, a line, or with ``--json`` as
   ``{"event": "step", "step", "said"}``; a step that fails says why and that ``durin setup`` run
   again goes on from there, with ``--json`` as ``{"event": "failed", "error"}``;
+- ``durin harness add``: choose an agent in a terminal (``_pick``). A script gives its word.
 - ``durin harness [add WORD [--yes] [--sign-in WAY] [--login PATH]... [-- COMMAND...] | remove
   WORD]``: the harnesses this computer's agents run on (``durin.harness.harnesses``), each as it
   stands, one added, renewed or removed, on the login its person declares where they declare one;
@@ -55,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -174,6 +176,74 @@ def _added(as_json: bool) -> None:
         _step(as_json, "harness", f"{word} is not added: {error}")
 
 
+def _choice(names: list[str]) -> str:
+    answer = input("Number, name or registry ID (Enter to cancel): ").strip()
+    if not answer.isdecimal():
+        return answer
+    number = int(answer)
+    if not 1 <= number <= len(names):
+        raise ValueError(f"choose a number from 1 to {len(names)}")
+    return names[number - 1]
+
+
+def _pick() -> tuple[harnesses.Harness, harnesses.Checked] | None:
+    """Use the same add as a script. Fetch nothing for the first menu, and keep the registry
+    entry the person picked for the install. Custom commands are arguments, never shell code."""
+    programs = {each.word: each.start for each in harnesses.added() if each.id is None}
+    for each in harnesses.known():
+        if command := harnesses.own(each):
+            programs.setdefault(each.word, command)
+        elif each.ids:
+            programs.setdefault(each.word, ())
+    names = sorted(programs, key=lambda name: (not programs[name], name))
+    print("Add an agent")
+    for index, name in enumerate(names, 1):
+        source = "installed" if programs[name] else "ACP registry"
+        print(f"  {index}. {name} ({source})")
+    print(f"  {len(names) + 1}. Custom ACP command")
+    print(f"  {len(names) + 2}. Browse all ACP agents")
+    agents, approved = None, False
+    try:
+        word = _choice([*names, "/custom", "/registry"])
+        if not word:
+            return None
+        if word in programs:
+            command = programs[word]
+            unfamiliar = False
+        elif word in ("/custom", "custom"):
+            word = input("Agent name (e.g. my-agent): ").strip()
+            if not word:
+                return None
+            parts = shlex.split(input("ACP command (e.g. my-agent acp): "))
+            if not parts:
+                return None
+            command = (os.path.expanduser(parts[0]), *parts[1:])
+            unfamiliar = True
+        else:
+            print("Reading the ACP registry…", flush=True)
+            listed = harnesses.registry()
+            if word == "/registry":
+                listed.sort(key=lambda agent: agent["name"].casefold())
+                for index, agent in enumerate(listed, 1):
+                    print(f"  {index}. {agent['name']} ({agent['id']})")
+                word = _choice([agent["id"] for agent in listed])
+                if not word:
+                    return None
+            entry = harnesses.find(word, listed)
+            agents = [entry]
+            word, command = entry["id"], ()
+            unfamiliar = not any(word in each.ids for each in harnesses.known())
+        if unfamiliar:
+            print(harnesses.UNKNOWN.format(word=word))
+            approved = input("Allow this agent? [y/N] ").strip().casefold() in ("y", "yes")
+            if not approved:
+                return None
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+    return harnesses.add(word, command, agents=agents, yes=approved, fence=sandbox.fence)
+
+
 def harness(arguments: argparse.Namespace) -> int:
     """This computer's harnesses: each as it stands, with its accounts, one added, one removed, or
     one signed in; or, with ``--account``, one account of one."""
@@ -186,13 +256,20 @@ def harness(arguments: argparse.Namespace) -> int:
         print(f"rosadelmar: {arguments.word} is removed", flush=True)
         return 0
     if arguments.act == "add":
-        added, said = harnesses.add(
-            arguments.word,
-            arguments.command,
-            yes=arguments.yes,
-            login=arguments.login,
-            fence=sandbox.fence,
-        )
+        if arguments.word is None:
+            result = _pick()
+            if result is None:
+                print("Cancelled.")
+                return 0
+            added, said = result
+        else:
+            added, said = harnesses.add(
+                arguments.word,
+                arguments.command,
+                yes=arguments.yes,
+                login=arguments.login,
+                fence=sandbox.fence,
+            )
         if arguments.sign_in is not None:
             harnesses.sign_in(added.word, arguments.sign_in, fence=sandbox.fence)
             said = sandbox.checked(added)
@@ -476,9 +553,11 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
     fencing.set_defaults(json=False)
     has = verbs.add_parser(
         "harness",
-        help="the programs your agents run on here: list them, add WORD, remove WORD",
+        help="list agents, add one interactively or by name, or remove one",
         description="The programs your agents run on here, each one that speaks the Agent Client "
-        "Protocol (ACP). With nothing: each as it stands, with its models. `add claude` fetches "
+        "Protocol (ACP). With nothing: each as it stands, with its models. In a terminal, `add` "
+        "lets you choose an installed agent, a registry entry or your own command. In a script, "
+        "give a name. `add claude` fetches "
         "one from ACP's registry; `add hermes -- hermes acp` adds one installed here already, by "
         "its own command; adding one again renews it, by its own command where it was added by "
         "one. `add codex --account work --sign-in WAY` adds another account of an added harness, "
@@ -523,8 +602,13 @@ def main(argv: list[str] | None = None, prog: str = "durin") -> None:
     for name in VERBS:
         verbs.add_parser(name, help=f"durin {name} --help says")
     arguments = parser.parse_args(given)
-    if arguments.verb == "harness" and arguments.act and not arguments.word:
-        parser.error("give its word: claude, codex, cursor, opencode, any other")
+    if (
+        arguments.verb == "harness"
+        and arguments.act
+        and not arguments.word
+        and not (given == ["harness", "add"] and sys.stdin.isatty())
+    ):
+        parser.error("give an agent name, for example claude or codex")
     run = {
         "setup": setup,
         "status": status,

@@ -400,9 +400,9 @@ def test_a_computer_signs_a_harness_in_as_the_relay_asks_one_at_a_time_of_each_l
     time, saying so of another asked meanwhile."""
     given: list[tuple] = []
 
-    def signing(word, way, name, *, emit, read_input, timeout, cancel, fence=None):
+    def signing(word, way, name, *, emit, adding, read_input, timeout, cancel, fence=None):
         assert fence is sandbox.fence
-        given.append((word, way, name))
+        given.append((word, way, name, adding))
         emit({"event": "device_code", "url": "https://fake.example/device", "code": "ABCD-EFGH"})
         emit({"event": "prompt", "text": "Paste the code:"})
         pasted = read_input()
@@ -421,7 +421,7 @@ def test_a_computer_signs_a_harness_in_as_the_relay_asks_one_at_a_time_of_each_l
         await control.take({"sign_in": asking})
         await computer.until(lambda told: _events(told, "sign_in_event", event="prompt"))
         await control.take({"sign_in": {**asking, "session": "s2"}})
-        await control.take({"sign_in": {**asking, "session": "s3", "account": "work"}})
+        await control.take({"sign_in": {**asking, "session": "s3", "account": "work", "add": True}})
         await control.take({"sign_in_input": {"session": "s1", "text": "123456"}})
         await computer.until(
             lambda told: _events(told, "sign_in_event", session="s1", event="signed_in")
@@ -438,7 +438,7 @@ def test_a_computer_signs_a_harness_in_as_the_relay_asks_one_at_a_time_of_each_l
         return computer.told
 
     told = asyncio.run(scripted())
-    assert given == [("codex", "device", None), ("codex", "device", "work")]
+    assert given == [("codex", "device", None, False), ("codex", "device", "work", True)]
     assert _events(told, "sign_in_event", session="s1") == [
         {
             "session": "s1",
@@ -476,6 +476,17 @@ def test_a_lab_whose_folder_holds_no_git_ends_saying_nothing_of_git(tmp_path, mo
     monkeypatch.setattr(asyncio, "create_subprocess_exec", ran)
     asyncio.run(host._push_end(session))
     assert capfd.readouterr().err == ""
+
+
+def test_missing_git_holds_only_an_agent_with_a_checkout(tmp_path, monkeypatch):
+    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30, walled=False)
+    session = session_program.Session(
+        directory=tmp_path, model="mine:one", effort=None, prompt="Look.", lab=lab
+    )
+    monkeypatch.setattr(host.git, "present", lambda path: False)
+    assert host._unready(None, None, session) is None
+    (tmp_path / "lab" / ".git").mkdir(parents=True)
+    assert "Board checkouts need Git" in host._unready(None, None, session)
 
 
 def test_what_a_computer_tells_while_its_connection_is_down_goes_up_as_it_opens(tmp_path):

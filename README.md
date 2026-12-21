@@ -24,20 +24,37 @@ One line, on a Mac on Apple silicon or on Linux on x86-64 or ARM64:
 
     curl -fsSL https://app.rosadelmar.com/install.sh | sh
 
-The script is `install.sh` here, attached to each release. It asks the site which release your
-computer takes, downloads it from this repository's releases, checks it by its SHA-256, lays it in
-your home with no root, and runs `rosadelmar computer setup`, which pairs the computer with your
-account by one approval in your browser, adds the harness you ran the line from, if any, and turns
-its service on. `rosadelmar computer harness add WORD` adds another (`claude`, `codex`, `cursor`,
-`opencode`, `hermes`, `antigravity`, or any word ACP's registry lists); to wire in a local or
-custom ACP harness,
-pass its command after `--` (and `--login PATH` before `--` so its agents run inside the sandbox):
-`rosadelmar computer harness add my-agent --login ~/.my-agent/auth -- ./my-acp`. The service then
-updates itself to each release we sign, unless you turn that off (`rosadelmar update off`).
-`rosadelmar uninstall` removes it.
+Run it in any folder. Pairing needs no Git repository. The script (`install.sh` here) downloads
+the release for your computer, checks its SHA-256 and installs it in your home without root.
+It runs `rosadelmar computer setup` to pair your computer, find supported agents and start your
+background service. Approve the pairing in your browser if asked. Setup also adds Rosadelmar's
+tools to installed Codex and Claude Code clients.
+
+The service updates itself to signed releases unless you turn that off (`rosadelmar update off`).
+`rosadelmar uninstall` removes it. Revoking access on the website leaves the installation in place.
+
+## Add an agent
+
+To add another agent, run this in a terminal on the paired computer.
+
+    rosadelmar computer harness add
+
+Choose an installed program, browse the ACP registry or enter a registry ID. Choose
+**Custom ACP command** to name a program and give its command. Quote arguments with spaces.
+You approve access here.
+The service checks the agent and reports its name, models and status to Rosadelmar.
+
+In a script, give the name directly, for example `rosadelmar computer harness add claude`.
+For a local command, put it after `--`. Use `--login PATH` for each login file or directory
+(ending in `/`) so the agent can run inside the sandbox. Review the permissions below before
+using `--yes` to allow an unfamiliar program.
+
+    rosadelmar computer harness add my-agent --login ~/.my-agent/auth --yes -- ./my-acp
 
 ## What it does on your computer
 
+- Install Git before working on a board that checks out code. If you installed Git after pairing,
+  run `rosadelmar computer setup` again to configure it.
 - It keeps one key, `~/.config/durin/computer-key`, with which its service reaches our relay as
   your computer, and `rosadelmar` reaches the site as you. Your Git takes it to our Git host,
   `git.rosadelmar.com`, as you, so you and your agents clone and push your team's repositories

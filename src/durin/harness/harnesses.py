@@ -1,6 +1,6 @@
 """The harnesses a person's computer runs its labs on: any program that speaks the Agent Client
-Protocol (ACP), added once by its person with ``rosadelmar computer harness add WORD``, or
-``add WORD -- COMMAND...`` for one already on this computer.
+Protocol (ACP), added once by its person with ``rosadelmar computer harness add``, or in a script
+with ``add WORD`` or ``add WORD -- COMMAND...`` for one already on this computer.
 
 Each is one file, ``ROOT/WORD/harness.json`` (``Harness``): the word it was added by, the name and
 version it says of itself, the command that starts its ACP, every path whole, and the PATH of the
@@ -13,8 +13,8 @@ where it is, renews itself, and stays when its word is added again alone.
 What we know of a few of them is data, ``src/durin/harness/facts/WORD.toml`` (``Facts``), found by
 the registry's id a harness was added by, else by the name it says of itself, which its vendor may
 change: above all what keeps its person's own settings and connected accounts out of a lab, which
-is granted everything it asks. One with no facts is added only with ``--yes``, which holds while
-it is added: added again, as ``--sign-in`` does, it is not asked again.
+is granted everything it asks. One with no facts requires approval in the terminal picker or
+``--yes`` in a named command. That approval holds when it is renewed, as ``--sign-in`` does.
 
 A harness's login is its person's own, in their home, which its labs hold a copy of where its
 facts or its person say what it is (``login``); or, once Durin signed it in (``sign_in``), a folder
@@ -218,7 +218,10 @@ def added() -> tuple[Harness, ...]:
     """The harnesses of this computer, by their words."""
     found = []
     for path in sorted(ROOT.expanduser().glob(f"*/{FILE}")):
-        held = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            held = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue  # Removed between listing the programs and reading one.
         lists = {name: tuple(held[name]) for name in ("start", "login") if name in held}
         found.append(Harness(**{**held, **lists}))
     return tuple(found)
@@ -267,6 +270,15 @@ def account(harness: Harness, name: str | None) -> logins.Account | None:
     return found
 
 
+def _account_name(name: str | None) -> str:
+    if not name or not _WORD.fullmatch(name) or name == DEFAULT:
+        raise Refused(
+            f"{name!r} is no account's name: give one of small letters, digits, - and ., "
+            f"other than {DEFAULT}, its own login's"
+        )
+    return name
+
+
 def add_account(word: str, name: str, folder: str | Path | None = None) -> logins.Account:
     """An account of the harness ``word`` added, or its folder renamed: its login in ``folder``, a
     folder of its person's home that is not the home itself, else ``FOLDERS/WORD/NAME``, made
@@ -275,19 +287,16 @@ def add_account(word: str, name: str, folder: str | Path | None = None) -> login
     harness = named_by(word)
     if harness is None:
         raise Refused(f"no harness {word} is added here: add it first")
-    if not _WORD.fullmatch(name) or name == DEFAULT:
-        raise Refused(
-            f"{name!r} is no account's name: give one of small letters, digits, - and ., "
-            f"other than {DEFAULT}, its own login's"
-        )
+    _account_name(name)
     home = Path.home()
     place = FOLDERS.expanduser() / word / name if folder is None else Path(folder).expanduser()
     place = Path(os.path.abspath(place))
     if place == home or not place.is_relative_to(home):
         raise Refused(f"{folder} is not a folder of your home: an account's login is in one")
-    place.mkdir(mode=0o700, parents=True, exist_ok=True)
     added = logins.Account(name, place)
-    _accounts(harness, [*(each for each in accounts(harness) if each.name != name), added])
+    with _making(ROOT.expanduser() / word):
+        place.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _accounts(harness, [*(each for each in accounts(harness) if each.name != name), added])
     return added
 
 
@@ -297,9 +306,10 @@ def remove_account(word: str, name: str) -> logins.Account:
     harness = named_by(word)
     if harness is None:
         raise Refused(f"no harness {word} is added here")
-    gone = account(harness, name)
-    assert gone is not None
-    _accounts(harness, [each for each in accounts(harness) if each.name != name])
+    with _making(ROOT.expanduser() / word):
+        gone = account(harness, name)
+        assert gone is not None
+        _accounts(harness, [each for each in accounts(harness) if each.name != name])
     return gone
 
 
@@ -386,8 +396,8 @@ def named(command: str) -> Harness | None:
 class Checked:
     """What a harness said as it opened a session in an empty folder, with no model call: whether it
     can run a lab (``why`` not, in words its person acts on, None where it can), the name and
-    version it says of itself, whether it is signed out (``signed_out``) and the ways it then signs
-    in (``sign_in``, each its id and name), and the models it lists, as a run may name them."""
+    version it says of itself, whether it is signed out (``signed_out``), the ways to sign in
+    (``sign_in``, each its id and name) even for another login, and the models it lists."""
 
     why: str | None
     name: str | None = None
@@ -645,9 +655,14 @@ def _opened(connection: Any, said: Mapping[str, Any], folder: Path, held: Facts 
 
 def _answered(said: Mapping[str, Any], why: str | None, signed_out: bool = False) -> Checked:
     info = said.get("agentInfo") or {}
-    listed = said.get("authMethods") or () if signed_out else ()
-    ways = tuple((str(way["id"]), str(way.get("name") or way["id"])) for way in listed)
-    return Checked(why, info.get("name"), info.get("version"), ways, signed_out=signed_out)
+    listed = said.get("authMethods")
+    ways = []
+    if (signed_out or why is None) and isinstance(listed, list):
+        for method in listed:
+            if isinstance(method, Mapping) and isinstance(way := method.get("id"), str):
+                label = method.get("name")
+                ways.append((way, label if isinstance(label, str) and label else way))
+    return Checked(why, info.get("name"), info.get("version"), tuple(ways), signed_out=signed_out)
 
 
 def _models(opened: Mapping[str, Any]) -> tuple[str, ...]:
@@ -865,7 +880,7 @@ def add(
             raise Refused(f"{word} cannot run an agent here: {said.why}")
         # A yes its person gave the one added before by its word, which we held no facts of, holds.
         if harness.facts is None and not (yes or (before is not None and before.facts is None)):
-            raise Refused(UNKNOWN.format(word=word))
+            raise Refused(UNKNOWN.format(word=word) + " To approve, add --yes.")
     except Refused:
         if laid is not None and (before is None or not _under(before, laid)):
             shutil.rmtree(laid)
@@ -907,11 +922,69 @@ def _under(harness: Harness, folder: Path) -> bool:
 
 # What its person is told of a harness we hold no facts of, before it is added.
 UNKNOWN = (
-    "{word} is new to rosadelmar. Everything its agents ask is allowed, a key they print may be of "
-    "a shape we do not hide, and they run with your own settings and connected accounts unless "
-    "you say where its login is (--login PATH, a file or a folder ending in /, for each), which "
-    "lets them run in the sandbox. If that is fine, add it with --yes"
+    "{word} is new to rosadelmar. It can use your settings and connected accounts.\n"
+    "Agents get every permission they request. Keys they print may appear in logs.\n"
+    "For sandboxed access, add it with --login PATH for each login file or folder ending in /."
 )
+
+
+@contextlib.contextmanager
+def _new_account(harness: Harness, name: str) -> Iterator[logins.Account]:
+    """Reserve a fresh home. Only a successful sign-in may publish it. Lock account edits,
+    never the time a person spends with the provider."""
+    registration = ROOT.expanduser() / harness.word
+    folder = FOLDERS.expanduser() / harness.word / name
+    new = logins.Account(name, folder)
+    taken = f"{name} is already in use. Choose another name."
+    with _making(registration):
+        if any(each.name == name or each.folder == folder for each in accounts(harness)):
+            raise Refused(taken)
+        try:
+            folder.mkdir(mode=0o700, parents=True)
+        except FileExistsError:
+            # Removing an account deliberately leaves its login behind.
+            raise Refused(taken) from None
+        made = folder.stat()
+    try:
+        yield new
+        with _making(registration):
+            held = accounts(harness)
+            if named_by(harness.word) != harness or not os.path.samestat(made, folder.lstat()):
+                raise Refused("the agent changed during sign-in. Try again.")
+            if any(each.name == name or each.folder == folder for each in held):
+                raise Refused(taken)
+            _accounts(harness, [*held, new])
+    except BaseException:
+        with _making(registration), contextlib.suppress(FileNotFoundError):
+            if os.path.samestat(made, folder.lstat()) and not any(
+                each.folder == folder for each in accounts(harness)
+            ):
+                shutil.rmtree(folder)
+        raise
+
+
+@contextlib.contextmanager
+def _login_for_sign_in(
+    harness: Harness, name: str | None, adding: bool = False
+) -> Iterator[logins.Account | None]:
+    if adding:
+        with _new_account(harness, _account_name(name)) as new:
+            yield new
+        return
+    folder = FOLDERS.expanduser() / harness.word / DEFAULT
+    made = name is None and harness.login is None and not folder.exists()
+    if made:
+        folder.mkdir(mode=0o700, parents=True)
+    try:
+        yield account(harness, name)
+    except BaseException:
+        if made:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
+    # A terminal sign-in changes the login without rewriting its registration. Wake the
+    # service's existing registration watcher, even if it last checked while sign-in was open.
+    with contextlib.suppress(FileNotFoundError):
+        os.utime(ROOT.expanduser() / harness.word / FILE)
 
 
 def sign_in(word: str, way: str, name: str | None = None, *, fence: Fenced | None = None) -> None:
@@ -925,16 +998,8 @@ def sign_in(word: str, way: str, name: str | None = None, *, fence: Fenced | Non
     harness = named_by(word)
     if harness is None:
         raise Refused(f"no harness {word} is added here: add it first")
-    folder = FOLDERS.expanduser() / word / DEFAULT
-    made = name is None and harness.login is None and not folder.exists()
-    if made:
-        folder.mkdir(mode=0o700, parents=True)
-    try:
-        _signing_in(harness, way, account(harness, name), fence)
-    except BaseException:
-        if made:
-            shutil.rmtree(folder, ignore_errors=True)
-        raise
+    with _login_for_sign_in(harness, name) as on:
+        _signing_in(harness, way, on, fence)
 
 
 def _signing(harness: Harness, on: logins.Account | None) -> dict[str, str]:
@@ -1152,6 +1217,7 @@ def sign_in_headless(
     name: str | None = None,
     *,
     emit: Callable[[dict[str, Any]], None],
+    adding: bool = False,
     read_input: Callable[[], str | None] | None = None,
     timeout: float = 300.0,
     cancel: threading.Event | None = None,
@@ -1170,31 +1236,24 @@ def sign_in_headless(
     pastes, None at its end) written to its stdin. Signed in, it says ``signed_in``; refused, as by
     a harness not added here or a way it does not offer, failed, ``cancel`` set or not signed in
     within ``timeout`` seconds, ``error`` with why, its own login's folder gone again where this
-    made it. Every text and why it says is masked as what leaves the computer is."""
+    made it. Only an explicit ``adding`` creates a named account, registered after success.
+    Every text and why it says is masked as what leaves the computer is."""
     said = _Headless(emit)
     harness = named_by(word)
     if harness is None:
         said.error(f"no harness {word} is added here: add it first")
         return
-    folder = FOLDERS.expanduser() / word / DEFAULT
-    made = name is None and harness.login is None and not folder.exists()
-    signed = False
     try:
-        if made:
-            folder.mkdir(mode=0o700, parents=True)
-        on = account(harness, name)
-        _headless(
-            harness, way, on, said, read_input, time.monotonic() + timeout, timeout, cancel, fence
-        )
-        signed = True
+        with _login_for_sign_in(harness, name, adding) as on:
+            deadline = time.monotonic() + timeout
+            _headless(harness, way, on, said, read_input, deadline, timeout, cancel, fence)
+            if cancel is not None and cancel.is_set():
+                raise Refused("its sign-in was cancelled")
     except Refused as refused:
         said.error(str(refused))
     except OSError as error:
         said.error(f"{word} did not start: {error}")
-    finally:
-        if made and not signed:
-            shutil.rmtree(folder, ignore_errors=True)
-    if signed:
+    else:
         said("signed_in")
 
 

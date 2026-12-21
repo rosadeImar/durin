@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -203,6 +204,38 @@ def test_a_session_opens_on_a_row_that_can_run_it():
     assert setups.serving(said, "gpt-6.2-sol", "high")["name"] == "codex"
 
 
+def test_only_the_computers_own_connection_reports_how_each_login_can_sign_in():
+    harness = harnesses.Harness("mine", "Agent", None, None, ("/local/agent",), "")
+    account = logins.Account("work", Path("/private/login"))
+    token = "rdmc_" + "k" * 43
+    out = harnesses.Checked(
+        "unauthenticated",
+        sign_in=(
+            ("web", "Browser"),
+            ("web", "Again"),
+            ("invalid id", "Broken"),
+            ("device", f"Code {token}"),
+            (token, "Secret"),
+        ),
+        signed_out=True,
+    )
+    local = harnesses.Checked("use the app", signed_out=True)
+    rows, said = setups.persons([(harness, local)], {"mine": [(account, out)]})
+    report = setups.word(rows, False, said, private=True)
+    assert report["sign_in"] == {
+        "mine": [],
+        "mine/work": [
+            {"way": "web", "label": "Browser"},
+            {"way": "device", "label": "Code " + "*" * len(token)},
+        ],
+    }
+    for secret in (token, str(account.folder), harness.start[0]):
+        assert secret not in str(report)
+    assert "sign_in" not in setups.word(rows, False, said)
+    assert "sign_in" not in setups.word(rows, True)
+    assert "checking" not in setups.word([], False, [], private=True)
+
+
 def test_a_computer_says_each_offered_rows_quota_and_nothing_where_it_read_none():
     """A computer says the quota it read of each row it offers beside its setups, and says no
     ``quota`` at all where it read none, so that what an older relay reads stays as it was."""
@@ -211,6 +244,65 @@ def test_a_computer_says_each_offered_rows_quota_and_nothing_where_it_read_none(
     assert "quota" not in setups.word(rows, False, [], {})
     word = setups.word(rows, False, [], {"codex/work": reading, "gone": reading})
     assert word["quota"] == {"codex/work": reading}
+
+
+def test_terminal_edits_wake_the_open_connection_without_restarting_other_programs(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(host, "HARNESS_SECONDS", 0.01)
+    monkeypatch.setattr(harnesses, "check", lambda *args: harnesses.Checked(None))
+    monkeypatch.setattr(harnesses, "_signing_in", lambda *args: None)
+    checked = []
+
+    def add(word):
+        harnesses.add(word, [sys.executable], yes=True, fence=lambda *args, **kwargs: None)
+
+    def check(harness, name):
+        checked.append((harness.word, name))
+        if harness.word == "gone":
+            harnesses.remove("gone")
+            raise harnesses.Refused("removed during its first check")
+        return harnesses.Checked(None, harness.word)
+
+    async def watching():
+        args = SimpleNamespace()
+        socket = SimpleNamespace(changed=asyncio.Event())
+        connection = asyncio.get_running_loop().create_future()
+        listing = asyncio.create_task(host._listing(args, socket.changed))
+
+        async def report():
+            await asyncio.wait_for(host._woken(None, socket, connection), 3)
+            assert args.harnesses is not None
+            return [row.name for row in args.setups]
+
+        assert await report() == []
+        add("mine")
+        assert await report() == ["mine"]
+        add("other")
+        assert await report() == ["mine", "other"]
+        harnesses.sign_in("mine", "web")
+        assert await report() == ["mine", "other"]
+        harnesses.add_account("other", "work")
+        assert await report() == ["mine", "other", "other/work"]
+        add("gone")
+        assert await report() == ["mine", "other", "other/work"]
+        harnesses.remove("mine")
+        assert await report() == ["other", "other/work"]
+        listing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await listing
+
+    monkeypatch.setattr(host.sandbox, "checked", check)
+    asyncio.run(watching())
+    assert checked == [
+        ("mine", None),
+        ("other", None),
+        ("mine", None),
+        ("other", None),
+        ("other", "work"),
+        ("gone", None),
+    ]
 
 
 def test_only_a_failed_login_is_retried_until_it_recovers(monkeypatch, tmp_path):

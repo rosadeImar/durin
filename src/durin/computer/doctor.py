@@ -164,6 +164,8 @@ def check(key: Path, service: bool = False) -> Report:
             )
             return report
         report.passed("service", f"{name} is active")
+    if missing := host.missing_git():
+        report.noted("git", False, missing)
     for harness in harnesses.added():
         said = sandbox.checked(harness)
         report.harnesses.append(
@@ -185,7 +187,8 @@ def check(key: Path, service: bool = False) -> Report:
         why = "no harness is added on this computer: an agent runs on one"
         if words:
             why = f"no agent can run here yet: {', '.join(words)} blocked"
-        report.fail("runnable", UNRUNNABLE, ADD, why)
+        action = "Fix the reported problem or choose another agent." if words else ADD
+        report.fail("runnable", UNRUNNABLE, action, why)
         return report
     held, refused = awake.probe()
     if refused is None:
@@ -208,11 +211,7 @@ def check(key: Path, service: bool = False) -> Report:
 
 
 # What its person does where no harness works.
-ADD = (
-    "add your program, or add it again once fixed\n"
-    "rosadelmar computer harness add claude (or codex, cursor, opencode)\n"
-    "for your own command, use rosadelmar computer harness add WORD -- COMMAND"
-)
+ADD = "Choose an agent in Terminal with `rosadelmar computer harness add`."
 
 
 def stood(harness: harnesses.Harness, said: harnesses.Checked, account: str | None = None) -> str:
@@ -226,6 +225,8 @@ def stood(harness: harnesses.Harness, said: harnesses.Checked, account: str | No
             f"sign in: rosadelmar computer harness add {harness.word}{on} --sign-in {way} ({words})"
             for way, words in said.sign_in
         ]
+        if said.signed_out and not said.sign_in:
+            lines.append(f"Sign in to {said.name or harness.name} on this computer.")
         # One fetched from the registry, where its person's own program is installed too, which runs
         # on the sign-in they gave it: a copy fetched may not reach it, as Antigravity's on a Mac,
         # whose Keychain holds it, did not.

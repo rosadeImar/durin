@@ -189,6 +189,27 @@ def laid() -> None:
     assert (release.ROOT / release.LAUNCHER).is_file(), "the releases' launcher"
     shown = subprocess.run([command, "--help"], capture_output=True, text=True, check=True)
     assert "computer setup" in shown.stdout, shown.stdout
+    # An agent's shell without a terminal must give the program's name. Never read its stdin.
+    add = subprocess.run(
+        [command, "computer", "harness", "add"], input="", capture_output=True, text=True
+    )
+    assert add.returncode == 2 and "give an agent name" in add.stderr, add
+    # In a terminal that very command offers a choice. Enter must leave this computer alone.
+    master, terminal = os.openpty()
+    try:
+        os.write(master, b"\n")
+        menu = subprocess.run(
+            [command, "computer", "harness", "add"],
+            stdin=terminal,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    finally:
+        os.close(terminal)
+        os.close(master)
+    assert "Custom ACP command" in menu.stdout and "Cancelled." in menu.stdout, menu
     version = subprocess.run([command, "--version"], capture_output=True, text=True, check=True)
     assert version.stdout.strip() == __version__, version.stdout
     assert not _service().exists() and not _managed(), "the one line with no code serves nothing"
@@ -341,7 +362,7 @@ def by_code() -> None:
     assert added == ["mcp", "add", "rosadelmar", *site, "--", launcher, "mcp"], added
     connected = [line for line in done.stdout.splitlines() if "Codex: ran `codex mcp add" in line]
     assert connected, done.stdout
-    assert "start a run" not in done.stdout, done.stdout
+    assert "Choose this computer on" not in done.stdout, done.stdout
     said(
         "by_code", code=done.returncode, steps=steps, connected=connected, stderr=done.stderr[-400:]
     )

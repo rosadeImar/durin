@@ -59,8 +59,15 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
     said = {"harness": "codex", "name": "codex-acp", "version": "0.9.0", "models": ["gpt-6"]}
     # Its person's own login of Codex and an account of it, each with its plan's limits as read.
     rows = [
-        setups.Setup("codex", "codex", None),
-        setups.Setup("codex/work", "codex", Path("/home/person/work"), account="work"),
+        setups.Setup("codex", "codex", None, sign_in=(("web", "Open browser"),)),
+        setups.Setup(
+            "codex/work",
+            "codex",
+            Path("/home/person/work"),
+            why="it is not signed in",
+            account="work",
+            sign_in=(("device", "Use a device code"),),
+        ),
     ]
     readings = {
         name: quota.reading("codex", name, {"rateLimits": limits}, 1765101600)
@@ -107,7 +114,9 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
         "agents": 3,
         "woke": {"at": 1765101600, "slept_s": 90},
     }
-    word = setups.word(rows, False, [said], readings, resources)
+    pending = setups.word([setups.Setup("codex", "codex", None)], False, None, private=True)
+    word = setups.word(rows, False, [said], readings, resources, private=True)
+    assert pending in _examples("computer/up")["word"]
     assert "resources" not in setups.word(rows, True, resources=resources)
 
     async def scripted():
@@ -142,12 +151,13 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
         computer = Computer(address, "key")
         control = host._Control(computer, tmp_path)
         computer.control = control.take
-        await computer.say(word)
+        await computer.say(pending)
         running = asyncio.ensure_future(computer.run())
         one, other = computer.relay(RUN), computer.relay(OTHER)
         held = [asyncio.ensure_future(each.run()) for each in (one, other)]
         frames = await asyncio.wait_for(anext(one.sessions()), 5)
         opened = await asyncio.wait_for(frames.receive(), 5)
+        await computer.say(word)
         await frames.send({"kind": "hello"})
         # Its receipt goes once its session has acted on the open, as it asks for what follows.
         following = asyncio.ensure_future(frames.receive())
@@ -167,6 +177,7 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
     came, opened, listed, unknown = asyncio.run(scripted())
     assert listed == down["listed"][-1] and opened == {"kind": "open"} and unknown == 0
     assert json.loads(BEAT) == up["beat"]
+    assert pending in came
     for kind, example in up.items():
         assert example in came, f"{kind}: {example} is not what Durin says now: {came}"
     assert word == up["word"]

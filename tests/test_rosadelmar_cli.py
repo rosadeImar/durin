@@ -734,8 +734,8 @@ def test_setup_adds_every_agent_installed_here_on_a_computer_it_paired(
 ) -> None:
     """``rosadelmar computer setup`` runs under ``curl | sh`` in a terminal, inside no agent, so on
     a computer it paired it adds this command to every agent installed here, however its doctor
-    ended, says each in a line and, where it served, what to do next; with no agent it says the
-    command that adds one later; its exit is durin's setup's."""
+    ended, says each in a line and, where it served, where to choose this computer. With no
+    installed editor it leaves the doctor's next step in place. Its exit is durin's setup's."""
     from durin.computer import cli as durin
 
     key = tmp_path / "computer-key"
@@ -763,8 +763,7 @@ def test_setup_adds_every_agent_installed_here_on_a_computer_it_paired(
     assert setup(0) == [
         "rosadelmar: codex: added",
         "rosadelmar: claude-code: added",
-        f"rosadelmar: next: start a run on {rosadelmar.SITE}, or ask a new session of your agent, "
-        "which has rosadelmar's tools, to start one",
+        f"rosadelmar: Choose this computer on {rosadelmar.SITE}.",
     ]
     assert added == [("codex", "mcp"), ("claude-code", "mcp")]
     assert setup(13) == [
@@ -772,8 +771,7 @@ def test_setup_adds_every_agent_installed_here_on_a_computer_it_paired(
         "rosadelmar: claude-code: added",
     ]
     monkeypatch.setattr(rosadelmar, "installed", lambda: [])
-    [line] = [json.loads(line) for line in setup(13, "--json")]
-    assert line["step"] == "connect" and "`rosadelmar computer setup`" in line["said"]
+    assert setup(13, "--json") == []
     added.clear()
     assert setup(0, "--help") == [] and added == []
 
