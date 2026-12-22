@@ -3,6 +3,10 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.10
+
+No change on your computer.
+
 ## 2.6.9
 
 - **An agent checks its model and effort before each turn.** Some programs silently ignored a

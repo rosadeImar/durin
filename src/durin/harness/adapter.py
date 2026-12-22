@@ -58,7 +58,7 @@ class Login:
     """A person's login to a program, which its sessions in one home share (``Session.home``): its
     file in that home, which the program writes by a rename; the base URL of the model the program
     calls on it; the hosts, each ``host:port``, its sign-in and refresh reach beside the model's;
-    and the variable of the program's environment that names its home to it."""
+    and the variable that names its home where it takes one."""
 
     file: str
     model: str
@@ -67,7 +67,7 @@ class Login:
 
     def named(self, home: Path) -> dict[str, str]:
         """The variable that names ``home`` to its program."""
-        return {self.variable: str(home)}
+        return {self.variable: str(home)} if self.variable else {}
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -279,12 +279,11 @@ def of(model: str | None) -> Adapter:
 
 
 def harness(command: str) -> Adapter:
-    """The session program a computer's row names by its harness's ``command``: a program of the
-    table, else the record of any harness that speaks ACP (``durin.harness.acp.named``)."""
+    """The program a row names by its command or the word its person added it by."""
     from durin.harness import acp
 
     return next(
-        (program for program in programs() if program.command == command), None
+        (row for row in programs() if row.command == command or row.prefix == f"{command}:"), None
     ) or acp.named(command)
 
 
@@ -309,16 +308,13 @@ def rule() -> str:
 
 
 def at(directory: Path) -> Adapter:
-    """The session program a session ran: the one whose command is a word of its
-    ``command.json``, which every session writes before it launches (its first, or the harness an
-    ACP client starts); else the harness the client was told of by its word (``--word``); else
-    Codex. A root sealed before Claude Code ran a lab names Codex there."""
+    """The program a session ran, by the harness word its ACP client was given or the command
+    it started. A root sealed before Claude Code ran a lab names Codex there."""
     command = json.loads((directory / "command.json").read_text())
+    if "--word" in command and WORD.fullmatch(told := command[command.index("--word") + 1]):
+        return of(told)
     words = {Path(word).name for word in command}
     default, prefixed = _table()
-    if "--word" in command and WORD.fullmatch(told := command[command.index("--word") + 1]):
-        if told not in prefixed:
-            return of(told)
     return next(
         (
             record

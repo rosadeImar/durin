@@ -1043,6 +1043,7 @@ ACP = acp.Harness(
     thread=THREAD.removeprefix(f"{HOME}/"),
     # Its harness's, and its adapter's own: a program Bun built, which says so to what it starts.
     shell=(*SHELL, "BUN_ENABLE_CRASH_REPORTING"),
+    provider="anthropic",
     provided=provided,
     environment=lambda model, effort, tools, directory: {
         "BASH_DEFAULT_TIMEOUT_MS": str(WAIT_MS),
@@ -1088,7 +1089,7 @@ ADAPTER = Adapter(
     writers=WRITERS,
     waits=WAITS,
     script=None,
-    provider="anthropic",
+    provider=ACP.provider,
     words=(
         Words(
             "identity",

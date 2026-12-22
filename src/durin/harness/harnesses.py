@@ -64,7 +64,7 @@ from typing import Any
 
 from durin import __version__
 from durin import _json as json
-from durin.harness import acp, acp_client, adapter, logins
+from durin.harness import acp_client, adapter, logins
 from durin.session import isolation, mask
 
 ROOT = Path("~/.local/share/durin/harnesses")
@@ -386,7 +386,8 @@ def quota_program(
 
 def named(command: str) -> Harness | None:
     """The harness of this computer whose rows are named ``command`` (``Harness.program``)."""
-    return next((each for each in added() if each.program.command == command), None)
+    program = adapter.harness(command)
+    return next((each for each in added() if each.program is program), None)
 
 
 # What a harness says as it starts.
@@ -1589,6 +1590,8 @@ def start(
     ``effort`` its session names; the variables its facts set, on its person's login or its
     ``account``; and where else its programs are, the
     PATH of the shell that added it, which comes last on the lab's."""
+    from durin.harness import acp
+
     held, record = harness.facts, adapter.on(harness.program)
     named, word = adapter.unworded(model), record.prefix or ""
     meta = {} if held is None else dict(held.meta)

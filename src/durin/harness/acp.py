@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import os
 import shlex
 import shutil
 import sys
@@ -26,6 +27,7 @@ from typing import Any
 
 from durin import __version__
 from durin import _json as json
+from durin.harness import harnesses
 from durin.harness.adapter import Adapter, Login, found, harness_of
 from durin.session import lab_cli, session_program
 from durin.session.reading import jsonl_records
@@ -84,19 +86,20 @@ class Ignored:
 class Harness:
     """One harness that speaks ACP, as what ACP does not say of it: its name in the charter; its
     command, the first word of its ACP's, which a computer finds as it has it (``adapter.found``),
-    and the arguments that start its ACP; the word its models' names start with
-    (``Adapter.prefix``), which a run names its model by and which the client takes off before it
-    tells the agent its model (none for an adapter, whose models keep their names); its arguments
-    that switch its own sandbox off, and the session mode whose approvals and sandbox are off; the
-    session mode in which it asks its client before it acts, or acts on nothing, where it does not
-    by default (``asking``), and its own switch that gives a session no tools, where it takes that
+    and the arguments that start its ACP (``{session}`` names the session's own home); the word
+    its models' names start with (``Adapter.prefix``), which a run names its model by and which
+    the client takes off before it tells the agent its model (none for an adapter, whose models
+    keep their names); its arguments that switch its own sandbox off, and the session mode whose
+    approvals and sandbox are off; the mode in which it asks before it acts, or acts on nothing,
+    where it does not by default (``asking``), and its switch to give a session no tools, if taken
     apart from its variables (``toolless``), both a single-shot session's (``launch``); a person's
     login to it (``Login``); the variables it sets in its lab's shell beside what the room gives it
-    (``Adapter.shell``); for a harness that can call a provider of ours, how a folder of the
-    session's own is laid to call the one a session is given (``Adapter.provided``), else None for
-    one that calls only its vendor's servers; for an ACP adapter of a harness that has none of its
-    own, the variable that names the harness to it with the harness's command (``runs``), and where
-    the harness keeps its thread in its home (``thread``, its ``Adapter.thread`` there); the
+    (``Adapter.shell``); its provider (``Adapter.provider``), where it finds its URL (``model``),
+    and how a folder of the session's own is laid to call the one a session is given
+    (``Adapter.provided``), else None for one that calls only its vendor's servers; for an ACP
+    adapter of a harness that has none of its own, the variable that names the harness to it with
+    the harness's command (``runs``), and where it keeps its thread in its home (``thread``, its
+    ``Adapter.thread`` there); the
     variables its start sets, given the model and effort its session names, whether it has tools and
     the session's folder (``environment``: Codex's switch that gives a session no tools among them);
     and, for one that ends a failed turn as though its model had answered, its error said as the
@@ -116,6 +119,8 @@ class Harness:
     asking: str | None = None
     toolless: Ignored = Ignored()
     shell: tuple[str, ...] = ()
+    provider: str | None = None
+    model: Callable[[Any], str] | None = None
     provided: Callable[[Path, Any], dict[str, str]] | None = None
     runs: tuple[str, str] | None = None
     thread: str | None = None
@@ -668,7 +673,7 @@ def adapter(row: Harness):
             *(("--failing", json.dumps(row.failing)) if row.failing is not None else ()),
             "--",
             row.command,
-            *row.serve,
+            *(arg.replace("{session}", str(directory / HOME)) for arg in row.serve),
             *row.sandbox_off,
             *toolless.arguments,
         ]
@@ -791,7 +796,7 @@ def adapter(row: Harness):
         thread_of=thread_of,
         refusal=refusal,
         failure=failure,
-        model=model,
+        model=row.model or model,
         sandbox_off=row.sandbox_off,
         home=HOME,
         # The look's instructions, which its client reads in its room (``launch``).
@@ -819,11 +824,80 @@ def adapter(row: Harness):
         writers=WRITERS,
         waits=WAITS,
         script=None,
-        provider=None,
+        provider=row.provider,
         words=(),
         harness=None if row.runs is None else row.runs[1],
     )
     return program
+
+
+# Antigravity on a Google key (1.5.32). Its own ACP takes its folder by --gemini-dir, so the
+# shell keeps the lab's HOME. Its conversations there go on between turns. A seal keeps the ACP
+# record alone. Its usage sums the main model's calls, leaving out the title of a new session
+# and the separate request its search_web tool makes.
+_AGY = harnesses.facts("antigravity")
+_GOOGLE = "GOOGLE_GEMINI_BASE_URL"
+
+
+def _google_url(session) -> str:
+    if session.provider is not None:
+        return session.provider.base_url
+    try:
+        return os.environ[_GOOGLE]
+    except KeyError:
+        raise session_program.Unavailable(f"{_GOOGLE} is required to call a model") from None
+
+
+def _antigravity_provided(folder: Path, session) -> dict[str, str]:
+    """Choose Gemini in the session's settings. Its key rides in the environment alone."""
+    url = _google_url(session)
+    settings = (folder / ANTIGRAVITY.login.file).with_name("settings.json")
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text(json.dumps({"modelProvider": "gemini"}) + "\n")
+    if session.lab is None or not session.lab.network.reach:
+        # search_web calls Google through the model door, even in a room with no network.
+        hooks = folder / "config/hooks.json"
+        hooks.parent.mkdir(exist_ok=True)
+        deny = {"decision": "deny", "reason": "This session has no network."}
+        command = f"echo {shlex.quote(json.dumps(deny))}"
+        search = {"matcher": "search_web", "hooks": [{"command": command}]}
+        hooks.write_text(json.dumps({"offline": {"PreToolUse": [search]}}) + "\n")
+    return {
+        _GOOGLE: url,
+        "GEMINI_API_KEY": session.provider.api_key if session.provider else "placeholder",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+    }
+
+
+ANTIGRAVITY = Harness(
+    name="Antigravity",
+    command=_AGY.command,
+    serve=(
+        *_AGY.serve,
+        "--gemini-dir",
+        "{session}",
+        "--disable-telemetry",
+        "--include-default-customizations=false",
+    ),
+    prefix=f"{_AGY.word}:",
+    login=Login(file=_AGY.login[0].removeprefix("~/.gemini/"), model="", hosts=(), variable=""),
+    sandbox_off=("--sandbox=false",),
+    shell=(
+        "AGY_CLI_DISABLE_AUTO_UPDATE",
+        "ANTIGRAVITY_*",
+        "GEMINI_API_KEY",
+        _GOOGLE,
+        "GIT_EDITOR",
+        "GIT_PAGER",
+        "PAGER",
+        "TERM",
+    ),
+    provider="google",
+    model=_google_url,
+    provided=_antigravity_provided,
+    # A refused request ends as end_turn, its HTTP status in the last message.
+    fails="⚠ agent executor error:",
+)
 
 
 # Cursor's CLI, `cursor-agent` (Grok Build's since 30 November 2026), on its person's login: it
@@ -920,4 +994,4 @@ def named(word: str) -> Adapter:
 
 # Every harness that speaks ACP that a computer offers, one record each, which the table lists
 # (``adapter.programs``).
-ADAPTERS = (adapter(CURSOR), adapter(OPENCODE))
+ADAPTERS = (adapter(ANTIGRAVITY), adapter(CURSOR), adapter(OPENCODE))
