@@ -244,6 +244,12 @@ class _Agent:
             )
             return {"configOptions": options}
         if method == "session/prompt":
+            if updates := self.settings.get("updates"):
+                for update in updates:
+                    self.notify(state["id"], update)
+                if error := self.settings.get("error"):
+                    raise _Failed(error)
+                return {"stopReason": "end_turn"}
             if changed := self.settings.get("during"):
                 state["model"] = changed
                 self.notify(

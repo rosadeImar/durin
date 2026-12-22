@@ -338,6 +338,97 @@ def test_an_older_list_cannot_confirm_a_model_it_does_not_offer():
     assert spoken.calls == []
 
 
+@pytest.mark.parametrize(
+    ("info", "status"),
+    [
+        ({"responseTooManyFailedAttempts": {"httpStatusCode": 429}}, 429),
+        ({"httpConnectionFailed": {"httpStatusCode": 503}}, 503),
+        ({"httpConnectionFailed": {"httpStatusCode": 403}}, 403),
+    ],
+)
+def test_the_client_keeps_the_status_of_a_turn_codex_refused(info, status):
+    """codex-acp 2.16 and 2.17 nest the HTTP status under the kind of failure."""
+    error = {
+        "code": -32603,
+        "message": "Internal error",
+        "data": {"message": "Codex turn failed.", "codexErrorInfo": info},
+    }
+    assert acp_client._status(error) == status
+
+
+@pytest.mark.parametrize(
+    ("info", "reason", "retry"),
+    [
+        (
+            "other",
+            "stream disconnected before completion: stream closed before response.completed",
+            False,
+        ),
+        (
+            "internalServerError",
+            "We’re currently experiencing high demand, which may cause temporary errors.",
+            True,
+        ),
+        ("serverOverloaded", "Selected model is at capacity. Please try a different model.", True),
+        ("rateLimitExceeded", "rate limit exceeded: Please try again later.", True),
+        (None, "Policy-restricted capacity is unavailable. Please try again later.", True),
+    ],
+)
+def test_a_failed_turn_keeps_codexs_reason_and_retries_only_a_temporary_failure(
+    turn, tmp_path, info, reason, retry
+):
+    """The same errors have no HTTP number in either adapter. Only the newer one fails the RPC."""
+    failed = harnesses.facts("codex").failing
+    words = {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {"type": "text", "text": reason + "\n\n"},
+    }
+    data = {"message": "Codex turn failed.", **({"codexErrorInfo": info} if info else {})}
+    error = {"code": -32603, "message": "Internal error", "data": data}
+    thread = None
+    for reply in (error, None):
+        events, _ = turn("one", thread=thread, failing=failed, updates=[failed, words], error=reply)
+        thread = events[0]["id"]
+        assert events[-1]["status"] is None
+        (tmp_path / "events.jsonl").write_text(json.dumps(events[-1]) + "\n")
+        assert acp.failure(tmp_path) == reason
+        assert acp.refusal(tmp_path) == (reason if retry else None)
+
+
+@pytest.mark.parametrize(
+    ("typed", "ran"),
+    [
+        ("grade HEAD --why 'Measure it.'", "/bin/bash -lc \"grade HEAD --why 'Measure it.'\""),
+        ("/bin/bash -lc 'echo hi'", "/bin/bash -lc \"/bin/bash -lc 'echo hi'\""),
+        (
+            'printf \'%s\\n\' "one \' two"\necho "line two"',
+            '/bin/bash -lc "printf \'%s\\\\n\' \\"one \' two\\"\necho \\"line two\\""',
+        ),
+    ],
+)
+def test_a_codex_command_is_what_the_agent_typed_before_and_after_the_shell_was_added(typed, ran):
+    for version, command in (("2.16.0", typed), ("2.16.1", ran), ("2.17.0", ran)):
+        agent = {"name": "@agentclientprotocol/codex-acp", "version": version}
+        update = {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "exec",
+            "name": "exec_command",
+            "kind": "execute",
+            "rawInput": {"command": command, "cwd": "."},
+            "status": "completed",
+        }
+        message = {"method": "session/update", "params": {"update": update}}
+        rows = [
+            {"from": "durin", "agent": agent, "cwd": "."},
+            {"from": "agent", "message": message},
+        ]
+        records = [{"document": row, "start": 0, "end": 1} for row in rows]
+        events = list(acp.decode(records, source="session"))
+        assert [e["command"] for e in events if e["kind"] == "command"] == [typed]
+        if typed.startswith("grade"):
+            assert any(e["kind"] == "operation" for e in events)
+
+
 @pytest.fixture
 def turn(scripted, tmp_path, monkeypatch):
     """One real client process per turn, with its events and the session's record."""
@@ -345,7 +436,7 @@ def turn(scripted, tmp_path, monkeypatch):
         monkeypatch.setenv("SCRIPTED_URL", server.base_url)
         monkeypatch.setenv(scripted_harness.RESUME, "1")
 
-        def run(model, effort=None, thread=None, **settings):
+        def run(model, effort=None, thread=None, failing=None, **settings):
             monkeypatch.setenv(scripted_harness.SETTINGS, json.dumps(settings))
             record = tmp_path / "record"
             ran = subprocess.run(
@@ -361,6 +452,7 @@ def turn(scripted, tmp_path, monkeypatch):
                     f"mine:{model}",
                     *(("--effort", effort) if effort else ()),
                     *(("--thread", thread) if thread else ()),
+                    *(("--failing", json.dumps(failing)) if failing else ()),
                     "--",
                     str(scripted),
                 ],

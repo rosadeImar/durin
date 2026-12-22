@@ -318,6 +318,7 @@ class _Connection:
             self.said = str(content.get("text") or "")
         if self.failing is not None and _holds(update, self.failing):
             self.failed = True
+            self.said = ""  # Only the words after the failure can explain it.
 
     def _answer(self, request: Mapping[str, Any]) -> None:
         """An agent's request of the client: every permission granted, always where it may, else
@@ -513,8 +514,34 @@ def _status(error: Mapping[str, Any]) -> int | None:
         for key in ("status", "httpStatus", "statusCode"):
             if isinstance(data.get(key), int):
                 return data[key]
+        # codex-acp 2.16 and later send a CodexErrorInfo variant with the turn's error.
+        info = data.get("codexErrorInfo")
+        if isinstance(info, Mapping):
+            for kind in (
+                "httpConnectionFailed",
+                "responseStreamConnectionFailed",
+                "responseStreamDisconnected",
+                "responseTooManyFailedAttempts",
+            ):
+                detail = info.get(kind)
+                if isinstance(detail, Mapping) and isinstance(detail.get("httpStatusCode"), int):
+                    return detail["httpStatusCode"]
     found = re.search(r"\b([45]\d\d)\b", str(error.get("message") or ""))
     return None if found is None else int(found[1])
+
+
+def _momentary(error: Mapping[str, Any], reason: str) -> bool:
+    """A temporary Codex failure with no HTTP number. Before codex-acp 2.16 only its words
+    came through, as still happens for a capacity limit."""
+    data = error.get("data")
+    info = data.get("codexErrorInfo") if isinstance(data, Mapping) else None
+    if info is not None:
+        return info in ("internalServerError", "serverOverloaded", "rateLimitExceeded")
+    return reason.startswith("rate limit exceeded: ") or reason in (
+        "We’re currently experiencing high demand, which may cause temporary errors.",
+        "Selected model is at capacity. Please try a different model.",
+        "Policy-restricted capacity is unavailable. Please try again later.",
+    )
 
 
 def main(argv: Sequence[str]) -> int:
@@ -609,7 +636,13 @@ def main(argv: Sequence[str]) -> int:
         _say({"type": "end", "stop": stop})
         return 0
     except _Refused as refused:
-        error = {"message": str(refused), "status": _status(refused.error)}
+        # A failed Codex turn still says why before answering with JSON-RPC's internal error.
+        reason = str(refused)
+        if connection.failed and refused.error.get("code") == -32603:
+            reason = connection.said.strip() or reason
+        error = {"message": reason, "status": _status(refused.error)}
+        if connection.failed and error["status"] is None and _momentary(refused.error, reason):
+            error["momentary"] = True
         connection.keep({"from": "durin", "error": error})
         _say({"type": "error", **error})
         return 1
