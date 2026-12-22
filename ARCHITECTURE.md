@@ -68,8 +68,11 @@ folder, its session and its turns.
    (`durin.session.lab_cli`): `grade` grades a commit the agent pushed, `work` runs a command as a
    job over a commit, on Rosadelmar's machines or, as the run says, on this computer
    (`durin.session.jobs`), and `post` and `board` share what it tried with the run's other agents.
-   Each asks the session's socket, which the host carries to Rosadelmar. The agent's Git reaches
-   the run's repository through the same socket, by a remote helper
+   Each asks the session's socket, which the host carries to Rosadelmar. Where the run's listing
+   names `why`, `work` shows `--why` and sends the reason with the command, required or optional
+   as the listing says. Elsewhere it accepts the flag and leaves the reason out of the request.
+   Every commit `work` makes has the same message, `Work snapshot`.
+   The agent's Git reaches the run's repository through the same socket, by a remote helper
    (`durin.session.session_mcp`).
 7. **What it writes goes up, masked.** As a turn runs, what changed in the session's files goes up
    (`frames.up_files`): its transcript, its Git's reflogs and its jobs' outputs. Before a file

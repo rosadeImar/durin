@@ -1,11 +1,12 @@
-"""A lab's verbs as commands of its shell (``durin.session.lab_cli``): what a command says back to
-its session once it has shown its lab the result the session handed it."""
+"""A lab's verbs as commands of its shell (``durin.session.lab_cli``): what work sends to Git and
+to its session, and what a command says back once it has shown its lab a result."""
 
 from __future__ import annotations
 
 import io
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -37,6 +38,23 @@ GRADE = {
     },
 }
 DONE = {"request_id": "r-1", "state": "done", "correct": True}
+WORK = {
+    "name": "work",
+    "staging": {"leave_out": [], "over": 1024},
+    "inputSchema": {"properties": {"command": {"type": "string"}}, "additionalProperties": False},
+}
+WHY = "What do you expect to learn?"
+OPTIONAL_WHY = {
+    **WORK,
+    "inputSchema": {
+        **WORK["inputSchema"],
+        "properties": {
+            **WORK["inputSchema"]["properties"],
+            "why": {"type": "string", "description": WHY},
+        },
+    },
+}
+WITH_WHY = {**WORK, "inputSchema": {**OPTIONAL_WHY["inputSchema"], "required": ["why"]}}
 
 
 class Screen(io.StringIO):
@@ -49,17 +67,20 @@ class Screen(io.StringIO):
 
 
 @contextmanager
-def session(*replies: dict, screen: io.StringIO | None = None) -> Iterator[tuple[Path, list]]:
+def session(
+    *replies: dict, screen: io.StringIO | None = None, result: dict | None = None
+) -> Iterator[tuple[Path, list]]:
     """A session's socket that answers each call it is sent, one connection each, with the next of
-    ``replies``, and hears that connection to its end: the configuration of its lab's commands, and
-    for each call what it asked, what its client said after its reply, and what the lab's
-    ``screen`` showed as the session heard it."""
+    ``replies`` and an attached job's ``result``, if given. It hears that connection to its end:
+    the configuration of its lab's commands, and for each call what it asked, what its client
+    said after its reply, and what the lab's ``screen`` showed as the session heard it."""
     heard: list[tuple[dict, bytes, str]] = []
     with tempfile.TemporaryDirectory(prefix="lab-cli-", dir="/tmp") as folder:
         path = Path(folder) / "socket"
         (Path(folder) / lab_cli.SETTINGS).write_text(json.dumps({"socket": str(path)}))
         (Path(folder) / lab_cli.LISTING).write_text(json.dumps([RESULT, GRADE]))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.settimeout(10)
             listener.bind(str(path))
             listener.listen()
 
@@ -71,6 +92,8 @@ def session(*replies: dict, screen: io.StringIO | None = None) -> Iterator[tuple
                         answer = {"request_id": call.get("request_id"), **reply}
                         answer["call_id"] = call["call_id"]
                         connection.sendall(json.dumps(answer).encode() + b"\n")
+                        if result is not None:
+                            connection.sendall(json.dumps(result).encode() + b"\n")
                         said = stream.readline()
                         heard.append((call, said, "" if screen is None else screen.getvalue()))
 
@@ -78,6 +101,84 @@ def session(*replies: dict, screen: io.StringIO | None = None) -> Iterator[tuple
             serving.start()
             yield Path(folder), heard
             serving.join(10)
+
+
+@pytest.mark.parametrize(
+    ("tool", "flags", "why"),
+    [
+        (WORK, [], None),
+        (WORK, ["--with", "extra", "--detach"], "Compare the two sizes"),
+        (OPTIONAL_WHY, ["--at", "HEAD"], "Repeat the first measurement"),
+        (OPTIONAL_WHY, [], None),
+        (WITH_WHY, ["--at", "HEAD", "--with", "extra", "--detach"], "Measure the larger input"),
+    ],
+)
+def test_work_sends_the_command_and_reason_only_to_its_session(
+    tmp_path, monkeypatch, tool, flags, why
+):
+    """Read the commit at the pushed ref. Only --at alone keeps an existing message."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    clone = tmp_path / "lab"
+    clone.mkdir()
+    monkeypatch.chdir(clone)
+
+    def git(*words):
+        command = ["git", "-c", "user.name=lab", "-c", "user.email=lab@lab", *words]
+        return subprocess.check_output(command, text=True).strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "Original")
+    origin = str(tmp_path / "origin.git")
+    git("init", "-q", "--bare", origin)
+    git("remote", "add", "origin", origin)
+    (clone / "extra").write_text("input")
+    place = {"folder": os.getcwd(), "variables": [], "given": []}
+    line = "./distinctive-probe --sample violet-938"
+    reason = [] if why is None else ["--why", why]
+    result = None if "--detach" in flags else {"returncode": 0}
+    words = line.split() if "--detach" in flags else [line]
+    with session({"cores": 1}, result=result) as (configuration, heard):
+        settings = {"socket": str(configuration / "socket"), "work": place}
+        assert lab_cli.work(settings, tool, [*flags, *reason, "--", *words]) == 0
+    [(request, _, _)] = heard
+    assert request["command"] == line
+    if tool is WORK or why is None:
+        assert "why" not in request
+    else:
+        assert request["why"] == why
+    ref = f"refs/work/{request['commit']}"
+    message = git("--git-dir", origin, "log", "-1", "--format=%B", ref)
+    if "--at" in flags and "--with" not in flags:
+        assert request["commit"] == git("rev-parse", "HEAD")
+        assert message == "Original"
+    else:
+        assert message == "Work snapshot"
+
+
+@pytest.mark.parametrize(
+    ("tool", "usage"),
+    [(WORK, None), (OPTIONAL_WHY, "work [--why WHY]"), (WITH_WHY, "work --why WHY")],
+)
+def test_work_advertises_a_reason_only_where_the_listing_names_it(tool, usage, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        lab_cli.work({}, tool, ["--help"])
+    assert stopped.value.code == 0
+    help_text = capsys.readouterr().out
+    if usage is None:
+        assert "--why" not in help_text
+    else:
+        assert usage in help_text and WHY in help_text
+
+
+@pytest.mark.parametrize("flags", [[], ["--why"], ["--why", ""], ["--why", " \t "]])
+def test_work_refuses_a_missing_or_blank_required_reason_before_staging(flags, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        lab_cli.work({}, WITH_WHY, [*flags, "--", "./bench"])
+    assert stopped.value.code == 2
+    error = capsys.readouterr().err
+    assert f"--why: {WHY}" in error
+    assert 'work --why "' in error and " -- ./bench" in error
 
 
 @pytest.mark.parametrize("asked", [True, False], ids=["asked", "not asked"])
@@ -183,3 +284,10 @@ def test_a_command_whose_reader_has_gone_does_not_say_it_showed_its_result(monke
             status = lab_cli.main(["lab_cli.py", str(configuration), "result", "r-1"])
         [(_call, said, _)] = heard
         assert (status, said) == (0, b"")
+
+
+def test_a_grade_is_named_by_its_line_whatever_ends_it():
+    """A harness that runs its shell in a terminal keeps the terminal's line ends."""
+    for end in ("\n", "\r\n"):
+        output = f"[grade] scope:one accepted{end}[work] scope:two runs on 2 cores{end}"
+        assert lab_cli.requests(output) == {"grade": ["one"], "work": ["two"]}
