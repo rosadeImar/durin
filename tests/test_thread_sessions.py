@@ -348,6 +348,8 @@ def test_a_computer_runs_a_threads_turn_as_the_relay_asks_and_says_each_event_in
         }
         await control.take({"thread_turn": turn})
         await computer.until(lambda told: _events(told, "thread_event", turn="u1", event="done"))
+        # The last event can arrive before the host clears the turn.
+        await computer.until(lambda _: not control.busy(), seconds=5)
         session = _events(computer.told, "thread_event", event="started")[0]["session_id"]
         await control.take(
             {"thread_turn": {**turn, "turn": "u2", "prompt": "Wait.", "session_id": session}}
@@ -357,7 +359,7 @@ def test_a_computer_runs_a_threads_turn_as_the_relay_asks_and_says_each_event_in
         await control.take({"thread_cancel": {"thread": "t1", "turn": "u2"}})
         await computer.until(lambda told: _events(told, "thread_event", turn="u2", event="error"))
         released.set()
-        assert not control.busy()
+        await computer.until(lambda _: not control.busy(), seconds=5)
         control.close()
         return computer.told
 
@@ -472,7 +474,7 @@ def test_a_computer_signs_a_harness_in_as_the_relay_asks_one_at_a_time_of_each_l
         await computer.until(
             lambda told: _events(told, "sign_in_event", session="s1", event="signed_in")
         )
-        assert listed.is_set()
+        await asyncio.wait_for(listed.wait(), timeout=5)
         await computer.until(
             lambda told: _events(told, "sign_in_event", session="s3", event="prompt")
         )
