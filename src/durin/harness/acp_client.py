@@ -20,16 +20,15 @@ where the agent takes a title (``session/set_title``), so that the agent asks it
 its own with the session's first message in it; sets the session's model, ``--model`` less its
 harness's word, its effort and its mode (``--mode``: a lab's, the one whose approvals and sandbox
 are off; a single-shot session's, the one in which it asks before it acts) among the session's
-options: as it opens the session, where the agent takes them so (ACP's session options,
-``session/options``), else once it is open (``session/set_config_option``), or the model by
-``session/set_model`` and the mode by ``session/set_mode`` where only those are offered, failing the
-turn in the agent's words where it refuses one; a lab's mode only where its agent offers it, which
-otherwise runs in its own, every permission it asks granted all the same; sends the message
-(``session/prompt``); and grants every permission the agent asks
-(``session/request_permission``), always where it may, as a lab's own sandbox is off and its wall is
-the room on our machines and its person's computer elsewhere, or, with ``--refuse``, a single-shot
-session's, refuses every one, so that no tool it asks for runs. A turn whose agent ended it as
-answered, its error said as its model's last words, failed with them: where they are those
+options once open (``session/set_config_option``, or ``session/set_model`` and ``session/set_mode``
+where only those are offered), checking what the agent says it holds before every prompt
+(``settle``), and failing the turn in its words where it refuses one. It sets a lab's mode only
+where its agent offers it. It sends the message (``session/prompt``) and grants every permission
+the agent asks (``session/request_permission``), always where it may, as a lab's own sandbox is off
+and its wall is the room on our machines and its person's computer elsewhere, or, with ``--refuse``,
+a single-shot session's, refuses every one, so that no tool it asks for runs.
+A turn whose agent ended it as answered, its error said as its model's last words, failed with
+them: where they are those
 ``--fails`` names, or where, once the message was sent, it sent the update ``--failing`` names
 (codex-acp's session info that its thread failed, which it sends before every error of Codex's).
 An agent that ended before it answered fails the turn with the end of what it printed on its stderr,
@@ -37,10 +36,11 @@ which goes on to this process's.
 
 Each message of the turn but such a replay is one line of the session's record,
 ``FOLDER/<session id>.jsonl``, beside the client's own lines (the agent it reached, the folder, the
-model and effort it set, how the turn ended or why it failed). On stdout, which its session keeps
-as ``events.jsonl``, it says the session it ran and how the turn ended. It exits 0 when the agent
-answered the message, and 1 when it refused it, failed, ended its turn on a call the client
-refused, or ended before it answered. In a lab's room it runs on the base of this process's
+settings asked for and held, any change during the turn, how it ended or why it failed). On
+stdout, which its session keeps as ``events.jsonl``, it names the session once settled and says how
+the turn ended. It exits 0 when the agent answered the message, and 1 when it refused it,
+failed, ended its turn on a call the client refused, or ended before it answered.
+In a lab's room it runs on the base of this process's
 Python, which holds none of its environment's packages, so it imports the standard library alone,
 as ``lab_cli`` does.
 """
@@ -60,7 +60,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 # The protocol this client speaks.
 PROTOCOL = 1
@@ -71,14 +71,16 @@ _ENDING_SECONDS = 5
 _SAID = 400
 # The session options that hold a session's model, its effort and its mode: by their category,
 # else, for an agent that names no category, by their id.
-_MODEL = ("model", ("model",))
-_EFFORT = ("thought_level", ("effort", "reasoning_effort", "thought_level"))
-_MODE = ("mode", ("mode",))
+_KINDS = {
+    "model": ("model", ("model",)),
+    "effort": ("thought_level", ("effort", "reasoning_effort", "thought_level")),
+    "mode": ("mode", ("mode",)),
+}
 # The list a session offers a model or a mode in apart from its options (ACP's older ``models`` and
 # ``modes``): its key and its entries', an entry's id, the current one's, and the method that sets
 # one with its parameter.
 _LISTED = {
-    _MODEL: (
+    "model": (
         "models",
         "availableModels",
         "modelId",
@@ -86,7 +88,7 @@ _LISTED = {
         "session/set_model",
         "modelId",
     ),
-    _MODE: ("modes", "availableModes", "id", "currentModeId", "session/set_mode", "modeId"),
+    "mode": ("modes", "availableModes", "id", "currentModeId", "session/set_mode", "modeId"),
 }
 # The updates that are a session's history, which a replay of it repeats; any other says where the
 # session stands now (its context, its modes).
@@ -174,6 +176,7 @@ class _Connection:
         # sent (``watch``), and whether it has said it since.
         self.failing: Mapping[str, Any] | None = None
         self.failed = False
+        self.settings: dict[str, Any] | None = None
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
         self.waiting: dict[int, queue.SimpleQueue[Mapping[str, Any] | None]] = {}
@@ -274,14 +277,42 @@ class _Connection:
         for answer in list(self.waiting.values()):
             answer.put(None)
 
-    def watch(self, failing: Mapping[str, Any] | None) -> None:
-        """From now on, note an update that holds ``failing``: the turn's message is being sent,
-        and an update it gives as it goes on with a session (codex-acp's of a thread that failed
-        before) is of no turn of this one's."""
-        self.failing = failing
+    def watch(
+        self,
+        failing: Mapping[str, Any] | None,
+        word: str,
+        asked: Mapping[str, str | None],
+        settings: dict[str, Any],
+    ) -> None:
+        """Keep what the session holds. Only now do its updates say what changes in this
+        turn, or that it failed (``failing``), as a replay or a setting of ours may say too."""
+        self.failing, self.word = failing, word
+        self._note(_held(settings), asked)
+        self.settings = settings
+
+    def _note(self, held: dict, asked: Mapping[str, str | None] | None = None) -> None:
+        def named(what):
+            return (asked or {}).get(what) or (held[what] and held[what][0])
+
+        model = named("model")
+        self.keep(
+            {
+                "from": "durin",
+                "model": None if model is None else f"{self.word}{model}",
+                "effort": named("effort"),
+                **({"asked": asked} if asked is not None else {}),
+                "held": held,
+            }
+        )
 
     def _heard(self, params: Mapping[str, Any]) -> None:
         update = params.get("update") or {}
+        if self.settings is not None and update.get("sessionUpdate") == "config_option_update":
+            before = _held(self.settings)
+            self.settings["configOptions"] = update.get("configOptions")
+            held = _held(self.settings)
+            if held != before:
+                self._note(held)
         content = update.get("content") or {}
         if update.get("sessionUpdate") == "agent_message_chunk" and content.get("type") == "text":
             self.said = str(content.get("text") or "")
@@ -355,67 +386,106 @@ def _option(options: Sequence[Mapping[str, Any]], kind: tuple[str, tuple[str, ..
     )
 
 
-def _offers(choices: Sequence[tuple[str, str | None]], wanted: str) -> bool:
-    """Whether ``choices`` hold the value ``wanted`` names (``_chosen``)."""
-    return _chosen(choices, wanted) in (value for value, _ in choices)
+class _Setting(NamedTuple):
+    config: str | None
+    choices: list[tuple[str, str | None]]
+    value: str | None
+
+    @property
+    def held(self):
+        return None if self.value is None else [self.value, dict(self.choices).get(self.value)]
 
 
-def _set(
+def _setting(said: Mapping[str, Any], what: str) -> _Setting:
+    """One of the session's options, else its older list where only that offers it."""
+    option = _option(said.get("configOptions") or (), _KINDS[what])
+    if option is not None:
+        return _Setting(option["id"], _choices(option), option.get("currentValue"))
+    if what in _LISTED:
+        key, entries, identity, current, _, _ = _LISTED[what]
+        if listed := said.get(key):
+            choices = [(each[identity], each.get("name")) for each in listed.get(entries) or ()]
+            return _Setting(None, choices, listed.get(current))
+    return _Setting(None, [], None)
+
+
+def _held(said: Mapping[str, Any]) -> dict:
+    return {what: _setting(said, what).held for what in _KINDS}
+
+
+def _saved(path: Path, asked: Mapping[str, str | None]) -> dict:
+    """What the last turn settled on, unless the seat has switched since."""
+    last = {}
+    with path.open("rb") as record:
+        for line in record:
+            if b'"asked"' in line:
+                row = json.loads(line)
+                if row.get("from") == "durin" and "asked" in row:
+                    last = row
+    return last["held"] if last.get("asked") == asked else {}
+
+
+def settle(
     connection: _Connection,
     session: str,
     opened: Mapping[str, Any],
-    kind: tuple[str, tuple[str, ...]],
-    wanted: str | None,
-    what: str,
-    needed: bool = True,
-) -> str | None:
-    """Set the session's ``what`` (its model, its effort, its mode) to ``wanted``, among its
-    options, else by its own list's method where only that offers it (``_LISTED``). It returns
-    ``wanted``, unless the agent's answer to ``session/set_config_option`` says that the option
-    then holds a value other than the one sent (``_chosen``): then it returns that value, so that
-    what is recorded is what the session runs. Where nothing was set, it returns the value the
-    session already holds, None where it names none. The agent says whether it takes a value, which
-    may be one it lists under another name (Claude Code's `opus` for `claude-opus-5-5`); one it
-    refuses fails the turn in its words, beside those it offers. One not ``needed`` is set only
-    where it is offered, the session's own held otherwise: a lab's mode, whose every permission is
-    granted whatever mode asks it."""
-    option = _option(list(opened.get("configOptions") or ()), kind)
-    key, entries, identity, current, method, parameter = _LISTED.get(kind, ("",) * 6)
-    listed = opened.get(key) if key else None
-    if option is not None:
-        choices, now = _choices(option), option.get("currentValue")
-    elif listed:
-        choices = [(each[identity], each.get("name")) for each in listed.get(entries) or ()]
-        now = listed.get(current)
-    else:
-        choices, now = None, None
-    if wanted is None or (not needed and (choices is None or not _offers(choices, wanted))):
-        return now
-    if choices is None:
-        raise _Refused({"message": f"it offers no choice of {what}"})
-    value = _chosen(choices, wanted)
-    if option is not None:
-        method, params = "session/set_config_option", {"configId": option["id"], "value": value}
-    else:
-        params = {parameter: value}
-    offered = [name or value for value, name in choices]
-    try:
-        answer = connection.call(method, {"sessionId": session, **params})
-    except _Refused as refused:
-        said = f"{refused}; it offers the {what}s {', '.join(offered)}"
-        raise _Refused({**refused.error, "message": said}) from None
-    # ACP's answer to `session/set_config_option` gives each option's current value; its answers
-    # to `session/set_model` and `session/set_mode` give none.
-    if option is not None:
-        after = (
-            each
-            for each in answer.get("configOptions") or ()
-            if isinstance(each, Mapping) and each.get("id") == option["id"]
-        )
-        held = next(after, {}).get("currentValue")
-        if isinstance(held, str) and held != value:
-            return held
-    return wanted
+    asked: Mapping[str, str | None],
+    saved: Mapping[str, Any] | None = None,
+    *,
+    asking: bool = False,
+) -> dict[str, Any]:
+    """The session as its agent says it stands before a prompt. Each answer replaces all
+    options. A lab's mode is set only where offered, a single-shot session's asking mode always.
+    The older lists give no answer to read back, so only a listed value can be set there."""
+    said = dict(opened)
+    saved = saved or {}
+    held = {}
+
+    def refused(what, why, error=None):
+        choices = _setting(said, what).choices
+        model = _setting(said, "model").held
+        where = f" for {model[1] or model[0]}" if model and what != "model" else ""
+        offers = f"it offers no choice of {what}{where}"
+        if choices:
+            names = ", ".join(name or value for value, name in choices)
+            offers = f"it offers the {what}s {names}{where}"
+        return _Refused({**(error or {}), "message": f"{why}; {offers}"})
+
+    for what in _KINDS:
+        wanted = asked.get(what)
+        setting = _setting(said, what)
+        before = held[what] = setting.held
+        if wanted is None or (before and before == saved.get(what)):
+            continue
+        value = _chosen(setting.choices, wanted)
+        listed = value in dict(setting.choices)
+        if value == setting.value or (what == "mode" and not asking and not listed):
+            continue
+        if setting.config is not None:
+            method = "session/set_config_option"
+            params = {"configId": setting.config, "value": value}
+        else:
+            if not listed:
+                raise refused(what, f"it does not list the {what} {wanted}")
+            key, _, _, current, method, parameter = _LISTED[what]
+            params = {parameter: value}
+        try:
+            answer = connection.call(method, {"sessionId": session, **params})
+        except _Refused as error:
+            raise refused(what, error.error.get("message") or str(error), error.error) from None
+        if setting.config is None:
+            said[key] = {**said[key], current: value}
+        else:
+            said["configOptions"] = answer.get("configOptions")
+        after = held[what] = _setting(said, what).held
+        if after is None or (after[0] != value and (listed or after == before)):
+            now = (after[1] or after[0]) if after else "none"
+            raise refused(what, f"asked for the {what} {wanted}, it holds {now}")
+    for what, now in _held(said).items():
+        if now != held[what]:
+            name = (now[1] or now[0]) if now else "none"
+            raise refused(what, f"another setting changed the {what} to {name}")
+    return said
 
 
 def _holds(given: Any, pattern: Any) -> bool:
@@ -483,13 +553,7 @@ def main(argv: Sequence[str]) -> int:
         capabilities = started.get("agentCapabilities") or {}
         sessions = capabilities.get("sessionCapabilities") or {}
         named = (args.model.removeprefix(args.word) or None) if args.model else None
-        # A lab's mode is set where its agent offers it, and a single-shot session's always: it is
-        # the one in which the agent asks before it acts, and so is refused (``--refuse``).
-        wanted = (
-            (_MODEL, named, "model", True),
-            (_EFFORT, args.effort, "effort", True),
-            (_MODE, args.mode, "mode", args.refuse),
-        )
+        asked = {"model": named, "effort": args.effort, "mode": args.mode}
         opening = {
             "cwd": cwd,
             "mcpServers": args.mcp,
@@ -509,22 +573,6 @@ def main(argv: Sequence[str]) -> int:
             }
         elif instructions and args.thread is None:
             message = f"{instructions}\n\n{message}"
-        given: dict[str, str] = {}
-        if sessions.get("options") is not None:
-            # An agent that takes a session's options as it opens one (ACP's session options) is
-            # given them then, so that a session it goes on with never opens on others first.
-            preview = connection.call(
-                "session/options",
-                {"cwd": cwd, **({"sessionId": args.thread} if args.thread else {})},
-            )
-            previewed = list(preview.get("configOptions") or ())
-            for kind, value, what, needed in wanted:
-                option = None if value is None else _option(previewed, kind)
-                if option is not None and (needed or _offers(_choices(option), value)):
-                    given[what] = value
-                    opening.setdefault("configOptions", []).append(
-                        {"configId": option["id"], "value": _chosen(_choices(option), value)}
-                    )
         if args.thread is None:
             opened = connection.call("session/new", opening)
             session = opened["sessionId"]
@@ -541,23 +589,12 @@ def main(argv: Sequence[str]) -> int:
             connection.replaying = True
             opened = connection.call(method, {**opening, "sessionId": session})
             connection.replaying = False
-        connection.named(args.record / f"{session}.jsonl")
+        path = args.record / f"{session}.jsonl"
+        connection.named(path)
+        saved = _saved(path, asked) if args.thread else None
+        settings = settle(connection, session, opened, asked, saved, asking=args.refuse)
+        connection.watch(args.failing, args.word, asked, settings)
         _say({"type": "thread", "id": session})
-        held = {
-            what: given[what]
-            if what in given
-            else _set(connection, session, opened, kind, value, what, needed)
-            for kind, value, what, needed in wanted
-        }
-        model, effort = held["model"], held["effort"]
-        connection.keep(
-            {
-                "from": "durin",
-                "model": None if model is None else f"{args.word}{model}",
-                "effort": effort,
-            }
-        )
-        connection.watch(args.failing)
         answer = connection.call(
             "session/prompt",
             {"sessionId": session, "prompt": [{"type": "text", "text": message}]},

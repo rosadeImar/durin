@@ -63,6 +63,8 @@ INSTRUCTIONS = "You are the scripted harness."
 SYSTEM_PROMPT = "SCRIPTED_SYSTEM_PROMPT"
 # The variable that has it take a session's resume, its history replayed as it does.
 RESUME = "SCRIPTED_RESUME"
+# A session's choices, and what it forgets, ignores or changes of them.
+SETTINGS = "SCRIPTED_SETTINGS"
 _TOOLS = [
     {
         "name": "shell",
@@ -88,6 +90,8 @@ class _Agent:
     def __init__(self, home: Path):
         self.home = home
         self.ids = 0
+        self.settings = json.loads(os.environ.get(SETTINGS, "{}"))
+        self.models = self.settings.get("models", MODELS)
         self.environment = {k: v for k, v in os.environ.items() if k not in (_URL, _KEY)}
         said = os.environ.get(SYSTEM_PROMPT, "override")
         self.modes = {"override": ("append", "override"), "append": ("append",), "none": ()}[said]
@@ -117,24 +121,31 @@ class _Agent:
         self.path(state["id"]).write_text(json.dumps(state), encoding="utf-8")
 
     def options(self, state: Mapping[str, Any]) -> list[dict[str, Any]]:
-        return [
+        names = self.settings.get("names", {})
+        options = [
             {
                 "id": "model",
                 "name": "Model",
                 "category": "model",
                 "type": "select",
                 "currentValue": state["model"],
-                "options": [{"value": model, "name": model} for model in MODELS],
-            },
-            {
-                "id": "effort",
-                "name": "Effort",
-                "category": "thought_level",
-                "type": "select",
-                "currentValue": state["effort"],
-                "options": [{"value": effort, "name": effort} for effort in MODELS[state["model"]]],
-            },
+                "options": [
+                    {"value": model, "name": names.get(model, model)} for model in self.models
+                ],
+            }
         ]
+        if efforts := self.models[state["model"]]:
+            options.append(
+                {
+                    "id": "effort",
+                    "name": "Effort",
+                    "category": "thought_level",
+                    "type": "select",
+                    "currentValue": state["effort"],
+                    "options": [{"value": effort, "name": effort} for effort in efforts],
+                }
+            )
+        return options
 
     def told(self, params: Mapping[str, Any]) -> list[str] | None:
         """The system prompt a client opens a session with, its mode and its text, None where it
@@ -174,6 +185,8 @@ class _Agent:
                 **({"systemPrompt": prompts} if self.modes else {}),
                 **({"resume": {}} if os.environ.get(RESUME) else {}),
             }
+            if self.settings.get("opening"):
+                sessions["options"] = {}
             return {
                 "protocolVersion": acp_client.PROTOCOL,
                 "agentCapabilities": {
@@ -183,9 +196,15 @@ class _Agent:
                 "agentInfo": {"name": "scripted", "version": "1"},
                 "authMethods": [],
             }
-        if method == "session/new":
-            effort = next(iter(MODELS.values()))[0]
-            state = {"id": str(uuid.uuid4()), "model": next(iter(MODELS)), "effort": effort}
+        if method in ("session/new", "session/options"):
+            model = next(iter(self.models))
+            state = {
+                "id": str(uuid.uuid4()),
+                "model": model,
+                "effort": next(iter(self.models[model]), None),
+            }
+            if method == "session/options":
+                return {"configOptions": self.options(state)}
             self.saved({**state, "cwd": params["cwd"], "system": self.told(params), "messages": []})
             return {"sessionId": state["id"], "configOptions": self.options(state)}
         state = json.loads(self.path(params["sessionId"]).read_text(encoding="utf-8"))
@@ -201,14 +220,36 @@ class _Agent:
                 kind = "user_message_chunk" if message["role"] == "user" else "agent_message_chunk"
                 for text in texts:
                     self.notify(state["id"], {"sessionUpdate": kind, "content": _text(text)})
+            if self.settings.get("forget"):
+                state["effort"] = self.models[state["model"]][0]
             told = self.told(params)
             self.saved({**state, "cwd": params["cwd"], **({"system": told} if told else {})})
             return {"configOptions": self.options(state)}
         if method == "session/set_config_option":
-            state[params["configId"]] = params["value"]
+            key, value = params["configId"], params["value"]
+            if key != self.settings.get("ignore"):
+                if key == "model":
+                    model = self.settings.get("aliases", {}).get(value, value)
+                    if model in self.models:
+                        state["model"] = model
+                        state["effort"] = next(iter(self.models[model]), None)
+                elif value in self.models[state["model"]]:
+                    state["effort"] = value
+                    if changed := self.settings.get("on_effort"):
+                        state["model"] = changed
             self.saved(state)
-            return {"configOptions": self.options(state)}
+            options = self.options(state)
+            self.notify(
+                state["id"], {"sessionUpdate": "config_option_update", "configOptions": options}
+            )
+            return {"configOptions": options}
         if method == "session/prompt":
+            if changed := self.settings.get("during"):
+                state["model"] = changed
+                self.notify(
+                    state["id"],
+                    {"sessionUpdate": "config_option_update", "configOptions": self.options(state)},
+                )
             told = "".join(block["text"] for block in params["prompt"] if "text" in block)
             return self.prompt(state, told)
         raise _Failed({"code": -32601, "message": f"no method {method}"})

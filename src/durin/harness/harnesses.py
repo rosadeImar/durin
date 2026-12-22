@@ -633,7 +633,7 @@ def _opened(connection: Any, said: Mapping[str, Any], folder: Path, held: Facts 
     """A session opened on ``connection``, whose harness answered ``said`` as it began, as a lab's
     is: with what it is opened with beside ACP's own (its facts' ``meta``: Claude Code's settings
     and servers kept out), and in its facts' ``mode`` where the session offers it, as a lab's turn
-    sets it (``acp_client._set``), so that a mode it refuses fails here as it would there."""
+    sets it (``acp_client.settle``), so that a mode it refuses fails here as it would there."""
     capabilities = said.get("agentCapabilities") or {}
     sessions = capabilities.get("sessionCapabilities") or {}
     if sessions.get("resume") is None and not capabilities.get("loadSession"):
@@ -648,8 +648,7 @@ def _opened(connection: Any, said: Mapping[str, Any], folder: Path, held: Facts 
         if connection.call("auth/status", {}).get("state") == "unauthenticated":
             return _answered(said, "it is not signed in", True)
     if held is not None and held.mode is not None:
-        session, mode = opened["sessionId"], acp_client._MODE
-        acp_client._set(connection, session, opened, mode, held.mode, "mode", needed=False)
+        acp_client.settle(connection, opened["sessionId"], opened, {"mode": held.mode})
     return dataclasses.replace(_answered(said, None), models=_models(opened))
 
 
@@ -667,12 +666,7 @@ def _answered(said: Mapping[str, Any], why: str | None, signed_out: bool = False
 
 def _models(opened: Mapping[str, Any]) -> tuple[str, ...]:
     """The models a session's options offer, each as a run may name it."""
-    option = acp_client._option(list(opened.get("configOptions") or ()), acp_client._MODEL)
-    if option is not None:
-        choices = acp_client._choices(option)
-    else:
-        listed = (opened.get("models") or {}).get("availableModels") or ()
-        choices = [(each["modelId"], each.get("name")) for each in listed]
+    choices = acp_client._setting(opened, "model").choices
     names = [value if _NAMED.fullmatch(value) else name for value, name in choices]
     kept = [name for name in names if name and len(name) <= MODEL_LENGTH and _NAMED.fullmatch(name)]
     return tuple(dict.fromkeys(kept))[:MODELS]
