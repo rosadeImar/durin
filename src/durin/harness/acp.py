@@ -293,6 +293,16 @@ def _usage(usage: Mapping[str, Any]) -> dict[str, int]:
     }
 
 
+def _named(held: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any]:
+    """The model and effort a session holds, by the harness's displayed names, and which of the
+    two its harness has ``moved`` from what the turn settled on."""
+    pairs = {what: held.get(what) for what in ("model", "effort")}
+    return {
+        **{what: pair and (pair[1] or pair[0]) for what, pair in pairs.items()},
+        "moved": [what for what, pair in pairs.items() if pair != settled.get(what)],
+    }
+
+
 def decode(records, *, source, state=None):
     """The one decoder of a session's record, from wherever its records were read: the common view
     every reader takes, with each record's place, and null for a fact ACP does not say (when a
@@ -429,17 +439,15 @@ def decode(records, *, source, state=None):
                 }
             if "model" in row or "effort" in row:
                 state["model"], state["effort"] = row.get("model"), row.get("effort")
+                held = row.get("held")
+                if "asked" in row:
+                    state["settled"] = held
                 yield {
                     **base,
                     "kind": "context",
                     "model": row.get("model"),
                     "effort": row.get("effort"),
-                    "held": {
-                        what: (pair[1] or pair[0]) if (pair := row["held"].get(what)) else None
-                        for what in ("model", "effort")
-                    }
-                    if row.get("held")
-                    else None,
+                    "held": held and _named(held, state["settled"]),
                     "context": {},
                 }
             if "error" in row:
