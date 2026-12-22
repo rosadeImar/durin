@@ -1129,6 +1129,7 @@ class _Bridge:
         # The session's masks, and its lab's clone, whose pushes it reads before they go.
         self.mask: mask.Mask | None = None
         self.git: Path | None = None
+        self.room: Callable[[], isolation.Fence | None] = lambda: None
         # A socket's path holds 108 characters at most.
         self.folder = Path(tempfile.mkdtemp(prefix="durin-bridge-", dir="/tmp"))
         self.path = self.folder / "socket"
@@ -1199,7 +1200,9 @@ class _Bridge:
         new = [after for _, after in updates if after.strip("0")]
         if not new:
             return None
-        git = ["git", "--no-replace-objects", "--git-dir", str(self.git)]
+        git = isolation.fenced(
+            ["git", "--no-replace-objects", "--git-dir", str(self.git)], self.room()
+        )
         try:
             held = _held(git, [*new, *(before for before, _ in updates if before.strip("0"))])
             if not set(new) <= held:
@@ -1481,7 +1484,7 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-async def _push_end(session: Session) -> None:
+async def _push_end(session: Session, room: isolation.Fence | None = None) -> None:
     """A lab's ``HEAD`` pushed as it ends to its own end in its island's repository,
     ``lab_cli.ENDS`` and its session's folder's name, its proposal id, through its clone's
     ``origin``, the session's socket (``git-remote-durin``): the tree the run keeps of a folder
@@ -1499,7 +1502,7 @@ async def _push_end(session: Session) -> None:
     ref = f"HEAD:{lab_cli.ENDS}{session.directory.name}"
     command = ["git", "--git-dir", str(git), "push", "--quiet", "--no-verify", "origin", ref]
     pushing = await asyncio.create_subprocess_exec(
-        *command,
+        *isolation.fenced(command, room),
         env={**ENVIRONMENT, "PATH": f"{configured}:{system_path(session.lab)}"},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -1923,6 +1926,7 @@ async def _serve(
                 await frames.send(then)
 
     if bridge is not None:
+        bridge.room = room
         bridge.before, bridge.mask, bridge.git = up, sender.mask, lab_git(session)
 
     # Set as a turn starts, so that what its program first writes goes up after ``TURN_SECONDS``.
@@ -2014,7 +2018,7 @@ async def _serve(
         if runs is not None:
             await runs.close()
         if session.lab is not None and session.lab.socket is not None and not stopped:
-            await _push_end(session)
+            await _push_end(session, room())
         frame = {"kind": "ended", **ended}
         if isinstance(frame.get("error"), str):
             frame["error"] = sender.mask.text(frame["error"], "ended")

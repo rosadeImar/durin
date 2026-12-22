@@ -72,6 +72,7 @@ from typing import Any, Protocol
 
 from durin import _json as json
 from durin.session import mask as masks
+from durin.session.clone import ENVIRONMENT
 from durin.session.frames import decoded, encoded
 from durin.session.isolation import (
     FIRST,
@@ -706,12 +707,26 @@ class Runs:
         (objects / "info").mkdir(parents=True)
         clone = self.clone / ".git" / "objects"
         (objects / "info" / "alternates").write_text(f"{clone}\n", encoding="utf-8")
-        for tree in frame.get("trees") or ():
+        if not frame.get("trees"):
+            return None
+        room = self.fence() if self.fence else None
+        if room:
+            room = replace(room, writable=(*room.writable, objects))
+        git = [
+            "git",
+            "--git-dir",
+            str(self.clone / ".git"),
+            "hash-object",
+            "-t",
+            "tree",
+            "-w",
+            "--stdin",
+        ]
+        for tree in frame["trees"]:
             made = subprocess.run(
-                ["git", "--git-dir", str(self.clone / ".git"), "hash-object", "-t", "tree"]
-                + ["-w", "--stdin"],
+                fenced(git, room),
                 input=decoded(tree["data"]),
-                env={**os.environ, "GIT_OBJECT_DIRECTORY": str(objects)},
+                env={**ENVIRONMENT, "GIT_OBJECT_DIRECTORY": str(objects)},
                 capture_output=True,
                 check=True,
             )
