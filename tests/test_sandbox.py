@@ -321,7 +321,16 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
     (root / "written/reply").write_text("shared")
     cached = cache.path("a" * 64)
     cached.write_text("private")
-    lab = Lab(Network.of("off"), (root, agent.parent, agent / "link"), {}, 100, 2**30, walled=False)
+    (agent / "compute").mkdir()
+    (agent / "compute/result").write_text("finished")
+    lab = Lab(
+        Network.of("off"),
+        (root, agent.parent, agent / "link", agent / "compute"),
+        {},
+        100,
+        2**30,
+        walled=False,
+    )
     session = Session(agent, None, None, "try", lab=lab, harness="codex")
     login = logins.folder("codex") / "auth.json"
     login.parent.mkdir(parents=True)
@@ -343,6 +352,7 @@ agent, root, cached, login, account = map(Path, sys.argv[1:])
 assert Path(sys.prefix).resolve() == (agent / "python").resolve(), sys.prefix
 (agent / "lab" / "work").touch()
 assert (root / "written/reply").read_text() == "shared"
+assert (agent / "compute/result").read_text() == "finished"
 for path in (root / ".grader", root / ".grader/grading.py", agent / "link/grading.py",
              cached, agent.parent / "two", agent / "own", agent / "lab/link", account / "auth"):
     try:

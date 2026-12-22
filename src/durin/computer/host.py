@@ -873,7 +873,14 @@ def _fence(
         scratch = session.directory / "scratch"
         scratch.mkdir(mode=0o700, exist_ok=True)
         writable = within((session.directory / "lab", scratch))
-        written += within((lab_cli.config(session.directory), session.directory / "python"))
+        # The task interpreter and the files `result` brings back from a finished job.
+        written += within(
+            (
+                lab_cli.config(session.directory),
+                session.directory / "python",
+                *(p for p in lab.readable if p.name == "compute"),
+            )
+        )
     # Each installed image, set of libraries or toolchain has its own content-addressed
     # folder. No agent needs the files/ tree from which the host laid them.
     installed = set()
