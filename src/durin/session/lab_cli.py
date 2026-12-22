@@ -44,8 +44,8 @@ so that the run's store holds it. With ``--at``, the commit is one of the lab's 
 its folder, pushed as it is, or with ``--with`` a commit on it whose tree is its own with each path
 over it as the folder holds it, staged in an index of its own: a job is a run of a commit, and the
 folder is one way to make that commit. It names each link of the commit whose job will lack what it
-leads to here (``_outside``). The command and its reason (``--why``, required where the listing
-asks for it) go in the request alone. It names that commit, the folder the command was typed in
+leads to here (``_outside``). The request carries the command and, where the listing names
+``why``, the reason given with ``--why``. It names the commit, the folder the command was typed in
 from the lab's folder and its shell's variables but the room's own (``_variables``). Its session
 asks on the same connection for the bytes of each large file the run holds nowhere, which it sends
 only where the folder's file holds the bytes the commit's pointer names (``_sent``). Accepted, it
@@ -398,10 +398,7 @@ def _replied(settings: Mapping[str, Any], verb: str, reply: Mapping[str, Any]) -
 
 
 # The usage of the work verb, which the tool builds itself rather than from its schema.
-WORK_USAGE = (
-    "work [--why WHY] [--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] "
-    "-- COMMAND"
-)
+WORK_USAGE = "work [--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND"
 _SIZES = {"": 1, "K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40}
 
 
@@ -420,13 +417,21 @@ def _work_parser(tool: Mapping[str, Any]):
     import argparse
 
     schema = tool.get("inputSchema", {})
-    required = "why" in schema.get("required", ())
-    why = schema.get("properties", {}).get("why", {}).get("description") or "Why run this command?"
-    why += ' For example, work --why "Check whether the smaller cache saves memory" -- ./bench'
-    usage = WORK_USAGE.replace("[--why WHY]", "--why WHY") if required else WORK_USAGE
-    command = _command("work", tool.get("description"), {"--why": why}, usage)
+    properties = schema.get("properties", {})
+    listed = "why" in properties
+    required = listed and "why" in schema.get("required", ())
+    usage, why = WORK_USAGE, argparse.SUPPRESS
+    if listed:
+        flag = "--why WHY" if required else "[--why WHY]"
+        usage = WORK_USAGE.replace("work", f"work {flag}", 1)
+        why = properties["why"].get("description") or "Why run this command?"
+        why += ' For example, work --why "Check whether the smaller cache saves memory" -- ./bench'
+    command = _command("work", tool.get("description"), {"--why": why} if listed else {}, usage)
 
-    def reason(text: str) -> str:
+    def reason(text: str) -> str | None:
+        if not listed:
+            # Older sessions refuse any field their listing does not name.
+            return None
         if required and not text.strip():
             raise argparse.ArgumentTypeError("the reason cannot be blank")
         return text
