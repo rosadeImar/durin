@@ -3,6 +3,20 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.14
+
+- **Codex agents try again after a rate limit or a temporary server error.** With recent
+  versions of `codex-acp`, an agent could rest on “Internal error” until you woke it. When
+  Codex explains a failed turn, you now see that explanation. A quota message mentioning
+  a rate limit no longer starts these retries.
+- **The record shows the command the agent typed.** Durin recognises `grade` again when
+  `codex-acp` reports the command through `bash`, `zsh` or `sh`. When the terminal sends the
+  acceptance line, Durin reads the grade’s request ID even with a Windows-style line ending.
+- **`work` keeps commands out of Git commit messages.** Where a run offers `--why`, an
+  agent can explain why it runs a command.
+- **If you’re updating from 2.6.9**, Antigravity also reports a failed turn and tries again
+  when Google refuses a request temporarily.
+
 ## 2.6.13
 
 - **`work` no longer puts commands in Git commit messages.** Where the run offers `--why`, an

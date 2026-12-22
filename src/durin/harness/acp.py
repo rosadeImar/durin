@@ -20,6 +20,7 @@ import shlex
 import shutil
 import sys
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -157,12 +158,14 @@ def failure(directory: Path) -> str | None:
 
 
 def refusal(directory: Path) -> str | None:
-    """The provider's momentary refusal that ended a session's last turn, a 429 or a 5xx where its
-    agent said its status, or None."""
+    """The provider's momentary refusal, by HTTP status or by name, or None."""
     last = _ending(directory)
-    if last is None or last["type"] != "error" or not isinstance(last.get("status"), int):
+    if last is None or last["type"] != "error":
         return None
-    return str(last["message"]) if last["status"] == 429 or last["status"] >= 500 else None
+    status = last.get("status")
+    if last.get("momentary") or (isinstance(status, int) and (status == 429 or status >= 500)):
+        return str(last["message"])
+    return None
 
 
 def rollouts(directory: Path) -> list[Path]:
@@ -222,23 +225,33 @@ def _texts(content: Any) -> list[str]:
     return []
 
 
-def _command(call: Mapping[str, Any]) -> str:
+def _command(call: Mapping[str, Any], wrapped: bool) -> str:
     """The command a shell call ran, as its agent gave it: its raw input's, else its title."""
     raw = call.get("rawInput")
     if isinstance(raw, Mapping):
         for key in ("command", "cmd"):
             value = raw.get(key)
             if isinstance(value, str):
+                if wrapped and key == "command" and call.get("name") == "exec_command":
+                    with suppress(ValueError):
+                        shell, flag, body = shlex.split(value)
+                        path = Path(shell)
+                        if (
+                            path.is_absolute()
+                            and path.name in ("bash", "zsh", "sh")
+                            and flag in ("-lc", "-c")
+                        ):
+                            return body
                 return value
             if isinstance(value, list) and all(isinstance(word, str) for word in value):
                 return shlex.join(value)
     return str(call.get("title") or "")
 
 
-def _typed(call: Mapping[str, Any]) -> str:
+def _typed(call: Mapping[str, Any], wrapped: bool) -> str:
     """What a call was given: a shell's command, else its raw input, else its title."""
     if call.get("kind") in SHELLS:
-        return _command(call)
+        return _command(call, wrapped)
     raw = call.get("rawInput")
     return json.dumps(raw) if raw is not None else str(call.get("title") or "")
 
@@ -339,13 +352,14 @@ def decode(records, *, source, state=None):
     def ended(call: Mapping[str, Any], base: Mapping[str, Any]):
         identity = call["toolCallId"]
         kind = call.get("kind") or "other"
+        typed = _typed(call, state.get("codex_shell", False))
         yield {
             **call["base"],
             "kind": "call",
             "call_id": identity,
             "name": kind,
             "namespace": None,
-            "arguments": _typed(call),
+            "arguments": typed,
         }
         if call.get("status") not in ("completed", "failed"):
             return
@@ -368,7 +382,7 @@ def decode(records, *, source, state=None):
             "completed_at_ms": _milliseconds(base["timestamp"]),
         }
         if kind in SHELLS:
-            command, code = _command(call), _exit(call)
+            command, code = typed, _exit(call)
             yield {
                 **timed,
                 "kind": "command",
@@ -428,6 +442,14 @@ def decode(records, *, source, state=None):
             if "cwd" in row:
                 state["cwd"] = row["cwd"]
                 agent = row.get("agent") or {}
+                # Earlier codex-acp records have the command as typed, even a literal bash -lc.
+                version = str(agent.get("version")).split(".")
+                state["codex_shell"] = (
+                    agent.get("name") == "@agentclientprotocol/codex-acp"
+                    and len(version) == 3
+                    and all(part.isdecimal() for part in version)
+                    and tuple(map(int, version)) >= (2, 16, 1)
+                )
                 yield {
                     **base,
                     "kind": "session",
