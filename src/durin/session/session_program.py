@@ -20,6 +20,7 @@ reads a file.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import getpass
 import os
 import re
@@ -787,6 +788,7 @@ async def turns(
     again: Message | None = None,
     wall: Sequence[str] | None = None,
     fence: Callable[[], Fence | None] | None = None,
+    tools: Callable | None = None,
     failover: Callable[[Session, str], Session | None] | None = None,
 ) -> Ended:
     """Run one session's turns to their end or its deadline, and say how they ended. Its texts are
@@ -879,9 +881,10 @@ async def turns(
         else:
             prompt = session.prompt
         try:
-            ended, outcome, unstarted = await _turn(
-                session, program, command, environment, prompt, report, cut, wall, fence
-            )
+            async with tools(session, environment) if tools else contextlib.nullcontext():
+                ended, outcome, unstarted = await _turn(
+                    session, program, command, environment, prompt, report, cut, wall, fence
+                )
         finally:
             if session.lab is not None:
                 _add_resources(directory, report, session.lab)

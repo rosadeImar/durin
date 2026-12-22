@@ -33,6 +33,7 @@ person's own login or one of its accounts.
 
 from __future__ import annotations
 
+import asyncio
 import codecs
 import contextlib
 import dataclasses
@@ -44,6 +45,7 @@ import os
 import platform
 import queue
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -151,6 +153,7 @@ class Facts:
     failing: Mapping[str, Any] | None = None
     limited: str | None = None
     quota: Mapping[str, Any] | None = None
+    room: Mapping[str, Any] | None = None
 
 
 @functools.cache
@@ -1575,6 +1578,58 @@ def _logins(harness: Harness, account: logins.Account | None) -> dict[Path, Path
         return logins.shown(account)
     named = login(harness)
     return {} if named is None else logins.places(harness.word, named)
+
+
+@contextlib.asynccontextmanager
+async def tools(
+    harness: Harness,
+    environment: dict[str, str],
+    work: Path,
+    scratch: Path,
+    room: isolation.Fence,
+    shell: dict[str, str],
+):
+    """One turn's commands, launched by the host with only the lab's environment."""
+    held = harness.facts
+    assert held and held.room and held.own
+    own = held.own["variable"]
+    for key in held.room["keys"]:
+        shell.pop(key, None)
+    shell.update(dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(scratch)))
+    shell.pop("SHELL", None)
+    executable = environment[held.room["server"]]
+    token = secrets.token_urlsafe(32)
+    command = [
+        executable,
+        "exec-server",
+        "--listen",
+        "ws://127.0.0.1:0",
+        "--ws-auth",
+        "capability-token",
+        "--ws-token-sha256",
+        hashlib.sha256(token.encode()).hexdigest(),
+    ]
+    settings = Path(environment[own]) / "environments.toml"
+    process = await isolation.launch_async(
+        isolation.fenced(command, room),
+        environment={**shell, own: str(scratch / ".codex")},
+        cwd=work,
+        tied=True,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        url = (await asyncio.wait_for(process.stdout.readline(), CHECK_SECONDS)).decode().strip()
+        if not re.fullmatch(r"ws://127[.]0[.]0[.]1:[0-9]+", url):
+            raise Refused("Codex could not start its command server in the agent's room")
+        settings.write_text(
+            'default = "agent"\ninclude_local = false\n[[environments]]\n'
+            f'id = "agent"\nurl = "{url}"\nauth_bearer_token = "{token}"\n'
+        )
+        yield
+    finally:
+        settings.unlink(missing_ok=True)
+        await isolation.stop_async(process, process.pid)
 
 
 def start(

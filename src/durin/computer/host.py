@@ -1866,6 +1866,20 @@ async def _serve(
     def room() -> isolation.Fence | None:
         return _fence(_seated(session, row), root, store, agent=True)
 
+    def tools(now: Session, environment: dict[str, str]):
+        bound = room()
+        harness = harnesses.named(now.harness) if bound is not None else None
+        if not harness or not harness.facts or not harness.facts.room:
+            return contextlib.nullcontext()
+        return harnesses.tools(
+            harness,
+            environment,
+            (now.directory / "lab").resolve(),
+            now.directory / "scratch",
+            bound,
+            session_program.shell(now.lab, now.directory),
+        )
+
     def failover(now: Session, failed: str) -> Session | None:
         """The session on another row, where its turn on this one met its plan's limit and another
         can run it (``_Limits.failover``); None where not."""
@@ -2036,6 +2050,7 @@ async def _serve(
                 again=again,
                 wall=wall,
                 fence=fence,
+                tools=tools,
                 failover=failover if opened["wakes"] else None,
             )
         except Exception as error:

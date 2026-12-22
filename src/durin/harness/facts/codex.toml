@@ -19,6 +19,10 @@ limited = '(?i)hit your usage limit|usage_?limit_?(?:reached|exceeded)'
 # And before every error of Codex's it says that its thread failed (codex-acp 2.13.0 on Codex 0.172, which ends a 400, 403, 404,
 # 500 and 503 so in words `fails` does not name), so that its words fail the turn whatever they are. Both go once codex-acp
 # answers a failed prompt with an error.
+[room]
+server = "CODEX_PATH"
+keys = ["LLM_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY"]
+
 [failing]
 sessionUpdate = "session_info_update"
 _meta.codex.threadStatus.type = "systemError"
