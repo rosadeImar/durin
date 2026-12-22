@@ -3,6 +3,11 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.12
+
+- **`work` no longer puts commands in Git commit messages.** Where the run offers `--why`, an
+  agent can say why it runs a command.
+
 ## 2.6.11
 
 No change on your computer.
