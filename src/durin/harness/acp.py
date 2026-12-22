@@ -429,6 +429,12 @@ def decode(records, *, source, state=None):
                     "kind": "context",
                     "model": row.get("model"),
                     "effort": row.get("effort"),
+                    "held": {
+                        what: (pair[1] or pair[0]) if (pair := row["held"].get(what)) else None
+                        for what in ("model", "effort")
+                    }
+                    if row.get("held")
+                    else None,
                     "context": {},
                 }
             if "error" in row:
@@ -551,7 +557,8 @@ def read_evidence(directory: Path) -> dict[str, Any]:
         else None,
         "usage_models": sorted({model for model, _ in settings}) if responses else [],
         "observed_primary_model_settings": [
-            {"model": model, "reasoning_effort": effort} for model, effort in sorted(settings)
+            {"model": model, "reasoning_effort": effort}
+            for model, effort in sorted(settings, key=lambda pair: (pair[0], pair[1] or ""))
         ],
         "num_total_queries": None,
         "num_tool_calls": calls if files else None,

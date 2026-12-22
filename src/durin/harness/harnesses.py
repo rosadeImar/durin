@@ -505,16 +505,20 @@ Fenced = Callable[..., isolation.Fence | None]
 
 
 def check(
-    harness: Harness, fence: isolation.Fence | None = None, account: logins.Account | None = None
+    harness: Harness,
+    fence: isolation.Fence | None = None,
+    account: logins.Account | None = None,
+    *,
+    model: str | None = None,
+    effort: str | None = None,
 ) -> Checked:
     """Start ``harness`` in an empty folder and a home of its own, as a lab of it starts, within
     ``fence`` where given, so that it meets what a lab of it meets, on its person's login or its
-    ``account``, and open a session as a lab's is, with no model call: signed out where its person
-    lacks an entry its own folder links, saying what its facts say of that (``own``'s
-    ``lacking``), which its sign-in alone may not mend; and, signed out within a fence on its
-    person's login, saying where it is signed in outside it (``OUTSIDE``), its login being where
-    Durin keeps no copy of it."""
-    said, held = _started(harness, fence, account), harness.facts
+    ``account``, and open a session at the given model and effort with no model call. Where it is
+    signed out, say what its facts say of a missing login file (``own``'s ``lacking``), or whether
+    it is signed in outside the fence (``OUTSIDE``), its login where Durin keeps no copy of it."""
+    said = _started(harness, fence, account, model=adapter.unworded(model), effort=effort)
+    held = harness.facts
     if not said.signed_out:
         return said
     if account is None and held is not None and held.own is not None and "lacking" in held.own:
@@ -537,7 +541,10 @@ OUTSIDE = (
 
 
 def _started(
-    harness: Harness, fence: isolation.Fence | None = None, account: logins.Account | None = None
+    harness: Harness,
+    fence: isolation.Fence | None = None,
+    account: logins.Account | None = None,
+    **settings: str | None,
 ) -> Checked:
     """``harness`` started in an empty folder and a home of its own, as a lab of it starts, a
     session opened as a lab's is; on its person's login, its copies kept before it starts and
@@ -546,14 +553,17 @@ def _started(
     if named is not None:
         logins.keep(harness.word, named)
     try:
-        return _opening(harness, fence, account)
+        return _opening(harness, fence, account, **settings)
     finally:
         if named is not None:
             logins.keep(harness.word, named)
 
 
 def _opening(
-    harness: Harness, fence: isolation.Fence | None, account: logins.Account | None = None
+    harness: Harness,
+    fence: isolation.Fence | None,
+    account: logins.Account | None = None,
+    **settings: str | None,
 ) -> Checked:
     """``harness`` started in an empty folder and a home of its own, a session opened as a lab's
     is; and all it started gone before the folder goes. Fenced checks of one login take turns
@@ -578,7 +588,7 @@ def _opening(
             # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
             **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
             "HOME": str(own_home),
-            **_environment(harness, held, account, session=folder),
+            **_environment(harness, held, account, session=folder, **settings),
             **_own(harness, own, account),
         }
         try:
@@ -610,7 +620,7 @@ def _opening(
                     "initialize", acp_client.initialize(__version__, terminal_auth=True)
                 )
             )
-            return _opened(connection, said, empty, held)
+            return _opened(connection, said, empty, held, **settings)
         except acp_client._Refused as refused:
             return _answered(said, f"it refuses: {refused}", refused.error.get("code") == -32000)
         except acp_client._Ended:
@@ -629,11 +639,17 @@ def _opening(
                 isolation.end_group(group)
 
 
-def _opened(connection: Any, said: Mapping[str, Any], folder: Path, held: Facts | None) -> Checked:
+def _opened(
+    connection: Any,
+    said: Mapping[str, Any],
+    folder: Path,
+    held: Facts | None,
+    **settings: str | None,
+) -> Checked:
     """A session opened on ``connection``, whose harness answered ``said`` as it began, as a lab's
     is: with what it is opened with beside ACP's own (its facts' ``meta``: Claude Code's settings
     and servers kept out), and in its facts' ``mode`` where the session offers it, as a lab's turn
-    sets it (``acp_client._set``), so that a mode it refuses fails here as it would there."""
+    sets it (``acp_client.settle``), so that a mode it refuses fails here as it would there."""
     capabilities = said.get("agentCapabilities") or {}
     sessions = capabilities.get("sessionCapabilities") or {}
     if sessions.get("resume") is None and not capabilities.get("loadSession"):
@@ -647,9 +663,8 @@ def _opened(connection: Any, said: Mapping[str, Any], folder: Path, held: Facts 
     if (capabilities.get("auth") or {}).get("status") is not None:
         if connection.call("auth/status", {}).get("state") == "unauthenticated":
             return _answered(said, "it is not signed in", True)
-    if held is not None and held.mode is not None:
-        session, mode = opened["sessionId"], acp_client._MODE
-        acp_client._set(connection, session, opened, mode, held.mode, "mode", needed=False)
+    settings["mode"] = held.mode if held else None
+    acp_client.settle(connection, opened["sessionId"], opened, settings)
     return dataclasses.replace(_answered(said, None), models=_models(opened))
 
 
@@ -667,12 +682,7 @@ def _answered(said: Mapping[str, Any], why: str | None, signed_out: bool = False
 
 def _models(opened: Mapping[str, Any]) -> tuple[str, ...]:
     """The models a session's options offer, each as a run may name it."""
-    option = acp_client._option(list(opened.get("configOptions") or ()), acp_client._MODEL)
-    if option is not None:
-        choices = acp_client._choices(option)
-    else:
-        listed = (opened.get("models") or {}).get("availableModels") or ()
-        choices = [(each["modelId"], each.get("name")) for each in listed]
+    choices = acp_client._setting(opened, "model").choices
     names = [value if _NAMED.fullmatch(value) else name for value, name in choices]
     kept = [name for name in names if name and len(name) <= MODEL_LENGTH and _NAMED.fullmatch(name)]
     return tuple(dict.fromkeys(kept))[:MODELS]

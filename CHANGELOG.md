@@ -3,6 +3,14 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.9
+
+- **An agent checks its model and effort before each turn.** Some programs silently ignored a
+  setting or forgot it when an agent woke. Durin puts it back on waking. If the program cannot
+  take it, the agent rests before sending a prompt and tells you what the program offers.
+- **Your computer can try a model and effort before a run starts.** When Rosadelmar asks, it
+  opens a session on a ready login and reports any refusal without sending a prompt.
+
 ## 2.6.8
 
 - **Choose an agent in Terminal.** Run `rosadelmar computer harness add` to pick an installed

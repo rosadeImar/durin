@@ -113,6 +113,15 @@ agents share, which the host keeps in step with its person's (`durin.harness.log
 folder its person's own. A sandboxed check that finds it signed out, where it is signed in outside
 the sandbox, says that its login is where Durin keeps no copy of it.
 
+Before each prompt, and in a check that names a model or effort, `acp_client.settle` reads the
+session's model, effort and mode in that order. It sets what differs, taking all the options
+afresh from each answer, then reads all three again. An agent may take a name it does not list
+if it changes what it holds. Where the older list's method answers with nothing, only a listed
+value can be set. A lab's mode is set only where offered. A refusal ends the turn before its
+prompt. The record keeps what was asked and what the agent holds, each value with its displayed
+name. A change during a turn goes in the record too. The next turn restores what was settled,
+unless the person has switched settings.
+
 Each check starts in a fresh home and an empty working folder. Where the facts name a folder of
 the harness's own, sandboxed checks of one login take turns on one such folder under
 `~/.local/state/durin/checks`, so the harness can reuse what it prepares there. Each agent has its

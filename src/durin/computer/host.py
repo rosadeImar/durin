@@ -170,7 +170,7 @@ from websockets.exceptions import InvalidStatus
 from durin import __version__
 from durin import _json as json
 from durin.computer import awake, carriage, erofs, quota, resources, sandbox, setups
-from durin.harness import harnesses, logins
+from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar import git, links, release, site, update
 from durin.rosadelmar.relay import (
     CONTROL,
@@ -2048,7 +2048,7 @@ def _unshaped(said: Mapping[str, Any]) -> dict[str, Any]:
     """An event of ``_Control``'s with each text in it masked, as what leaves the computer is."""
     return {
         key: mask.masked(value.encode(), mask.SHAPES).decode()
-        if key in ("text", "why", "name") and isinstance(value, str)
+        if key in ("text", "why", "name", "model", "effort") and isinstance(value, str)
         else value
         for key, value in said.items()
     }
@@ -2074,6 +2074,8 @@ class _Control:
     (``durin.rosadelmar.relay.CONTROL``), each answered up it as it goes (``Computer.tell``), every
     text and why of it masked as what leaves the computer is (``durin.session.mask``):
 
+    - seats tried without a prompt (``try``), each distinct pair once on the first ready login
+      of its harness, at most four at a time across all requests;
     - a harness signed in with no person at its screen (``sign_in``: its ``session``, the
       harness's ``word``, the ``way`` and the ``account``, its own login's where null,
       ``add`` true only for a new named login), as
@@ -2098,6 +2100,7 @@ class _Control:
     ) -> None:
         self.computer, self.root, self.limits, self.relist = computer, root, limits, relist
         # What runs, by its sign-in's session, and by its turn's thread.
+        self._trying = asyncio.Semaphore(4)
         self.signing: dict[str, _Asked] = {}
         self.turns: dict[str, _Asked] = {}
         self._out: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -2119,6 +2122,7 @@ class _Control:
             return
         try:
             {
+                "try": self._try,
                 "sign_in": self._sign_in,
                 "sign_in_input": self._sign_in_input,
                 "sign_in_cancel": self._sign_in_cancel,
@@ -2155,6 +2159,47 @@ class _Control:
         task = asyncio.ensure_future(running)
         self._running.add(task)
         task.add_done_callback(self._running.discard)
+
+    def _try(self, asked: Mapping[str, Any]) -> None:
+        session, seats = asked.get("session"), asked.get("seats")
+        if not isinstance(session, str) or not session:
+            return
+        if not isinstance(seats, list) or len(seats) > setups.MOST:
+            return
+        pairs = set()
+        for seat in seats:
+            if not isinstance(seat, Mapping) or "effort" not in seat:
+                return
+            model, effort = seat.get("model"), seat["effort"]
+            if not isinstance(model, str) or not model:
+                return
+            if effort is not None and (not isinstance(effort, str) or not effort):
+                return
+            pairs.add((model, effort))
+        said = self._said("try_event", {"session": session})
+        rows = setups.offered(self.limits.rows) if self.limits else ()
+
+        def check(model, effort):
+            command = adapter.of(model).command
+            row = next((r for r in rows if r.harness == command and r.unready() is None), None)
+            harness = harnesses.named(command)
+            if row is None or harness is None:
+                return f"no ready setup for {command} here"
+            return sandbox.checked(harness, row.account, model=model, effort=effort).why
+
+        async def one(model, effort):
+            async with self._trying:
+                try:
+                    why = await isolation.run_unpooled(check, model, effort)
+                except Exception as error:  # noqa: BLE001 - one check's failure is its own
+                    why = f"{type(error).__name__}: {error}"
+                said({"model": model, "effort": effort, "why": why})
+
+        async def tried():
+            await asyncio.gather(*(one(model, effort) for model, effort in pairs))
+            said({"event": "done"})
+
+        self._started(tried())
 
     def _sign_in(self, asked: Mapping[str, Any]) -> None:
         session = asked.get("session")

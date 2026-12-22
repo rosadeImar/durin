@@ -27,7 +27,7 @@ from support import scripted_messages_server as messages
 
 from durin import cli
 from durin.computer import resources
-from durin.harness import acp_client, adapter, harnesses, logins
+from durin.harness import acp, acp_client, adapter, harnesses, logins
 from durin.session import isolation, session_program
 
 AGENTS = [
@@ -285,14 +285,15 @@ def test_the_doctor_opens_a_harness_as_its_labs_are_opened(scripted, tmp_path, m
 
 
 class _Spoken:
-    """A session's agent as a client speaks to it: each call kept, each answered with nothing."""
+    """A session's agent as a client speaks to it, each call kept."""
 
-    def __init__(self) -> None:
+    def __init__(self, answer=None) -> None:
         self.calls: list[tuple[str, dict]] = []
+        self.answer = answer or {}
 
     def call(self, method, params):
         self.calls.append((method, dict(params)))
-        return {}
+        return self.answer
 
 
 MODES = {
@@ -307,9 +308,8 @@ MODES = {
 def test_a_labs_mode_is_set_where_its_agent_offers_it_and_a_single_shots_always():
     """A lab's mode, the one whose approvals are off, is set where its agent offers it, among its
     options or in its older list of modes, and otherwise left as its agent's own, every permission
-    it asks being granted all the same (Antigravity 1.5.29 dropped the `yolo` our facts named); a
-    single-shot session's asking mode, without which a tool might run unasked, is always set, and
-    one its agent offers no choice of fails its turn."""
+    it asks being granted all the same. A single-shot session's asking mode, without which a tool
+    might run unasked, is always set, and one its agent offers no choice of fails its turn."""
     for opened, method, given in (
         ({"configOptions": [MODES]}, "session/set_config_option", {"configId": "mode"}),
         (
@@ -318,74 +318,157 @@ def test_a_labs_mode_is_set_where_its_agent_offers_it_and_a_single_shots_always(
             {},
         ),
     ):
-        spoken = _Spoken()
-        assert acp_client._set(spoken, "s", opened, acp_client._MODE, "auto", "mode", False) == (
-            "auto"
-        )
+        spoken = _Spoken({"configOptions": [{**MODES, "currentValue": "auto"}]} if given else {})
+        acp_client.settle(spoken, "s", opened, {"mode": "auto"})
         value = {"value": "auto"} if "configId" in given else {"modeId": "auto"}
         assert spoken.calls == [(method, {"sessionId": "s", **given, **value})]
         spoken = _Spoken()
-        assert acp_client._set(spoken, "s", opened, acp_client._MODE, "yolo", "mode", False) == (
-            "default"
-        )
+        acp_client.settle(spoken, "s", opened, {"mode": "yolo"})
         assert spoken.calls == []
-    assert acp_client._set(_Spoken(), "s", {}, acp_client._MODE, "yolo", "mode", False) is None
+    acp_client.settle(_Spoken(), "s", {}, {"mode": "yolo"})
     with pytest.raises(acp_client._Refused, match="offers no choice of mode"):
-        acp_client._set(_Spoken(), "s", {}, acp_client._MODE, "ask", "mode")
+        acp_client.settle(_Spoken(), "s", {}, {"mode": "ask"}, asking=True)
 
 
-class _Holding(_Spoken):
-    """An agent that answers each setting of an option with the options it then holds."""
-
-    def __init__(self, answer: dict) -> None:
-        super().__init__()
-        self.answer = answer
-
-    def call(self, method, params):
-        super().call(method, params)
-        return self.answer
+def test_an_older_list_cannot_confirm_a_model_it_does_not_offer():
+    spoken = _Spoken()
+    opened = {"models": {"currentModelId": "one", "availableModels": [{"modelId": "one"}]}}
+    with pytest.raises(acp_client._Refused, match="does not list the model two"):
+        acp_client.settle(spoken, "s", opened, {"model": "two"})
+    assert spoken.calls == []
 
 
-MODELS = {
-    "id": "model",
-    "category": "model",
-    "type": "select",
-    "currentValue": "default",
-    "options": [
-        {"value": "default", "name": "Default"},
-        {"value": "opus", "name": "claude-opus-5-5"},
-        {"value": "gpt-6"},
+@pytest.fixture
+def turn(scripted, tmp_path, monkeypatch):
+    """One real client process per turn, with its events and the session's record."""
+    with messages.ScriptedMessagesServer(lambda *_: [messages.text("Rested.")]) as server:
+        monkeypatch.setenv("SCRIPTED_URL", server.base_url)
+        monkeypatch.setenv(scripted_harness.RESUME, "1")
+
+        def run(model, effort=None, thread=None, **settings):
+            monkeypatch.setenv(scripted_harness.SETTINGS, json.dumps(settings))
+            record = tmp_path / "record"
+            ran = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(acp.CLIENT),
+                    "--record",
+                    str(record),
+                    "--word",
+                    "mine:",
+                    "--model",
+                    f"mine:{model}",
+                    *(("--effort", effort) if effort else ()),
+                    *(("--thread", thread) if thread else ()),
+                    "--",
+                    str(scripted),
+                ],
+                input="Go.",
+                text=True,
+                capture_output=True,
+            )
+            events = [json.loads(line) for line in ran.stdout.splitlines()]
+            assert events, ran.stderr
+            (path,) = record.glob("*.jsonl")
+            return events, [json.loads(line) for line in path.read_text().splitlines()]
+
+        yield run
+
+
+@pytest.mark.parametrize(
+    ("model", "settings", "why"),
+    [
+        ("one", {"opening": True}, "low"),
+        ("two", {"models": {"one": ["low"], "two": ["high"]}, "ignore": "model"}, "one"),
+        ("missing", {}, "one"),
+        ("one", {"ignore": "effort"}, "low"),
+        ("two", {"models": {"one": ["low"], "two": []}}, "no choice of effort for two"),
+        ("one", {"models": {"one": ["low", "high"], "two": ["high"]}, "on_effort": "two"}, "two"),
     ],
-}
+)
+def test_a_refused_first_turn_sends_no_prompt_and_leaves_no_thread(turn, model, settings, why):
+    events, rows = turn(model, "high" if not settings.get("opening") else "absent", **settings)
+    assert [event["type"] for event in events] == ["error"]
+    assert why in events[0]["message"]
+    assert all(row.get("message", {}).get("method") != "session/prompt" for row in rows)
 
 
-def _holds(value: str) -> dict:
-    return {"configOptions": [MODES, {**MODELS, "currentValue": value}]}
+def test_the_asked_model_offers_effort_and_forgets_it_on_resume(turn):
+    settings = {"models": {"one": [], "two": ["low", "high"]}, "names": {"two": "Second"}}
+    events, _ = turn("Second", "high", **settings)
+    assert events[-1]["type"] == "end"
+    events, rows = turn("Second", "high", events[0]["id"], forget=True, **settings)
+    assert events[-1]["type"] == "end"
+    notes = [row for row in rows if "held" in row]
+    assert [row["held"]["effort"][0] for row in notes] == ["high", "high"]
+    assert all(
+        row["model"] == "mine:Second" and row["held"]["model"] == ["two", "Second"] for row in notes
+    )
+    assert [
+        row["message"]["params"]["value"]
+        for row in rows
+        if row.get("message", {}).get("method") == "session/set_config_option"
+    ] == ["two", "high", "high"]
 
 
-def test_a_model_the_session_says_it_holds_in_place_of_the_one_sent_is_the_one_returned():
-    """An agent that takes a model without refusing it, and says it then holds another, runs a
-    session on that other model: what ``_set`` returns, and so what the record says, is the one it
-    holds."""
-    opened = {"configOptions": [MODES, MODELS]}
-    spoken = _Holding(_holds("default"))
-    assert acp_client._set(spoken, "s", opened, acp_client._MODEL, "gpt-6", "model") == "default"
-    assert spoken.calls == [
-        ("session/set_config_option", {"sessionId": "s", "configId": "model", "value": "gpt-6"})
+def test_a_name_the_agent_takes_is_known_until_its_displayed_name_moves(turn):
+    settings = {"models": {"one": [], "two": []}, "aliases": {"another": "two"}}
+    events, _ = turn("another", **settings)
+    thread = events[0]["id"]
+    events, rows = turn("another", thread=thread, **settings)
+    assert events[-1]["type"] == "end"
+    assert [row["model"] for row in rows if "asked" in row] == ["mine:another"] * 2
+    events, rows = turn("another", thread=thread, names={"two": "Changed"}, **settings)
+    assert events[-1]["type"] == "error" and "Changed" in events[-1]["message"]
+    assert sum(row.get("message", {}).get("method") == "session/prompt" for row in rows) == 2
+
+
+def test_a_change_during_a_turn_is_recorded_and_the_next_turn_restores_the_model(turn):
+    settings = {
+        "models": {"one": [], "two": []},
+        "names": {"two": "Second"},
+        "aliases": {"another": "two"},
+    }
+    events, _ = turn("another", during="one", **settings)
+    events, rows = turn("another", thread=events[0]["id"], **settings)
+    assert events[-1]["type"] == "end"
+    notes = [row for row in rows if "model" in row]
+    assert [(row["model"], "asked" in row) for row in notes] == [
+        ("mine:another", True),
+        ("mine:one", False),
+        ("mine:another", True),
+    ]
+    records = [
+        {"document": row, "start": i, "end": i + 1}
+        for i, row in enumerate([*rows, {"from": "durin", "model": "old"}])
+    ]
+    decoded = list(acp.decode(records, source="session"))
+    assert [each["held"] for each in decoded if each["kind"] == "context"] == [
+        {"model": "Second", "effort": None},
+        {"model": "one", "effort": None},
+        {"model": "Second", "effort": None},
+        None,
+    ]
+    assert [each["model"] for each in decoded if each["kind"] == "usage"] == [
+        "mine:one",
+        "mine:another",
     ]
 
 
-def test_a_model_held_as_sent_or_not_said_is_returned_as_it_was_asked():
-    """Where the agent says it holds the value sent, under a name of its own too (`opus`, asked as
-    `claude-opus-5-5`), or says nothing of what it holds, the model asked is the one returned."""
-    opened = {"configOptions": [MODES, MODELS]}
-    for answer, asked in (
-        (_holds("gpt-6"), "gpt-6"),
-        (_holds("opus"), "claude-opus-5-5"),
-        ({}, "gpt-6"),
-    ):
-        got = acp_client._set(_Holding(answer), "s", opened, acp_client._MODEL, asked, "model")
-        assert got == asked
+def test_evidence_keeps_a_models_effort_even_if_the_agent_stops_reporting_it(tmp_path):
+    record = tmp_path / acp.THREAD / "session.jsonl"
+    record.parent.mkdir(parents=True)
+    record.write_text(
+        "".join(
+            json.dumps({"from": "durin", "model": "mine:one", "effort": effort}) + "\n"
+            for effort in ("high", None)
+        )
+    )
+    assert acp.read_evidence(tmp_path)["observed_primary_model_settings"] == [
+        {"model": "mine:one", "reasoning_effort": None},
+        {"model": "mine:one", "reasoning_effort": "high"},
+    ]
 
 
 def test_a_working_login_keeps_the_methods_the_agent_offers_to_add_another(tmp_path):
@@ -393,7 +476,7 @@ def test_a_working_login_keeps_the_methods_the_agent_offers_to_add_another(tmp_p
         "agentCapabilities": {"loadSession": True},
         "authMethods": [{"id": "browser", "name": "Use your browser"}, {"id": "device"}],
     }
-    result = harnesses._opened(_Holding({"sessionId": "s"}), said, tmp_path, None)
+    result = harnesses._opened(_Spoken({"sessionId": "s"}), said, tmp_path, None)
     assert not result.signed_out and result.why is None
     assert result.sign_in == (("browser", "Use your browser"), ("device", "device"))
 
@@ -437,7 +520,7 @@ def test_one_signed_out_in_its_sandbox_but_in_outside_it_is_told_where_its_login
     out = harnesses.Checked("it is not signed in", signed_out=True)
     started = []
 
-    def opened(harness, fence=None, account=None):
+    def opened(harness, fence=None, account=None, **settings):
         started.append(fence)
         return out if fence is not None else harnesses.Checked(None)
 
@@ -449,7 +532,7 @@ def test_one_signed_out_in_its_sandbox_but_in_outside_it_is_told_where_its_login
     assert "signed in outside the sandbox" in said.why and "add mine --sign-in WAY" in said.why
     assert started == [fence, None]
     assert harnesses.check(mine, fence, logins.Account("work", Path("/w"))) == out
-    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None, account=None: out)
+    monkeypatch.setattr(harnesses, "_started", lambda *args, **settings: out)
     assert harnesses.check(mine, fence) == out
 
 
@@ -564,7 +647,7 @@ def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path
     is told only that it is signed out."""
     monkeypatch.setenv("HOME", str(tmp_path))
     out = harnesses.Checked("it refuses: Authentication required", signed_out=True)
-    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None, account=None: out)
+    monkeypatch.setattr(harnesses, "_started", lambda *args, **settings: out)
     codex = harnesses.Harness(
         "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
     )

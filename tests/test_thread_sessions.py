@@ -29,8 +29,8 @@ import pytest
 from support import scripted_harness
 from support import scripted_messages_server as messages
 
-from durin.computer import host, sandbox
-from durin.harness import harnesses
+from durin.computer import host, sandbox, setups
+from durin.harness import acp_client, harnesses
 from durin.session import isolation, mask, session_program, threads
 
 TOKEN = "sk-ant-api03-" + "A" * 20 + "B" * 20
@@ -391,6 +391,52 @@ def test_a_computer_runs_a_threads_turn_as_the_relay_asks_and_says_each_event_in
     }
 
 
+def test_a_computer_tries_each_seat_once_on_the_first_ready_login_without_a_prompt(
+    person, tmp_path, monkeypatch
+):
+    mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True, fence=_bare)
+    work = harnesses.add_account("mine", "work")
+    rows, _ = setups.persons(
+        [(mine, harnesses.Checked("signed out"))], {"mine": [(work, harnesses.Checked(None))]}
+    )
+    fenced = []
+    methods = []
+    call = acp_client._Connection.call
+
+    def spied(self, method, params):
+        methods.append(method)
+        return call(self, method, params)
+
+    def fence(harness, *, account):
+        fenced.append((harness.word, account))
+        return None
+
+    monkeypatch.setattr(sandbox, "fence", fence)
+    monkeypatch.setattr(acp_client._Connection, "call", spied)
+    good = {"model": "mine:one", "effort": "high"}
+    bad = {"model": "mine:one", "effort": TOKEN}
+    missing = {"model": "mine:absent", "effort": None}
+
+    async def scripted():
+        computer = _Told()
+        control = host._Control(computer, tmp_path, host._Limits(rows))
+        await control.take({"try": {"session": "s", "seats": [good, bad, good, missing]}})
+        await computer.until(
+            lambda told: told and told[-1].get("try_event", {}).get("event") == "done"
+        )
+        control.close()
+        return _events(computer.told, "try_event", session="s")
+
+    events = asyncio.run(scripted())
+    assert events.pop() == {"session": "s", "event": "done"}
+    assert len(events) == 3 and {"session": "s", **good, "why": None} in events
+    assert any("low, high" in (each["why"] or "") for each in events)
+    assert any("holds one" in (each["why"] or "") for each in events)
+    assert TOKEN not in str(events)
+    assert fenced == [("mine", work)] * 3
+    assert methods.count("session/new") == 3 and "session/prompt" not in methods
+
+
 def test_a_computer_signs_a_harness_in_as_the_relay_asks_one_at_a_time_of_each_login(
     tmp_path, monkeypatch
 ):
@@ -533,6 +579,13 @@ def test_a_control_message_a_computer_cannot_read_is_passed_over(tmp_path, capsy
         computer = _Told()
         control = host._Control(computer, tmp_path / "root")
         for said in (
+            {"try": {"session": "s", "seats": [{"model": "mine:one", "effort": []}]}},
+            {
+                "try": {
+                    "session": "s",
+                    "seats": [{"model": "mine:one", "effort": None}] * (setups.MOST + 1),
+                }
+            },
             {"thread_turn": "nope"},
             {"sign_in_input": {"session": ["s1"], "text": "x"}},
             {"thread_cancel": {"thread": {"a": 1}, "turn": "u1"}},

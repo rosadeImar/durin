@@ -51,7 +51,7 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
     frame, says it has seen and had what came, and lets the run go, each as its newest example
     says; and reads every example the relay says down it, the list of its runs, a run held and one
     refused, a pong, a frame and a receipt, passing none over. Asked what is no run's, a sign-in
-    and a thread's turn of a harness it does not have, with what follows each, its host answers
+    and a thread's turn and a seat to try on a harness it does not have, its host answers
     each as its newest example says (``host._Control``)."""
     monkeypatch.setattr(setups, "size", lambda: {"cores": 8, "memory_bytes": 17179869184})
     monkeypatch.setattr(setups.isolation, "can_grade", lambda: True)
@@ -126,15 +126,20 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
         async def handler(socket):
             for listed in down["listed"]:
                 await socket.send(_text(listed))
-            for kind in ("signin", "signininput", "signincancel", "threadturn", "threadcancel"):
+            for kind in (
+                "try",
+                "signin",
+                "signininput",
+                "signincancel",
+                "threadturn",
+                "threadcancel",
+            ):
                 for each in down[kind]:
                     await socket.send(_text(each))
             async for message in socket:
                 said = json.loads(message)
                 came.append(said)
-                if all(
-                    any(kind in one for one in came) for kind in ("sign_in_event", "thread_event")
-                ):
+                if all(up[kind] in came for kind in ("signinevent", "threadevent", "trydone")):
                     answered.set()
                 if said.get("hold") == RUN:
                     for held in down["held"]:
