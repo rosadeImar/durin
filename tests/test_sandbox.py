@@ -323,7 +323,12 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
     cached.write_text("private")
     lab = Lab(Network.of("off"), (root, agent.parent, agent / "link"), {}, 100, 2**30, walled=False)
     session = Session(agent, None, None, "try", lab=lab, harness="codex")
-    fence = host._fence(session, root, cache)
+    login = logins.folder("codex") / "auth.json"
+    login.parent.mkdir(parents=True)
+    login.write_text("dummy")
+    (agent / "own").write_text("private")
+    (agent / "lab/link").symlink_to(login)
+    fence = host._fence(session, root, cache, agent=True)
     assert fence is not None
     program = """
 import sys
@@ -332,12 +337,19 @@ agent, root, cached = map(Path, sys.argv[1:])
 (agent / "lab" / "work").touch()
 assert (root / "written/reply").read_text() == "shared"
 for path in (root / ".grader", root / ".grader/grading.py", agent / "link/grading.py",
-             cached, agent.parent / "two"):
+             cached, agent.parent / "two", agent / "own", agent / "lab/link"):
     try:
         list(path.iterdir()) if path.is_dir() else path.read_bytes()
     except PermissionError:
         continue
     raise AssertionError(f"agent reached {path}")
+(agent / "scratch/file").touch()
+try:
+    (agent / "lab/link").write_text("")
+except PermissionError:
+    pass
+else:
+    raise AssertionError("agent truncated the login")
 """
     command = [sys.executable, "-I", "-c", program, str(agent), str(root), str(cached)]
     done = subprocess.run(isolation.fenced(command, fence), capture_output=True)

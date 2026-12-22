@@ -845,7 +845,9 @@ def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | 
     return None
 
 
-def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None:
+def _fence(
+    session: Session, root: Path, store: Cache, *, agent: bool = False
+) -> isolation.Fence | None:
     """The agent's own session and checkout, its shared inputs and its task's installations.
     The run and the cache themselves are never grants, even through a link."""
     lab = session.lab
@@ -867,6 +869,11 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
 
     writable = within((session.directory, session.directory / "lab"))
     written = within((root / "written", *(p for p in lab.readable if p.name == "written")))
+    if agent:
+        scratch = session.directory / "scratch"
+        scratch.mkdir(mode=0o700, exist_ok=True)
+        writable = within((session.directory / "lab", scratch))
+        written += within((lab_cli.config(session.directory),))
     # Each installed image, set of libraries or toolchain has its own content-addressed
     # folder. No agent needs the files/ tree from which the host laid them.
     installed = set()
@@ -882,6 +889,7 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
         readable=(*written, *sorted(installed)),
         account=account,
         private=(run.parent, cache),
+        agent=agent,
     )
 
 
@@ -1855,6 +1863,9 @@ async def _serve(
         # On the login of the row it runs on now, which a failover moves.
         return _fence(_seated(session, row), root, store)
 
+    def room() -> isolation.Fence | None:
+        return _fence(_seated(session, row), root, store, agent=True)
+
     def failover(now: Session, failed: str) -> Session | None:
         """The session on another row, where its turn on this one met its plan's limit and another
         can run it (``_Limits.failover``); None where not."""
@@ -1875,7 +1886,7 @@ async def _serve(
     runs = (
         None
         if session.lab is None or session.lab.walled
-        else jobs.Runs(session, root, frames.send, sender.mask, store, fence)
+        else jobs.Runs(session, root, frames.send, sender.mask, store, room)
     )
     if runs is not None and not fresh:
         await runs.resume()

@@ -79,12 +79,12 @@ LINUX_WRITES = ("/dev", "/proc", "/tmp", "/var/tmp")
 # Landlock's system calls, whose numbers are fixed, and its rights, by their bits: to read (execute,
 # read a file, list a folder) and to change (write a file; remove, make, and move a file between
 # folders, the second version's; truncate one, the third's), of which a rule on a file that is no
-# folder grants a file's alone; and the least version a fence takes, which moves files at all.
+# folder grants a file's alone; and the least version a fence takes, which restricts truncation too.
 LANDLOCK_CREATE_RULESET, LANDLOCK_ADD_RULE, LANDLOCK_RESTRICT_SELF = 444, 445, 446
 PR_SET_NO_NEW_PRIVS, LANDLOCK_RULE_PATH_BENEATH, LANDLOCK_CREATE_RULESET_VERSION = 38, 1, 1
 READS, CHANGES, OF_A_FILE = 0x000D, 0x7FF2, 0x4007
 KNOWN = {1: 0x1FFF, 2: 0x3FFF}
-LANDLOCK_LEAST = 2
+LANDLOCK_LEAST = 3
 # Landlock 4 and later can refuse both binding and connecting TCP ports.
 TCP = (1 << 0) | (1 << 1)
 # A grading room reads its interpreter and its inputs, plus system programs and their loaders.

@@ -60,6 +60,7 @@ def fence(
     readable: Sequence[Path] = (),
     account: logins.Account | None = None,
     private: tuple[Path, ...] = (),
+    agent: bool = False,
 ) -> isolation.Fence | None:
     """The fence an agent of ``harness`` runs in here, on its person's login or its ``account``,
     writing ``writable`` and reading ``readable`` beside what every agent of it reaches on that
@@ -68,6 +69,16 @@ def fence(
     if not on() or reached is None or _unmade() is not None:
         return None
     reaches, login = reached
+    if agent:
+        # Even an explicit read grant cannot reopen a login or an account outside the home.
+        private = (
+            *private,
+            logins.ROOT.expanduser(),
+            harnesses.FOLDERS.expanduser(),
+            *(Path(path).expanduser() for path in harnesses.login(harness) or ()),
+            *(a.folder for a in harnesses.accounts(harness)),
+        )
+        login = ()
     # An installation, a PATH entry or a personal grant above a run or the cache must not
     # reopen either. Only the host names paths inside them.
     roots = {path.resolve() for path in private}
