@@ -38,15 +38,23 @@ GRADE = {
     },
 }
 DONE = {"request_id": "r-1", "state": "done", "correct": True}
-WORK = {"name": "work", "staging": {"leave_out": [], "over": 1024}}
+WORK = {
+    "name": "work",
+    "staging": {"leave_out": [], "over": 1024},
+    "inputSchema": {"properties": {"command": {"type": "string"}}, "additionalProperties": False},
+}
 WHY = "What do you expect to learn?"
-WITH_WHY = {
+OPTIONAL_WHY = {
     **WORK,
     "inputSchema": {
-        "properties": {"why": {"type": "string", "description": WHY}},
-        "required": ["why"],
+        **WORK["inputSchema"],
+        "properties": {
+            **WORK["inputSchema"]["properties"],
+            "why": {"type": "string", "description": WHY},
+        },
     },
 }
+WITH_WHY = {**WORK, "inputSchema": {**OPTIONAL_WHY["inputSchema"], "required": ["why"]}}
 
 
 class Screen(io.StringIO):
@@ -100,7 +108,8 @@ def session(
     [
         (WORK, [], None),
         (WORK, ["--with", "extra", "--detach"], "Compare the two sizes"),
-        (WITH_WHY, ["--at", "HEAD"], "Repeat the first measurement"),
+        (OPTIONAL_WHY, ["--at", "HEAD"], "Repeat the first measurement"),
+        (OPTIONAL_WHY, [], None),
         (WITH_WHY, ["--at", "HEAD", "--with", "extra", "--detach"], "Measure the larger input"),
     ],
 )
@@ -134,7 +143,7 @@ def test_work_sends_the_command_and_reason_only_to_its_session(
         assert lab_cli.work(settings, tool, [*flags, *reason, "--", *words]) == 0
     [(request, _, _)] = heard
     assert request["command"] == line
-    if why is None:
+    if tool is WORK or why is None:
         assert "why" not in request
     else:
         assert request["why"] == why
@@ -145,6 +154,21 @@ def test_work_sends_the_command_and_reason_only_to_its_session(
         assert message == "Original"
     else:
         assert message == "Work snapshot"
+
+
+@pytest.mark.parametrize(
+    ("tool", "usage"),
+    [(WORK, None), (OPTIONAL_WHY, "work [--why WHY]"), (WITH_WHY, "work --why WHY")],
+)
+def test_work_advertises_a_reason_only_where_the_listing_names_it(tool, usage, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        lab_cli.work({}, tool, ["--help"])
+    assert stopped.value.code == 0
+    help_text = capsys.readouterr().out
+    if usage is None:
+        assert "--why" not in help_text
+    else:
+        assert usage in help_text and WHY in help_text
 
 
 @pytest.mark.parametrize("flags", [[], ["--why"], ["--why", ""], ["--why", " \t "]])
