@@ -27,6 +27,7 @@ the next."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import queue
 import re
@@ -211,6 +212,7 @@ def run(
     emit: Callable[[dict[str, Any]], None],
     cancel: threading.Event | None = None,
     fence: Fenced | None = None,
+    tools: Callable | None = None,
     account: str | None = None,
     failover: Callable[[str | None, str], Moved | None] | None = None,
 ) -> None:
@@ -233,7 +235,7 @@ def run(
     session = turn.session_id if _held(record, turn.session_id) else None
     on = account
     for _ in range(STARTS):
-        ran = _once(turn, harness, directory, work, record, session, on, fence, said, cancel)
+        ran = _once(turn, harness, directory, work, record, session, on, fence, said, cancel, tools)
         if ran.cancelled:
             said.error(CANCELLED, ran.session or session)
             return
@@ -283,6 +285,7 @@ def _once(
     fence: Fenced | None,
     said: _Said,
     cancel: threading.Event | None,
+    tools: Callable | None,
 ) -> _Ran:
     """One start of ``turn``'s harness, going on with ``session`` where given, on the account
     ``on``, to its end or until ``cancel`` is set."""
@@ -314,6 +317,24 @@ def _once(
         # Its person's Git settings (a signing key, a helper) are none of its commits'.
         "GIT_CONFIG_GLOBAL": os.devnull,
     }
+
+    def run():
+        return _prompt(
+            turn, directory, work, record, session, said, cancel, command, environment, reach
+        )
+
+    if not tools or not reach or not harness.facts or not harness.facts.room:
+        return run()
+
+    async def served():
+        async with tools(harness, login, directory, work, environment):
+            return await asyncio.to_thread(run)
+
+    return asyncio.run(served())
+
+
+def _prompt(turn, directory, work, record, session, said, cancel, command, environment, reach):
+    ran = _Ran()
     before = {} if session is None else {session: _size(record / f"{session}.jsonl")}
     errors = directory / "stderr.log"
     printed = _size(errors)

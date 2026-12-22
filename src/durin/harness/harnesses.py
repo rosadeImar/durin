@@ -1588,6 +1588,7 @@ async def tools(
     scratch: Path,
     room: isolation.Fence,
     shell: dict[str, str],
+    prefix: Callable | None = None,
 ):
     """One turn's commands, launched by the host with only the lab's environment."""
     held = harness.facts
@@ -1597,6 +1598,16 @@ async def tools(
         shell.pop(key, None)
     shell.update(dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(scratch)))
     shell.pop("SHELL", None)
+    if variable := held.room.get("prefix"):
+        environment[held.room["temporary"]] = str(scratch)
+        exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, variable, own, "SHELL"}
+        async with prefix(Path(environment[own]), room, shell, exclude) as program:
+            environment[variable] = program
+            try:
+                yield
+            finally:
+                environment.pop(variable, None)
+        return
     executable = environment[held.room["server"]]
     token = secrets.token_urlsafe(32)
     command = [
@@ -1649,6 +1660,23 @@ def start(
     held, record = harness.facts, adapter.on(harness.program)
     named, word = adapter.unworded(model), record.prefix or ""
     meta = {} if held is None else dict(held.meta)
+    if held and held.room and "prefix" in held.room:
+        paths = [
+            directory / acp.HOME,
+            directory / "tmp/home",
+            logins.folder(harness.word),
+            *(Path(path).expanduser() for path in login(harness) or ()),
+        ]
+        if account:
+            paths.append(account.folder)
+        deny = [
+            f"{tool}(/{path}{suffix})"
+            for path in paths
+            for suffix in ("", "/**")
+            for tool in ("Read", "Edit")
+        ]
+        options = meta["claudeCode"]["options"]
+        meta = {"claudeCode": {"options": {**options, "settings": {"permissions": {"deny": deny}}}}}
     command = [
         sys.executable,
         "-I",

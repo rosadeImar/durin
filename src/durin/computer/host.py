@@ -169,7 +169,7 @@ from websockets.exceptions import InvalidStatus
 
 from durin import __version__
 from durin import _json as json
-from durin.computer import awake, carriage, erofs, quota, resources, sandbox, setups
+from durin.computer import awake, carriage, erofs, quota, resources, sandbox, setups, shell
 from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar import git, links, release, site, update
 from durin.rosadelmar.relay import (
@@ -1878,6 +1878,7 @@ async def _serve(
             now.directory / "scratch",
             bound,
             session_program.shell(now.lab, now.directory),
+            shell.prefix,
         )
 
     def failover(now: Session, failed: str) -> Session | None:
@@ -2330,6 +2331,26 @@ class _Control:
         def fence(harness: harnesses.Harness, login: Any, writable: tuple[Path, ...]):
             return sandbox.fence(harness, writable=writable, account=login)
 
+        def tools(harness, login, directory, work, environment):
+            scratch = directory / "scratch"
+            scratch.mkdir(mode=0o700, exist_ok=True)
+            if directory.is_relative_to(work):
+                raise ValueError("the working folder contains the thread's own files")
+            room = sandbox.fence(
+                harness, (work, scratch), account=login, private=(self.root,), agent=True
+            )
+            if room is None:
+                raise ValueError("the sandbox changed while starting the thread")
+            return harnesses.tools(
+                harness,
+                environment,
+                work,
+                scratch,
+                room,
+                {"PATH": environment["PATH"], "GIT_CONFIG_GLOBAL": os.devnull},
+                shell.prefix,
+            )
+
         async def turned() -> None:
             try:
                 await isolation.run_unpooled(
@@ -2339,6 +2360,7 @@ class _Control:
                     emit=said,
                     cancel=running.cancel,
                     fence=fence,
+                    tools=tools,
                     account=None if row is None else row.account,
                     failover=failover,
                 )
