@@ -445,9 +445,9 @@ def test_a_change_during_a_turn_is_recorded_and_the_next_turn_restores_the_model
     ]
     decoded = list(acp.decode(records, source="session"))
     assert [each["held"] for each in decoded if each["kind"] == "context"] == [
-        {"model": "Second", "effort": None},
-        {"model": "one", "effort": None},
-        {"model": "Second", "effort": None},
+        {"model": "Second", "effort": None, "moved": []},
+        {"model": "one", "effort": None, "moved": ["model"]},
+        {"model": "Second", "effort": None, "moved": []},
         None,
     ]
     assert [each["model"] for each in decoded if each["kind"] == "usage"] == [

@@ -3,6 +3,10 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.11
+
+No change on your computer.
+
 ## 2.6.10
 
 - **An Antigravity agent whose turn failed says so.** Its error was kept as its answer. Now the
