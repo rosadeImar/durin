@@ -520,7 +520,7 @@ def test_one_signed_out_in_its_sandbox_but_in_outside_it_is_told_where_its_login
     out = harnesses.Checked("it is not signed in", signed_out=True)
     started = []
 
-    def opened(harness, fence=None, account=None):
+    def opened(harness, fence=None, account=None, **settings):
         started.append(fence)
         return out if fence is not None else harnesses.Checked(None)
 
@@ -532,7 +532,7 @@ def test_one_signed_out_in_its_sandbox_but_in_outside_it_is_told_where_its_login
     assert "signed in outside the sandbox" in said.why and "add mine --sign-in WAY" in said.why
     assert started == [fence, None]
     assert harnesses.check(mine, fence, logins.Account("work", Path("/w"))) == out
-    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None, account=None: out)
+    monkeypatch.setattr(harnesses, "_started", lambda *args, **settings: out)
     assert harnesses.check(mine, fence) == out
 
 
@@ -647,7 +647,7 @@ def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path
     is told only that it is signed out."""
     monkeypatch.setenv("HOME", str(tmp_path))
     out = harnesses.Checked("it refuses: Authentication required", signed_out=True)
-    monkeypatch.setattr(harnesses, "_started", lambda harness, fence=None, account=None: out)
+    monkeypatch.setattr(harnesses, "_started", lambda *args, **settings: out)
     codex = harnesses.Harness(
         "codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "/bin"
     )

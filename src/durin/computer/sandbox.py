@@ -82,11 +82,13 @@ def fence(
     )
 
 
-def checked(harness: harnesses.Harness, name: str | None = None) -> harnesses.Checked:
+def checked(
+    harness: harnesses.Harness, name: str | None = None, **settings: str | None
+) -> harnesses.Checked:
     """How ``harness`` stands on its account ``name``, or its own login (``harnesses.account``),
     started as its agents start there, within the fence they run in (``harnesses.check``)."""
     account = harnesses.account(harness, name)
-    return harnesses.check(harness, fence(harness, account=account), account)
+    return harnesses.check(harness, fence(harness, account=account), account, **settings)
 
 
 def _unmade() -> str | None:
