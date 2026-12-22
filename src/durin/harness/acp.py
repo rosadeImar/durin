@@ -831,7 +831,8 @@ def adapter(row: Harness):
     return program
 
 
-# Antigravity on a Google key (1.5.32). Its own ACP takes its folder by --gemini-dir, so the
+# Antigravity on a Google key (1.5.32), by the name Google's archive gives its program, which a
+# person installs as `agy`. Its own ACP takes its folder by --gemini-dir, so the
 # shell keeps the lab's HOME. Its conversations there go on between turns. A seal keeps the ACP
 # record alone. Its usage sums the main model's calls, leaving out the title of a new session
 # and the separate request its search_web tool makes.
@@ -871,7 +872,7 @@ def _antigravity_provided(folder: Path, session) -> dict[str, str]:
 
 ANTIGRAVITY = Harness(
     name="Antigravity",
-    command=_AGY.command,
+    command=_AGY.word,
     serve=(
         *_AGY.serve,
         "--gemini-dir",
@@ -895,8 +896,7 @@ ANTIGRAVITY = Harness(
     provider="google",
     model=_google_url,
     provided=_antigravity_provided,
-    # A refused request ends as end_turn, its HTTP status in the last message.
-    fails="⚠ agent executor error:",
+    fails=_AGY.fails,
 )
 
 

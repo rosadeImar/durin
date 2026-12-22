@@ -761,7 +761,7 @@ def test_antigravity_on_a_runs_machine_calls_google_in_its_own_folder(tmp_path, 
     command, environment = session_program.one_launch(session, program)
     folder = tmp_path / program.home
     assert command[command.index("--") + 1 :] == [
-        "/bin/agy",
+        "/bin/antigravity",
         "acp",
         "--gemini-dir",
         str(folder),

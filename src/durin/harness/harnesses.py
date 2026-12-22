@@ -386,8 +386,7 @@ def quota_program(
 
 def named(command: str) -> Harness | None:
     """The harness of this computer whose rows are named ``command`` (``Harness.program``)."""
-    program = adapter.harness(command)
-    return next((each for each in added() if each.program is program), None)
+    return next((each for each in added() if each.program.command == command), None)
 
 
 # What a harness says as it starts.

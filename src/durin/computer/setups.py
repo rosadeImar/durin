@@ -1,15 +1,15 @@
 """A computer's setups: what its agents run on, each a row (``Setup``), whose readers are
 ``durin.computer.host``, ``durin doctor`` and ``durin status``.
 
-A row is a ``name``; a ``harness``, the word or command it runs (``codex``, ``claude``,
+A row is a ``name``; a ``harness``, the command of the program it runs (``codex``, ``claude``,
 ``hermes``); and, where it names them, a ``model`` and an ``effort``; and the ``folder`` its login
 is in: on a run's machine, the home its program shares, and on a person's computer, the folder of
 the ``account`` it runs on. A row that names no folder runs, on a run's machine, its harness on the
 model its service's environment names, and on a person's computer on its person's own login.
 
 A person's computer has one row for each harness its person added (``durin.harness.harnesses``),
-named for the word they added it by, on their own login, and one for each account of it, named
-``WORD/ACCOUNT`` (``persons``), each naming no model and no effort: the run sets every
+named for its program's command, on their own login, and one for each account of it, named
+``COMMAND/ACCOUNT`` (``persons``), each naming no model and no effort: the run sets every
 agent's, which its host passes on as given, and none where it gives none, so that its harness runs
 at its own default. Beside its rows it says of each harness its name, its version and the models it
 lists (``persons``), for the model picker. On the computer's own connection it also says how to
@@ -130,23 +130,24 @@ def persons(
     accounts: Mapping[str, Sequence[tuple[logins.Account, harnesses.Checked | None]]] | None = None,
 ) -> tuple[tuple[Setup, ...], list[dict[str, Any]]]:
     """A person's computer's rows, one for each harness its person added, named for its program's
-    word, then one for each of its ``accounts``, named ``WORD/ACCOUNT``, its folder the account's;
-    each with why it cannot run a lab now as it said
+    command, then one for each of its ``accounts`` (by the harness's word), named
+    ``COMMAND/ACCOUNT``, its folder the account's; each with why it cannot run a lab now as it said
     when it was last started (``harnesses.check``; None before it was). And what the computer says
     of each it has started, as the first of its logins that can run a lab said it, else its
-    person's own: its word, the name and version it says of itself, the models it
+    person's own: its program's command, the name and version it says of itself, the models it
     lists, as a run names them after its word."""
     rows, said = [], []
     for harness, held in checked:
-        rows.append(_login(harness.word, held))
+        command = harness.program.command
+        rows.append(_login(command, held))
         more = tuple((accounts or {}).get(harness.word, ()))
-        rows.extend(_login(harness.word, its, account) for account, its in more)
+        rows.extend(_login(command, its, account) for account, its in more)
         started = [each for each in (held, *(its for _, its in more)) if each is not None]
         if started:
             listing = next((each for each in started if each.why is None), started[0])
             said.append(
                 {
-                    "harness": harness.word,
+                    "harness": command,
                     "name": listing.name or harness.name,
                     "version": listing.version,
                     "models": list(listing.models),
@@ -278,12 +279,11 @@ def serving(
     ``effort`` runs on: of the rows of the program that runs ``model`` (``adapter.of``) that run it
     at both (``runs``), the one that names the most of the two, the first in the computer's order
     among those; None where none does. A row that names another model serves none of it."""
-    program = adapter.of(model)
+    harness = adapter.of(model).command
     fits = [
         row
         for row in rows
-        if adapter.harness(row["harness"]) is program
-        and runs(row, model, effort) == (model, effort)
+        if row["harness"] == harness and runs(row, model, effort) == (model, effort)
     ]
     return min(
         fits,

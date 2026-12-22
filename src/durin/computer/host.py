@@ -2180,11 +2180,11 @@ class _Control:
         rows = setups.offered(self.limits.rows) if self.limits else ()
 
         def check(model, effort):
-            program = adapter.of(model)
-            row = next((r for r in rows if r.program is program and r.unready() is None), None)
-            harness = harnesses.named(program.command)
+            command = adapter.of(model).command
+            row = next((r for r in rows if r.harness == command and r.unready() is None), None)
+            harness = harnesses.named(command)
             if row is None or harness is None:
-                return f"no ready setup for {program.command} here"
+                return f"no ready setup for {command} here"
             return sandbox.checked(harness, row.account, model=model, effort=effort).why
 
         async def one(model, effort):

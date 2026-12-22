@@ -279,11 +279,12 @@ def of(model: str | None) -> Adapter:
 
 
 def harness(command: str) -> Adapter:
-    """The program a row names by its command or the word its person added it by."""
+    """The session program a computer's row names by its harness's ``command``: a program of the
+    table, else the record of any harness that speaks ACP (``durin.harness.acp.named``)."""
     from durin.harness import acp
 
     return next(
-        (row for row in programs() if row.command == command or row.prefix == f"{command}:"), None
+        (program for program in programs() if program.command == command), None
     ) or acp.named(command)
 
 
