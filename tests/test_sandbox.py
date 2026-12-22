@@ -327,6 +327,7 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
     login.parent.mkdir(parents=True)
     login.write_text("dummy")
     (agent / "own").write_text("private")
+    host._lab_python(agent / "python", None)
     (agent / "lab/link").symlink_to(login)
     (agent / "lab/old").write_text("new")
     account = tmp_path / "other-account"
@@ -339,6 +340,7 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
 import os, sys
 from pathlib import Path
 agent, root, cached, login, account = map(Path, sys.argv[1:])
+assert Path(sys.prefix).resolve() == (agent / "python").resolve(), sys.prefix
 (agent / "lab" / "work").touch()
 assert (root / "written/reply").read_text() == "shared"
 for path in (root / ".grader", root / ".grader/grading.py", agent / "link/grading.py",
@@ -359,7 +361,7 @@ for operation in [lambda: (agent / "lab/link").write_text(""),
     raise AssertionError("agent changed or linked the login")
 """
     command = [
-        sys.executable,
+        str(agent / "python/bin/python"),
         "-I",
         "-c",
         program,
