@@ -31,8 +31,8 @@ and ends with its own status, saying of no result printed after that that it sho
 program's call of its shell waits on it as long as it waits
 (``durin.harness.claude_code.WAIT_MS``).
 
-``work`` is the one verb the tool builds itself (``work``): ``work [--cores N] [--memory SIZE] [--at
-COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job of its own, over a commit:
+``work`` is the one verb the tool builds itself (``work``): ``work [--why WHY] [--cores N] [--memory
+SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job over a commit:
 the lab's folder as Git stages it, which the tool commits and pushes (``_committed``): every file
 Git tracks or neither tracks nor ignores, each ``--with``, the one way an ignored file crosses, and
 a repository of its own in the folder as its files, less what the verb's listing says a hand-over
@@ -44,7 +44,8 @@ so that the run's store holds it. With ``--at``, the commit is one of the lab's 
 its folder, pushed as it is, or with ``--with`` a commit on it whose tree is its own with each path
 over it as the folder holds it, staged in an index of its own: a job is a run of a commit, and the
 folder is one way to make that commit. It names each link of the commit whose job will lack what it
-leads to here (``_outside``). The request names that commit, the folder the command was typed in
+leads to here (``_outside``). The command and its reason (``--why``, required where the listing
+asks for it) go in the request alone. It names that commit, the folder the command was typed in
 from the lab's folder and its shell's variables but the room's own (``_variables``). Its session
 asks on the same connection for the bytes of each large file the run holds nowhere, which it sends
 only where the folder's file holds the bytes the commit's pointer names (``_sent``). Accepted, it
@@ -218,12 +219,23 @@ def named() -> str:
     return f"{uuid.uuid4().hex[:16]}-1"
 
 
-def parser(tool: Mapping[str, Any]):
-    """A verb's command, from its listing: the parser, and the request_id the tool names, if the
-    verb makes a request. A refusal that names a flag, one left out say, says what it is for, as
-    the verb's listing does."""
+def _command(
+    prog: str, description: str | None, meant: Mapping[str, str], usage: str | None = None
+):
+    """A refusal that names a flag, one left out say, says what it is for, as the listing does."""
     import argparse
 
+    class Command(argparse.ArgumentParser):
+        def error(self, message: str):
+            said = [f"{flag}: {words}" for flag, words in meant.items() if flag in message]
+            super().error("\n".join([message, *said]))
+
+    return Command(prog=prog, description=description, usage=usage)
+
+
+def parser(tool: Mapping[str, Any]):
+    """A verb's command, from its listing: the parser, and the request_id the tool names, if the
+    verb makes a request."""
     schema = tool["inputSchema"]
     properties, required = schema["properties"], list(schema.get("required", ()))
     first = required[0] if required else "request_id" if "request_id" in properties else None
@@ -231,12 +243,7 @@ def parser(tool: Mapping[str, Any]):
     # What each flag is for, by its spellings as a refusal names it.
     meant: dict[str, str] = {}
 
-    class Command(argparse.ArgumentParser):
-        def error(self, message: str):
-            said = [f"{flag}: {words}" for flag, words in meant.items() if flag in message]
-            super().error("\n".join([message, *said]))
-
-    command = Command(prog=tool["name"], description=tool.get("description"))
+    command = _command(tool["name"], tool.get("description"), meant)
     for name, value in properties.items():
         kind, words = value.get("type"), value.get("description")
         typed = int if kind == "integer" else str
@@ -391,7 +398,10 @@ def _replied(settings: Mapping[str, Any], verb: str, reply: Mapping[str, Any]) -
 
 
 # The usage of the work verb, which the tool builds itself rather than from its schema.
-WORK_USAGE = "work [--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND"
+WORK_USAGE = (
+    "work [--why WHY] [--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] "
+    "-- COMMAND"
+)
 _SIZES = {"": 1, "K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40}
 
 
@@ -409,9 +419,19 @@ def _size(text: str) -> int:
 def _work_parser(tool: Mapping[str, Any]):
     import argparse
 
-    command = argparse.ArgumentParser(
-        prog="work", usage=WORK_USAGE, description=tool.get("description")
-    )
+    schema = tool.get("inputSchema", {})
+    required = "why" in schema.get("required", ())
+    why = schema.get("properties", {}).get("why", {}).get("description") or "Why run this command?"
+    why += ' For example, work --why "Check whether the smaller cache saves memory" -- ./bench'
+    usage = WORK_USAGE.replace("[--why WHY]", "--why WHY") if required else WORK_USAGE
+    command = _command("work", tool.get("description"), {"--why": why}, usage)
+
+    def reason(text: str) -> str:
+        if required and not text.strip():
+            raise argparse.ArgumentTypeError("the reason cannot be blank")
+        return text
+
+    command.add_argument("--why", required=required, type=reason, help=why)
     command.add_argument("--cores", type=int, help="The cores its job holds: 1 unless given.")
     command.add_argument(
         "--memory",
@@ -465,16 +485,15 @@ def _under(name: str, paths: Iterable[str]) -> bool:
 
 
 def _committed(
-    folder: str, given: Sequence[str], line: str, staging: Mapping[str, Any], at: str | None = None
+    folder: str, given: Sequence[str], staging: Mapping[str, Any], at: str | None = None
 ) -> str:
-    """The commit of the lab's folder as it stands (the module's docstring), its message the command
-    ``line``: staged into the index kept at ``STAGED``, from what Git says changed since that index
-    recorded it, by ``staging``, the verb's listing's: its pathspecs that leave out what a hand-over
-    leaves out, the size over which a file is its pointer and the pointer's form. One command of
-    the lab at a time stages there: two at once meet on Git's lock of the index, and one is
-    refused. With ``at``, a commit of the clone (``work --at``), it
-    is that commit's tree with each of ``given`` over it as the folder holds it, on that commit,
-    staged in an index of its own that starts from the commit's tree."""
+    """The commit of the lab's folder as it stands (the module's docstring), staged into the
+    index kept at ``STAGED``, from what Git says changed since that index recorded it. The verb's
+    listing gives ``staging``: its pathspecs that leave out what a hand-over leaves out, the size
+    over which a file is its pointer and the pointer's form. One command of the lab at a time
+    stages there. With ``at``, a commit of the clone (``work --at``), it is that commit's tree with
+    each of ``given`` over it as the folder holds it, on that commit, staged in an index of its
+    own that starts from the commit's tree."""
     import fcntl
 
     clone = _git(folder, "rev-parse", "--absolute-git-dir").decode().strip()
@@ -482,14 +501,13 @@ def _committed(
     os.makedirs(kept, exist_ok=True)
     with open(os.path.join(kept, "lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _staged(folder, clone, given, line, staging, at)
+        return _staged(folder, clone, given, staging, at)
 
 
 def _staged(
     folder: str,
     clone: str,
     given: Sequence[str],
-    line: str,
     staging: Mapping[str, Any],
     at: str | None,
 ) -> str:
@@ -626,7 +644,9 @@ def _staged(
     parents = ("-p", head) if head else ()
     # The lab's shell names its author to Git; a shell that does not still commits.
     named = ("-c", "user.name=lab", "-c", "user.email=lab@lab")
-    return _git(folder, *named, "commit-tree", tree, *parents, data=line.encode()).decode().strip()
+    # Others can read the run's Git history. Keep the command and the reason out of it.
+    made = _git(folder, *named, "commit-tree", tree, *parents, "-m", "Work snapshot")
+    return made.decode().strip()
 
 
 def _outside(folder: str, commit: str) -> list[str]:
@@ -675,7 +695,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         given, typed = list(words), []
     asked = command.parse_args(given)
     if asked.COMMAND is not None or not typed:
-        command.error("give the command after --: " + WORK_USAGE)
+        command.error("give the command after --")
     # One word is a shell's line as it is; more are words, quoted for it.
     line = typed[0] if len(typed) == 1 else shlex.join(typed)
     if "work" not in settings:
@@ -695,7 +715,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
                 raise ValueError(f"--with {path} is outside your folder")
             with_.append(relative)
         if asked.at is None:
-            commit = _committed(folder, with_, line, tool["staging"])
+            commit = _committed(folder, with_, tool["staging"])
         else:
             base = _commit(asked.at)
             if base is None:
@@ -703,7 +723,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
                     f"--at {asked.at}: your clone holds no such commit; fetch it first "
                     "(git fetch origin)"
                 )
-            commit = _committed(folder, with_, line, tool["staging"], base) if with_ else base
+            commit = _committed(folder, with_, tool["staging"], base) if with_ else base
         # A commit the run's store holds already moves nothing.
         _git(folder, "push", "-q", "origin", f"{commit}:refs/work/{commit}")
         for said in _outside(folder, commit):
@@ -720,6 +740,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         "call_id": uuid.uuid4().hex,
         "request_id": named(),
         "command": line,
+        **({} if asked.why is None else {"why": asked.why}),
         "folder": below,
         "variables": _variables(place),
         "commit": commit,
