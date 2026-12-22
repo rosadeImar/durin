@@ -1133,7 +1133,7 @@ def posted(command: str) -> list[str]:
 
 # The line ``grade`` and ``work`` each write on stderr as their session accepts the request they
 # make (``main``, ``work``), by which a reader names the request of a command.
-_ACCEPTED = re.compile(r"^\[(grade|work)\] (\S+) (?:accepted$|runs on )", re.MULTILINE)
+_ACCEPTED = re.compile(r"^\[(grade|work)\] (\S+) (?:accepted\r?$|runs on )", re.MULTILINE)
 
 
 def requests(output: str) -> dict[str, list[str]]:

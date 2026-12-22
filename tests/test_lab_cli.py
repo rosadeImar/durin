@@ -183,3 +183,10 @@ def test_a_command_whose_reader_has_gone_does_not_say_it_showed_its_result(monke
             status = lab_cli.main(["lab_cli.py", str(configuration), "result", "r-1"])
         [(_call, said, _)] = heard
         assert (status, said) == (0, b"")
+
+
+def test_a_grade_is_named_by_its_line_whatever_ends_it():
+    """A harness that runs its shell in a terminal keeps the terminal's line ends."""
+    for end in ("\n", "\r\n"):
+        output = f"[grade] scope:one accepted{end}[work] scope:two runs on 2 cores{end}"
+        assert lab_cli.requests(output) == {"grade": ["one"], "work": ["two"]}
