@@ -73,3 +73,57 @@ exit 42"""
 
     asyncio.run(run())
     assert not (own / "caller").exists()
+
+
+def test_the_shell_stops_its_command_when_the_caller_goes(tmp_path):
+    from durin.computer import shell
+
+    async def run():
+        async with shell.prefix(tmp_path, None, {"PATH": os.defpath}, ()) as prefix:
+            caller = await asyncio.create_subprocess_exec(
+                *shlex.split(prefix),
+                "echo $$; exec sleep 600",
+                stdout=asyncio.subprocess.PIPE,
+            )
+            pid = int(await asyncio.wait_for(caller.stdout.readline(), 10))
+            caller.kill()
+            await asyncio.wait_for(caller.wait(), 10)
+            assert await asyncio.wait_for(caller.stdout.read(), 10) == b""
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    asyncio.run(run())
+
+
+def test_the_harness_can_renew_its_login_while_the_agent_cannot_truncate_it(tmp_path, monkeypatch):
+    import subprocess
+
+    from durin.computer import sandbox
+    from durin.harness import logins
+    from durin.session import isolation
+
+    if not isolation.can_grade():
+        pytest.skip("the Mac sandbox or Landlock 3 protects truncation")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    harness = harnesses.Harness("codex", "codex", "1", "codex-acp", ("/x",), "")
+    login = logins.folder("codex") / "auth.json"
+    login.parent.mkdir(parents=True)
+    login.write_text("old")
+    room = sandbox.fence(harness, agent=True)
+    outer = sandbox.fence(harness)
+    check = """import os, sys
+print("started", flush=True)
+input()
+try:
+    os.truncate(sys.argv[1], 0)
+except PermissionError:
+    sys.exit(0)
+sys.exit(1)
+"""
+    cmd = [sys.executable, "-I", "-c", check, str(login)]
+    with subprocess.Popen(isolation.fenced(cmd, room), stdin=-1, stdout=-1) as process:
+        assert process.stdout.readline() == b"started\n"
+        renew = ["/bin/sh", "-c", 'echo renewed > "$1.new" && mv "$1.new" "$1"', "sh", str(login)]
+        subprocess.run(isolation.fenced(renew, outer), check=True)
+        process.communicate(b"check\n", timeout=10)
+        assert process.returncode == 0 and login.read_text() == "renewed\n"

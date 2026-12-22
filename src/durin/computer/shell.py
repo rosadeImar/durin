@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import os
 import secrets
 import shlex
@@ -15,14 +16,25 @@ from pathlib import Path
 
 
 def _call(path: Path, command: str) -> int:
-    address, key = path.read_bytes().split(b"\n", 1)
+    address, names, key = path.read_bytes().split(b"\n", 2)
+    exclude = set(os.fsdecode(names).split("\0"))
     with socket.socket(socket.AF_UNIX) as peer:
         peer.connect(address)
+        # A temporary socket path can be replaced. Check its owner before sending descriptors.
+        nonce = secrets.token_bytes(32)
+        peer.sendall(nonce)
+        proof = hmac.digest(key, nonce, "sha256")
+        if not secrets.compare_digest(peer.recv(32, socket.MSG_WAITALL), proof):
+            return 126
         socket.send_fds(peer, [b"!"], [0, 1, 2])
-        words = [os.getcwd(), command, *(f"{k}={v}" for k, v in os.environ.items())]
-        body = key + os.fsencode("\0".join(words))
-        peer.sendall(len(body).to_bytes(8) + body)
-        return int(peer.recv(16))
+        words = [
+            os.getcwd(),
+            command,
+            *(f"{k}={v}" for k, v in os.environ.items() if k not in exclude),
+        ]
+        body = os.fsencode("\0".join(words))
+        peer.sendall(hmac.digest(key, b"caller" + nonce, "sha256") + len(body).to_bytes(8) + body)
+        return int(peer.recv(16) or b"126")
 
 
 @contextlib.asynccontextmanager
@@ -35,6 +47,12 @@ async def prefix(own, room, shell, exclude):
 
     async def serve(peer):
         with peer, contextlib.ExitStack() as close, contextlib.suppress(EOFError, ConnectionError):
+            nonce = b""
+            while len(nonce) < 32:
+                if not (part := await loop.sock_recv(peer, 32 - len(nonce))):
+                    return
+                nonce += part
+            await loop.sock_sendall(peer, hmac.digest(key, nonce, "sha256"))
             ready = asyncio.Event()
             loop.add_reader(peer, ready.set)
             try:
@@ -48,13 +66,12 @@ async def prefix(own, room, shell, exclude):
                 return
             reader, writer = await asyncio.open_unix_connection(sock=peer)
             close.callback(writer.close)
-            size = int.from_bytes(await reader.readexactly(8))
-            if size < 32 or not secrets.compare_digest(await reader.readexactly(32), key):
+            proof = hmac.digest(key, b"caller" + nonce, "sha256")
+            if not secrets.compare_digest(await reader.readexactly(32), proof):
                 return
-            cwd, command, *pairs = os.fsdecode(await reader.readexactly(size - 32)).split("\0")
+            size = int.from_bytes(await reader.readexactly(8))
+            cwd, command, *pairs = os.fsdecode(await reader.readexactly(size)).split("\0")
             env = dict(pair.split("=", 1) for pair in pairs)
-            for name in exclude:
-                env.pop(name, None)
             process = await isolation.launch_async(
                 isolation.fenced(["/bin/bash", "-c", command], room),
                 environment={**env, **shell},
@@ -92,7 +109,7 @@ async def prefix(own, room, shell, exclude):
         listener.listen()
         listener.setblocking(False)
         secret, program = own / "caller", own / "prefix"
-        secret.write_bytes(os.fsencode(address) + b"\n" + key)
+        secret.write_bytes(os.fsencode(address + "\n" + "\0".join(exclude)) + b"\n" + key)
         run = shlex.join([sys.executable, "-I", __file__, str(secret)])
         program.write_text(f'#!/bin/sh\nexec {run} "$1"\n')
         program.chmod(0o700)

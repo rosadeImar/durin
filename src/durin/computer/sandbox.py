@@ -71,13 +71,15 @@ def fence(
     reaches, login = reached
     if agent:
         # Even an explicit read grant cannot reopen a login or an account outside the home.
-        private = (
-            *private,
+        protected = (
             logins.ROOT.expanduser(),
             harnesses.FOLDERS.expanduser(),
             *(Path(path).expanduser() for path in harnesses.login(harness) or ()),
             *(a.folder for a in harnesses.accounts(harness)),
         )
+        roots = {path.resolve() for path in protected}
+        writable = tuple(p for p in writable if isolation.apart(p, roots))
+        private += protected
         login = ()
     # An installation, a PATH entry or a personal grant above a run or the cache must not
     # reopen either. Only the host names paths inside them.

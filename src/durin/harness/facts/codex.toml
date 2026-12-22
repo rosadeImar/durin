@@ -16,13 +16,13 @@ login = ["~/.codex/auth.json"]
 # A turn its plan's limit ended, in Codex's words ("You've hit your usage limit. ... try again at 3:05 PM.").
 limited = '(?i)hit your usage limit|usage_?limit_?(?:reached|exceeded)'
 
-# And before every error of Codex's it says that its thread failed (codex-acp 2.13.0 on Codex 0.172, which ends a 400, 403, 404,
-# 500 and 503 so in words `fails` does not name), so that its words fail the turn whatever they are. Both go once codex-acp
-# answers a failed prompt with an error.
 [room]
 server = "CODEX_PATH"
 keys = ["LLM_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY"]
 
+# And before every error of Codex's it says that its thread failed (codex-acp 2.13.0 on Codex 0.172, which ends a 400, 403, 404,
+# 500 and 503 so in words `fails` does not name), so that its words fail the turn whatever they are. Both go once codex-acp
+# answers a failed prompt with an error.
 [failing]
 sessionUpdate = "session_info_update"
 _meta.codex.threadStatus.type = "systemError"
@@ -30,6 +30,8 @@ _meta.codex.threadStatus.type = "systemError"
 # A session it goes on with must resume at the model and effort it began at. Its apps and plugins are off: its person's
 # account may bring them whatever its folder holds.
 [env.CODEX_CONFIG]
+# Keep the task's PATH. A login shell would reset it before it found the run's commands.
+allow_login_shell = false
 model = "{model}"
 model_reasoning_effort = "{effort}"
 

@@ -328,30 +328,47 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
     login.write_text("dummy")
     (agent / "own").write_text("private")
     (agent / "lab/link").symlink_to(login)
+    (agent / "lab/old").write_text("new")
+    account = tmp_path / "other-account"
+    account.mkdir()
+    (account / "auth").write_text("dummy")
+    monkeypatch.setattr(harnesses, "accounts", lambda _: (logins.Account("second", account),))
     fence = host._fence(session, root, cache, agent=True)
     assert fence is not None
     program = """
-import sys
+import os, sys
 from pathlib import Path
-agent, root, cached = map(Path, sys.argv[1:])
+agent, root, cached, login, account = map(Path, sys.argv[1:])
 (agent / "lab" / "work").touch()
 assert (root / "written/reply").read_text() == "shared"
 for path in (root / ".grader", root / ".grader/grading.py", agent / "link/grading.py",
-             cached, agent.parent / "two", agent / "own", agent / "lab/link"):
+             cached, agent.parent / "two", agent / "own", agent / "lab/link", account / "auth"):
     try:
         list(path.iterdir()) if path.is_dir() else path.read_bytes()
     except PermissionError:
         continue
     raise AssertionError(f"agent reached {path}")
 (agent / "scratch/file").touch()
-try:
-    (agent / "lab/link").write_text("")
-except PermissionError:
-    pass
-else:
-    raise AssertionError("agent truncated the login")
+for operation in [lambda: (agent / "lab/link").write_text(""),
+                  lambda: (agent / "lab/old").replace(login),
+                  lambda: os.link(login, agent / "lab/hard")]:
+    try:
+        operation()
+    except OSError:
+        continue
+    raise AssertionError("agent changed or linked the login")
 """
-    command = [sys.executable, "-I", "-c", program, str(agent), str(root), str(cached)]
+    command = [
+        sys.executable,
+        "-I",
+        "-c",
+        program,
+        str(agent),
+        str(root),
+        str(cached),
+        str(login),
+        str(account),
+    ]
     done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
     assert done.returncode == 0, done.stderr
 

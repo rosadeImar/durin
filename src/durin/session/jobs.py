@@ -712,19 +712,10 @@ class Runs:
         room = self.fence() if self.fence else None
         if room:
             room = replace(room, writable=(*room.writable, objects))
-        git = [
-            "git",
-            "--git-dir",
-            str(self.clone / ".git"),
-            "hash-object",
-            "-t",
-            "tree",
-            "-w",
-            "--stdin",
-        ]
+        git = ["git", "--git-dir", str(self.clone / ".git"), "hash-object", "-t", "tree"]
         for tree in frame["trees"]:
             made = subprocess.run(
-                fenced(git, room),
+                fenced([*git, "-w", "--stdin"], room),
                 input=decoded(tree["data"]),
                 env={**ENVIRONMENT, "GIT_OBJECT_DIRECTORY": str(objects)},
                 capture_output=True,

@@ -132,6 +132,7 @@ class Facts:
     says, signed out, where they lack an entry it links (its ``lacking``: ``check``); what of its
     person's home its login is, each file, which its agents hold a copy of (``logins``), or folder,
     ending in ``/``, which a sandbox lets them reach (``login``: ``reach``);
+    how to send commands to a separate sandbox and which keys stay behind (``room``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); the words of a turn that failed on its plan's limit (``limited``, else
     ``LIMITED``); and the program of its own that says its plan's limits, and the method it is asked
@@ -1608,7 +1609,9 @@ async def tools(
             finally:
                 environment.pop(variable, None)
         return
-    executable = environment[held.room["server"]]
+    executable = environment.get(held.room["server"])
+    if not executable:
+        raise Refused("Install Codex on the harness's PATH to run its command server")
     token = secrets.token_urlsafe(32)
     command = [
         executable,
@@ -1665,6 +1668,7 @@ def start(
             directory / acp.HOME,
             directory / "tmp/home",
             logins.folder(harness.word),
+            Path("/proc"),
             *(Path(path).expanduser() for path in login(harness) or ()),
         ]
         if account:

@@ -297,7 +297,7 @@ def _once(
         return ran
     command, environment, path = harnesses.start(harness, turn.model, None, directory, login)
     if session is not None:
-        command = harness.program.resume(command, session)
+        command = adapter.on(harness.program).resume(command, session)
     if turn.system:
         (directory / SYSTEM).write_text(turn.system, encoding="utf-8")
         at = command.index("--")
