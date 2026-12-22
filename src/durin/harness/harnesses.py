@@ -64,7 +64,7 @@ from typing import Any
 
 from durin import __version__
 from durin import _json as json
-from durin.harness import acp, acp_client, adapter, logins
+from durin.harness import acp_client, adapter, logins
 from durin.session import isolation, mask
 
 ROOT = Path("~/.local/share/durin/harnesses")
@@ -1589,6 +1589,8 @@ def start(
     ``effort`` its session names; the variables its facts set, on its person's login or its
     ``account``; and where else its programs are, the
     PATH of the shell that added it, which comes last on the lab's."""
+    from durin.harness import acp
+
     held, record = harness.facts, adapter.on(harness.program)
     named, word = adapter.unworded(model), record.prefix or ""
     meta = {} if held is None else dict(held.meta)

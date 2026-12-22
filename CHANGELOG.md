@@ -3,6 +3,11 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.10
+
+- **An Antigravity agent whose turn failed says so.** Its error was kept as its answer. Now the
+  agent rests with it, and one Google refused for a moment is asked again.
+
 ## 2.6.9
 
 - **An agent checks its model and effort before each turn.** Some programs silently ignored a

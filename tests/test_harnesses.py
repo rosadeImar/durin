@@ -26,7 +26,7 @@ from support import scripted_harness
 from support import scripted_messages_server as messages
 
 from durin import cli
-from durin.computer import resources
+from durin.computer import resources, setups
 from durin.harness import acp, acp_client, adapter, harnesses, logins
 from durin.session import isolation, session_program
 
@@ -749,6 +749,37 @@ def test_a_labs_home_shows_only_what_its_fence_reaches_and_its_logins_copy(tmp_p
     assert (unfenced / ".config/opencode").readlink() == theirs / ".config/opencode"
 
 
+def test_antigravity_on_a_runs_machine_calls_google_in_its_own_folder(tmp_path, monkeypatch):
+    model = "antigravity:chosen"
+    program = adapter.of(model)
+    assert program.provider == "google"
+    url = "http://127.0.0.1:9999"
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", url)
+    monkeypatch.setattr(adapter, "found", lambda program: f"/bin/{program.command}")
+    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
+    session = session_program.Session(tmp_path, model, "high", "Go.", lab=lab)
+    command, environment = session_program.one_launch(session, program)
+    folder = tmp_path / program.home
+    assert command[command.index("--") + 1 :] == [
+        "/bin/antigravity",
+        "acp",
+        "--gemini-dir",
+        str(folder),
+        "--disable-telemetry",
+        "--include-default-customizations=false",
+        "--sandbox=false",
+    ]
+    assert environment["HOME"] == str(tmp_path / "tmp/home")
+    assert environment["GOOGLE_GEMINI_BASE_URL"] == program.model(session) == url
+    assert environment["GEMINI_API_KEY"] == "placeholder"
+    assert environment["AGY_CLI_DISABLE_AUTO_UPDATE"] == "1"
+    assert json.loads((folder / "antigravity-cli/settings.json").read_text()) == {
+        "modelProvider": "gemini"
+    }
+    hooks = json.loads((folder / "config/hooks.json").read_text())
+    assert hooks["offline"]["PreToolUse"][0]["matcher"] == "search_web"
+
+
 def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini_settings(
     tmp_path, monkeypatch
 ):
@@ -775,6 +806,8 @@ def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini
     )
     renamed = dataclasses.replace(google, name="Google's Next Name")
     assert google.facts == renamed.facts == harnesses.facts("antigravity")
+    rows, _ = setups.persons([(google, None)])
+    assert setups.serving(setups.said(rows), "antigravity:chosen", "high")["name"] == "antigravity"
     logins.keep("antigravity", harnesses.login(google))
     copy = logins.folder("antigravity") / ".gemini/antigravity-cli"
     harnesses.home(ours, isolation.Fence(theirs, (), harnesses.reach(google)[1]), google)
