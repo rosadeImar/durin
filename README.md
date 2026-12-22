@@ -68,6 +68,10 @@ using `--yes` to allow an unfamiliar program.
   runs in a sandbox that lets it read nothing of your home but its run's folders, its harness,
   the entries it links and its login (`rosadelmar computer sandbox`), on a Mac and on Linux;
   any other runs with no container around it.
+- In that sandbox, Codex and Claude Code run shell commands in a separate sandbox without
+  the harness’s login. Local `work` jobs and Git commands Durin runs on the checkout have the
+  same limits. The agent can still spend your plan. See [Security](SECURITY.md) for how
+  file tools, other harnesses and older systems differ.
 - A harness you signed in yourself runs on your login: Durin keeps a copy of each of its login's
   files under `~/.local/state/durin/logins`, which its agents use and its service keeps in step
   with yours. One you sign in through Durin (`rosadelmar computer harness add WORD --sign-in WAY`)
@@ -93,8 +97,8 @@ using `--yes` to allow an unfamiliar program.
 - What the agent writes in its folder goes up to the run, every login token and key whose shape
   Durin knows masked first.
 
-An agent on your computer can reach whatever your user can, but, where it runs in the sandbox,
-the rest of your home. Read `SECURITY.md` before you let a run's agents work there.
+Without the sandbox an agent can reach whatever your user can. Read `SECURITY.md` before
+you let a run's agents work there.
 
 ## Check what you installed
 
