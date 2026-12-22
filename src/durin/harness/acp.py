@@ -232,15 +232,16 @@ def _command(call: Mapping[str, Any], wrapped: bool) -> str:
         for key in ("command", "cmd"):
             value = raw.get(key)
             if isinstance(value, str):
-                if (
-                    wrapped
-                    and key == "command"
-                    and call.get("name") == "exec_command"
-                    and value.startswith("/bin/bash -lc ")
-                ):
+                if wrapped and key == "command" and call.get("name") == "exec_command":
                     with suppress(ValueError):
-                        [body] = shlex.split(value.removeprefix("/bin/bash -lc "))
-                        return body
+                        shell, flag, body = shlex.split(value)
+                        path = Path(shell)
+                        if (
+                            path.is_absolute()
+                            and path.name in ("bash", "zsh", "sh")
+                            and flag in ("-lc", "-c")
+                        ):
+                            return body
                 return value
             if isinstance(value, list) and all(isinstance(word, str) for word in value):
                 return shlex.join(value)

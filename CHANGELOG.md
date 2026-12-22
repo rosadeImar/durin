@@ -7,10 +7,11 @@ release's notes.
 
 - **Codex agents try again after a rate limit or a temporary server error.** With recent
   versions of `codex-acp`, an agent could rest on “Internal error” until you woke it. When
-  Codex explains a failed turn, you now see that explanation.
+  Codex explains a failed turn, you now see that explanation. A quota message mentioning
+  a rate limit no longer starts these retries.
 - **The record shows the command the agent typed.** Durin recognises `grade` again when
-  `codex-acp` reports the shell that ran it. When the terminal sends the acceptance line,
-  Durin reads the grade’s request ID even with a Windows-style line ending.
+  `codex-acp` reports the command through `bash`, `zsh` or `sh`. When the terminal sends the
+  acceptance line, Durin reads the grade’s request ID even with a Windows-style line ending.
 - **`work` keeps commands out of Git commit messages.** Where a run offers `--why`, an
   agent can explain why it runs a command.
 - **If you’re updating from 2.6.9**, Antigravity also reports a failed turn and tries again

@@ -526,6 +526,8 @@ def _status(error: Mapping[str, Any]) -> int | None:
                 detail = info.get(kind)
                 if isinstance(detail, Mapping) and isinstance(detail.get("httpStatusCode"), int):
                     return detail["httpStatusCode"]
+    if error.get("code") == -32003:  # A number in a quota message is no HTTP status.
+        return None
     found = re.search(r"\b([45]\d\d)\b", str(error.get("message") or ""))
     return None if found is None else int(found[1])
 
@@ -537,7 +539,9 @@ def _momentary(error: Mapping[str, Any], reason: str) -> bool:
     info = data.get("codexErrorInfo") if isinstance(data, Mapping) else None
     if info is not None:
         return info in ("internalServerError", "serverOverloaded", "rateLimitExceeded")
-    return reason.startswith("rate limit exceeded: ") or reason in (
+    if error.get("code") not in (None, -32603):
+        return False
+    return reason.startswith("rate limit exceeded:") or reason in (
         "We’re currently experiencing high demand, which may cause temporary errors.",
         "Selected model is at capacity. Please try a different model.",
         "Policy-restricted capacity is unavailable. Please try again later.",

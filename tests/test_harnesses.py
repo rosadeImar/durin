@@ -371,6 +371,7 @@ def test_the_client_keeps_the_status_of_a_turn_codex_refused(info, status):
         ),
         ("serverOverloaded", "Selected model is at capacity. Please try a different model.", True),
         ("rateLimitExceeded", "rate limit exceeded: Please try again later.", True),
+        (None, "rate limit exceeded:", True),
         (None, "Policy-restricted capacity is unavailable. Please try again later.", True),
     ],
 )
@@ -395,10 +396,22 @@ def test_a_failed_turn_keeps_codexs_reason_and_retries_only_a_temporary_failure(
         assert acp.refusal(tmp_path) == (reason if retry else None)
 
 
+@pytest.mark.parametrize("reason", ["rate limit exceeded: try again later", "Quota of 500 reached"])
+def test_a_quota_error_is_never_a_momentary_refusal_by_its_words(turn, tmp_path, reason):
+    failed = harnesses.facts("codex").failing
+    error = {"code": -32003, "message": reason}
+    events, _ = turn("one", failing=failed, updates=[failed], error=error)
+    (tmp_path / "events.jsonl").write_text(json.dumps(events[-1]) + "\n")
+    assert acp.failure(tmp_path) == reason
+    assert acp.refusal(tmp_path) is None
+
+
 @pytest.mark.parametrize(
     ("typed", "ran"),
     [
         ("grade HEAD --why 'Measure it.'", "/bin/bash -lc \"grade HEAD --why 'Measure it.'\""),
+        ("grade HEAD", "/bin/zsh -lc 'grade HEAD'"),
+        ("grade HEAD", "/usr/bin/sh -c 'grade HEAD'"),
         ("/bin/bash -lc 'echo hi'", "/bin/bash -lc \"/bin/bash -lc 'echo hi'\""),
         (
             'printf \'%s\\n\' "one \' two"\necho "line two"',
