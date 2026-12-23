@@ -1,7 +1,7 @@
 """How much memory a person's computer has left and what each session here holds of it now
 (``sample``), which its host keeps in ``.serving.json`` (``durin.computer.host``) and
 ``durin status`` prints (``durin.computer.cli``): only the computer totals go to the relay
-(``published``). Nothing here acts on them.
+(``published``). And its person's half of it, which the agents here never hold for long (``keep``).
 
 The computer's is what its system says of itself, ``/proc/meminfo`` on Linux (``linux``), ``sysctl``
 and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its processes hold
@@ -10,8 +10,10 @@ and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its process
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import signal
 import subprocess
 import sys
 from collections import Counter
@@ -25,6 +27,10 @@ MEMINFO = Path("/proc/meminfo")
 SYSCTL = ("sysctl", "hw.memsize", "vm.swapusage", "kern.memorystatus_vm_pressure_level")
 # The longest a command may take to answer.
 SECONDS = 5
+# The most of the computer's memory that all agents here and what they run hold together, the rest
+# its person's, and how often that is looked at while one works: a script can take a GiB a second.
+SHARE = 0.5
+KEEP_SECONDS = 1.0
 # How a Mac says its memory's pressure; and, since Linux names no such levels, the share of its
 # memory left below which a Linux is said to be at each, where earlyoom stops a program and then
 # kills one.
@@ -44,6 +50,33 @@ def sample(root: Path) -> dict[str, Any]:
         if root in folder.parents
     }
     return {**memory, "sessions": sessions(_said(*isolation.PS), groups) if groups else {}}
+
+
+def keep(total: int) -> str | None:
+    """Where the agents here and all they run hold more than ``SHARE`` of this computer's ``total``
+    bytes, end the largest thing they run and say so; else None. A command in a process group of
+    its own ends whole; of a turn's or a job's own group, one program ends and never the group's
+    first, so its agent goes on and sees what it ran killed. No system does this for us: a Mac has
+    no such limit, and a Linux at its limit can stall for good without ending anything."""
+    groups = isolation.GROUPS.copy()
+    rows = (isolation.processes(_said(*isolation.PS), groups) if groups else None) or ()
+    size = sum(kib for *_, kib in rows) * 2**10
+    # What a signal can end, by the name `os.kill` gives it: a group by its number below zero.
+    held = Counter()
+    for _, group, pid, kib in rows:
+        if group not in groups:
+            held[-group] += kib
+        elif pid != group:
+            held[pid] += kib
+    if size <= SHARE * total or not held:
+        return None
+    ((largest, kib),) = held.most_common(1)
+    with contextlib.suppress(ProcessLookupError):  # it ended by itself
+        os.kill(largest, signal.SIGKILL)
+    return (
+        f"ended what an agent ran, process {abs(largest)}, which held {_gib(kib * 2**10)} GiB: "
+        f"the agents here held {_gib(size)} of this computer's {_gib(total)} GiB, over half"
+    )
 
 
 def published(
@@ -107,7 +140,7 @@ def sessions(ps: str, groups: Mapping[int, tuple[str, str]]) -> dict[str, dict[s
     if processes is None:
         return None
     held = Counter()
-    for owner, _, kib in processes:
+    for owner, _, _, kib in processes:
         held[groups[owner]] += kib
     said: dict[str, dict[str, float]] = {}
     for (run, name), kib in sorted(held.items()):

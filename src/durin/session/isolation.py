@@ -479,8 +479,8 @@ def _tethered(tie: int, command: Sequence[str]) -> NoReturn:
 _GONE = (ProcessLookupError, PermissionError)
 
 
-def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int]] | None:
-    """Each process in ``groups`` or started by one: its starting group, its own group and
+def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int, int]] | None:
+    """Each process in ``groups`` or started by one: its starting group, its own group, itself and
     its resident KiB. None where ``ps`` said nothing."""
     rows = [
         tuple(map(int, row))
@@ -498,7 +498,7 @@ def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int]] | 
             if child not in holder:
                 holder[child] = holder[pid]
                 found.append(child)
-    return [(holder[pid], group, kib) for pid, _, group, kib in rows if pid in holder]
+    return [(holder[pid], group, pid, kib) for pid, _, group, kib in rows if pid in holder]
 
 
 def groups(group: int) -> set[int]:
@@ -510,7 +510,7 @@ def groups(group: int) -> set[int]:
         )
     except (OSError, subprocess.SubprocessError):
         return {group}
-    return {group} | {own for _, own, _ in processes(ps, {group}) or ()}
+    return {group} | {own for _, own, _, _ in processes(ps, {group}) or ()}
 
 
 def _kill(held: set[int]) -> None:

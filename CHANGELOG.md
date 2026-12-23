@@ -3,6 +3,12 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.17
+
+- **Agents never hold more than half of your computer's memory for long.** A script that takes
+  more is ended within seconds, and its agent goes on. Before, one could freeze a Mac, or stall
+  every agent on a Linux computer.
+
 ## 2.6.16
 
 - **Agents on your computer can read their task's public data again.** Since 2.6.3 the sandbox

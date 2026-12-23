@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import signal
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from durin.computer import cli, doctor, host, resources, service
+from durin.session import isolation
 
 NOTHING = dict.fromkeys(("ram_total_gib", "ram_available_gib", "swap_used_gib", "pressure"))
 MEMINFO = """MemTotal:       16777216 kB
@@ -87,6 +91,33 @@ def test_a_session_holds_what_its_turn_and_its_jobs_started_in_any_group():
     """
     groups = {10: ("one", "ada"), 40: ("one", "ada"), 50: ("two", "bo"), 70: ("two", "gone")}
     assert resources.sessions(ps, groups) == {"one": {"ada": 1.51}, "two": {"bo": 0.12}}
+
+
+@pytest.mark.parametrize("apart", [True, False], ids=["in-its-own-group", "in-its-turns-group"])
+def test_what_an_agent_runs_ends_once_it_holds_over_half_the_memory(monkeypatch, apart):
+    """A script that filled a computer's memory stalled it, and every agent there, for as long as
+    it ran. It is ended, and the turn that ran it goes on and sees it killed."""
+    hog = "import time; held = bytearray(300 * 2**20); print('full', flush=True); time.sleep(60)"
+    turn = (
+        "import subprocess, sys\n"
+        f"hog = subprocess.Popen([sys.executable, '-c', {hog!r}], start_new_session={apart})\n"
+        "print(hog.wait(), flush=True)\n"
+        "sys.stdin.read()\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", turn],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as process:
+        monkeypatch.setattr(isolation, "GROUPS", {process.pid: None})
+        assert process.stdin is not None and process.stdout is not None
+        assert process.stdout.readline() == "full\n"
+        assert resources.keep(2**40) is None
+        assert "over half" in str(resources.keep(400 * 2**20))
+        assert process.stdout.readline() == f"-{signal.SIGKILL:d}\n"
+        assert resources.keep(400 * 2**20) is None and process.poll() is None
 
 
 def test_a_host_keeps_session_memory_local_and_sends_only_totals(tmp_path, monkeypatch):
