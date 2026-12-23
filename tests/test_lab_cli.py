@@ -425,3 +425,50 @@ def test_a_grade_is_named_by_its_line_whatever_ends_it():
     for end in ("\n", "\r\n"):
         output = f"[grade] scope:one accepted{end}[work] scope:two runs on 2 cores{end}"
         assert lab_cli.requests(output) == {"grade": ["one"], "work": ["two"]}
+
+
+def test_wait_readable_closes_kqueue_without_context_manager(monkeypatch):
+    """CPython's ``select.kqueue`` exposes ``.close()`` without ``__enter__``/``__exit__``."""
+    import select as select_mod
+    from types import SimpleNamespace
+
+    closed = []
+
+    class FakeKqueue:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def control(self, changelist, max_events, timeout=None):
+            self.calls += 1
+            if changelist is not None:
+                assert max_events == 0 and timeout == 0
+                return []
+            if self.calls == 2:
+                # Initial writable edge on stderr pipe without EOF.
+                return [SimpleNamespace(ident=22, flags=0)]
+            return [SimpleNamespace(ident=11, flags=0)]
+
+        def close(self) -> None:
+            closed.append(True)
+
+    monkeypatch.setattr(select_mod, "kqueue", FakeKqueue, raising=False)
+    monkeypatch.setattr(
+        select_mod,
+        "kevent",
+        lambda ident, filter, flags=0: SimpleNamespace(ident=ident, filter=filter, flags=flags),
+        raising=False,
+    )
+    for name, val in (
+        ("KQ_FILTER_READ", -1),
+        ("KQ_FILTER_WRITE", -2),
+        ("KQ_EV_ADD", 1),
+        ("KQ_EV_CLEAR", 32),
+        ("KQ_EV_EOF", 32768),
+        ("KQ_EV_ERROR", 16384),
+    ):
+        monkeypatch.setattr(select_mod, name, val, raising=False)
+
+    reader = lab_cli._Reader(SimpleNamespace(fileno=lambda: 11))
+    monkeypatch.setattr(reader, "detached", lambda: False)
+    reader._wait_readable(22)
+    assert closed == [True]

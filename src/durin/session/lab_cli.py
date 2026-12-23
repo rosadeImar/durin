@@ -838,6 +838,10 @@ def _quiet_stderr() -> None:
         pass
     finally:
         os.close(devnull)
+    try:
+        sys.stderr.flush()
+    except OSError:
+        pass
 
 
 def _pipe_fd(stream) -> int | None:
@@ -874,18 +878,27 @@ class _Reader:
     def _wait_readable(self, stderr_fd: int) -> None:
         conn_fd = self._connection.fileno()
         if hasattr(select, "kqueue"):
-            with select.kqueue() as kq:
-                changes: list[Any] | None = [
-                    select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD),
-                    select.kevent(
-                        stderr_fd,
-                        select.KQ_FILTER_WRITE,
-                        select.KQ_EV_ADD | select.KQ_EV_CLEAR,
-                    ),
-                ]
+            kq = select.kqueue()
+            try:
+                kq.control(
+                    [
+                        select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD),
+                        select.kevent(
+                            stderr_fd,
+                            select.KQ_FILTER_WRITE,
+                            select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                        ),
+                    ],
+                    0,
+                    0,
+                )
                 while True:
-                    events = kq.control(changes, 2)
-                    changes = None
+                    if self.detached():
+                        raise _Interrupted(1)
+                    try:
+                        events = kq.control(None, 2)
+                    except InterruptedError:
+                        continue
                     if (
                         any(
                             ev.ident == stderr_fd
@@ -897,6 +910,8 @@ class _Reader:
                         raise _Interrupted(1)
                     if any(ev.ident == conn_fd for ev in events):
                         return
+            finally:
+                kq.close()
         watcher = select.poll()
         watcher.register(conn_fd, select.POLLIN)
         watcher.register(stderr_fd, 0)
@@ -970,6 +985,7 @@ def _followed(
     try:
         with tempfile.TemporaryDirectory(prefix="work-") as before:
             pushes = _Pushed(Path(place["folder"]), Path(before))
+            completed = False
             try:
                 while True:
                     try:
@@ -993,21 +1009,27 @@ def _followed(
                     _shown(said)
                 if not isinstance(result, dict):
                     pushes.undo(())
+                    completed = True
                     try:
                         sys.stderr.write("work: the session closed before its job ended\n")
                         sys.stderr.flush()
                     except BrokenPipeError:
-                        pass
+                        _quiet_stderr()
                     return 1
                 if reader.detached():
                     raise _Interrupted(1)
                 # A file a push laid that the job's end does not hold, as it ended, is as it was.
                 pushes.undo(result.get(ENDED[1]) or {})
+                completed = True
             except (_Interrupted, BrokenPipeError) as stop:
                 pushes.undo(())
+                completed = True
                 _handoff(identity)
                 _quiet_stderr()
                 return stop.code if isinstance(stop, _Interrupted) else 1
+            finally:
+                if not completed:
+                    pushes.undo(())
         status = _end(place, result, time.time() - started)
         if not _reader_gone:
             _said(connection)

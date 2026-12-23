@@ -3,7 +3,7 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
-## 2.7.4
+## 2.7.5
 
 - **Claude Code ends timed-out commands cleanly instead of leaving them in the background, and
   honors explicit timeouts up to two hours.** Durin sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
