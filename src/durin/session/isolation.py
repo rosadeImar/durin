@@ -51,10 +51,10 @@ T = TypeVar("T")
 
 # How long a process stopped has between its SIGTERM and its SIGKILL.
 GRACE_SECONDS = 5
-# The process group of each turn and each job that runs here now, and its session's folder.
+# The process group of each turn, job and command room that runs here now, and its session's folder.
 GROUPS: dict[int, Path] = {}
-# Those of them that are jobs, whose group holds nothing else, and whether an agent asked for it: a
-# grade is its run's.
+# Those of them that are one command, a job or a line of Claude Code's shell, whose group holds
+# nothing else, and whether an agent asked for it: a grade is its run's.
 JOBS: dict[int, bool] = {}
 # Each column an option of its own: a Mac's `ps` takes all that follows a first `=` as a heading.
 PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
@@ -193,6 +193,12 @@ async def launch_async(
         env=None if environment is None else dict(environment),
         cwd=cwd,
     )
+
+
+def first(pid: int) -> None:
+    """On Linux, process ``pid`` and all it will start are killed first as memory runs out."""
+    if sys.platform == "linux":
+        Path(f"/proc/{pid}/{SCORE}").write_text(str(FIRST))
 
 
 def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:

@@ -201,8 +201,12 @@ def test_a_job_holds_its_sessions_memory_while_it_runs(computer):
 
     def look() -> None:
         until = time.monotonic() + 30
-        while not held and time.monotonic() < until:
-            held.extend(resources.sample(computer.tmp)["sessions"].items())
+        while time.monotonic() < until:
+            # In its first instant a job may hold less than is told.
+            sessions = resources.sample(computer.tmp)["sessions"]
+            if any(sessions.get("run", {}).values()):
+                held.extend(sessions.items())
+                break
         seen.touch()
 
     looking = threading.Thread(target=look)
@@ -347,7 +351,9 @@ else:
     assert not (root / jobs.KEEP).exists()
 
 
-def test_a_fenced_work_job_sees_its_own_spool_but_not_the_grader(computer):
+def test_a_fenced_work_job_sees_its_own_spool_but_no_grader_or_login(computer, monkeypatch):
+    from durin.computer import host
+    from durin.harness import harnesses, logins
     from durin.session import isolation, session_program
 
     if sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST:
@@ -356,18 +362,26 @@ def test_a_fenced_work_job_sees_its_own_spool_but_not_the_grader(computer):
     grader = root / ".grader"
     grader.mkdir()
     (grader / "private").write_text("private")
+    monkeypatch.setenv("HOME", str(computer.tmp))
+    harness = harnesses.Harness("codex", "codex", "1", "codex-acp", ("/x",), "")
+    monkeypatch.setattr(harnesses, "named", lambda _: harness)
+    login = logins.folder("codex") / "auth.json"
+    login.parent.mkdir(parents=True)
+    login.write_text("dummy")
     script = f"""
 from pathlib import Path
-try:
-    Path({str(grader / "private")!r}).read_bytes()
-except PermissionError:
-    pass
-else:
-    raise AssertionError("work read the grader")
+for path in ({str(grader / "private")!r}, {str(login)!r}):
+    try:
+        Path(path).read_bytes()
+    except PermissionError:
+        continue
+    raise AssertionError(f"work read {{path}}")
 """
     (computer.directory.parent / "tools/body.py").write_text(script + BODY)
     (computer.directory / "lab/model.bin").write_bytes(DATA)
-    fence = Fence(computer.tmp, session_program.python_roots(), (computer.directory,))
+    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30, walled=False)
+    session = session_program.Session(computer.directory, None, None, "", lab=lab, harness="codex")
+    fence = host._fence(session, root, computer.cache, agent=True)
     up = _ran(computer, _job([]), lambda _: None, fence)
     assert up[-1]["ended"]["status"]["state"] == "succeeded", up
     assert (computer.directory / "compute" / "one" / SHA).read_text() == SHA

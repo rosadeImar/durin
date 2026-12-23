@@ -18,27 +18,36 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   off and every permission it asks granted. An agent is a model following a task's instructions,
   and a task or a file it reads can try to steer it. Let a run's agents work only on a computer,
   or a user account, where what they can reach is acceptable to you.
-- **What an agent reaches in the sandbox.** An agent of a harness whose login Durin knows where
-  it keeps (Claude Code, Codex, Cursor, OpenCode and Antigravity, and any you add saying where
-  with `--login`),
-  and each `work` job it runs, runs in a sandbox Durin makes: on a Mac with the Mac's own
+- **What the harness reaches.** When Durin knows where a harness keeps its login, from the
+  harness’s facts or your `--login` paths, it runs that harness in a sandbox on a Mac with the Mac's own
   (`sandbox-exec`), and on Linux with the kernel's Landlock, version 2 or later (Linux 5.19). Of
   your home it reads its session, checkout, shared files, installed task tools, Durin, its harness's
   programs, the folders of its PATH there, and each folder you add, one a line, to
-  `~/.config/durin/sandbox-reads`. It writes its session, checkout and harness login. A job also
-  has its own scratch and output folders. The sandbox excludes the run's grader and the cache
+  `~/.config/durin/sandbox-reads`. It writes its session, checkout and harness login.
+  The sandbox excludes the run's grader and the cache
   of downloaded files even when you add their parent folder. Its
   home shows it nothing else of yours, so none of your harnesses' settings reach it: no MCP
   server, hook, plugin or rule you set up for yourself. The rest of the computer it reads as your
   user can, and writes none of it but the system's devices and temporary folders. It still
-  reaches your network, and its harness's login, which it calls its model with. Claude Code keeps
-  its login in your keychain on a Mac, so an agent of it reaches that, and with it any item a
-  command-line tool keeps there through the `security` command, as some do; OpenCode keeps its
-  login in the database of its data folder, `~/.local/share/opencode`, which holds every OpenCode
-  session of yours too, so an agent of it reads and writes them all, and its own sessions are kept
-  among yours. It cannot read this computer's key, nor turn its sandbox off.
-  `rosadelmar computer sandbox` says where each harness's agents run, and `rosadelmar computer
-  sandbox off` turns the sandbox off, from each agent's next turn.
+  reaches your network. OpenCode keeps its login in a database with every session of yours,
+  so it can read and write them all. `rosadelmar computer sandbox` reports where each
+  harness runs. `rosadelmar computer sandbox off` turns the sandbox off from the next turn.
+- **What commands reach.** For sandboxed Codex and Claude Code, Durin starts the shell in
+  a second sandbox. It can write the checkout and scratch folder and read the task tools
+  and shared inputs. Durin leaves out the harness’s files, the login copy, your login and
+  account folders. Local `work` jobs also get their own inputs, scratch and output. Git
+  commands Durin runs on an agent’s checkout have the same restrictions because the checkout
+  can tell Git what to run. Other harnesses still run their own tools with the harness’s access.
+- **What stays in the harness.** Codex runs its patch tool with the shell. Claude Code handles
+  file tools itself. Durin uses Claude Code’s Read and Edit deny rules for the login and
+  harness folders. These depend on Claude Code enforcing its settings. The harness can still
+  refresh the login and use your plan. A task, file or command output can steer the agent
+  into spending it. Both sandboxes still have network access.
+- **Platform limits.** Use a Codex installation with `exec-server` on the harness’s PATH
+  and a Claude Code version that supports `CLAUDE_CODE_SHELL_PREFIX`. Older harnesses may
+  ignore these settings. Linux needs Landlock 3 or later to block `truncate()`. On a Mac
+  Claude Code can use your Keychain. The command sandbox excludes its files and the
+  `security` command. Direct access through the system Keychain service remains unverified.
 - **An agent's login is a copy of yours.** Where a harness keeps its login in a file (Codex's
   `~/.codex/auth.json`, Claude Code's `~/.claude/.credentials.json` on Linux, Cursor's
   `auth.json`), its agents use one copy of it, which Durin keeps for that harness under

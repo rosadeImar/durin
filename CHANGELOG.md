@@ -3,6 +3,15 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.7.0
+
+- **Codex and Claude Code keep your login apart from shell commands.** With the sandbox
+  on, Durin starts commands in a second sandbox with the agent’s checkout and scratch folder.
+  Codex applies patches there too. Claude Code’s own permissions keep its file tools out
+  of the login folders. Both harnesses can still renew your login and spend your plan.
+- Local `work` jobs and the Git commands Durin runs on an agent’s checkout use the same
+  restricted access. See [Security](SECURITY.md) for the limits and platform requirements.
+
 ## 2.6.18
 
 - The new limit on memory counts only what your agents' programs really hold, leaves a grade that

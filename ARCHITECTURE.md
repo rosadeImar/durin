@@ -147,6 +147,25 @@ Codex's app server); `durin.computer.quota` asks it on the login its agents shar
 of its answer numbers and one short word alone, which the host says beside its setups and keeps in
 `.serving.json` with each failover.
 
+### Commands apart from the login
+
+For an added harness whose facts name a `room`, the host starts a second sandbox alongside
+the sandboxed harness on every turn, including a resume, model change or move to another
+account. This also applies to threads outside runs. The host starts both because a Mac cannot
+nest its sandbox. A local job and Git reading or pushing the agent’s clone take the command
+sandbox too. The run machine’s wall is unchanged.
+
+- Codex’s `environments.toml` names just that turn’s `exec-server` on loopback, with
+  `include_local = false`. The server gets the digest of a one-turn token. Only the harness
+  gets the file with the token. When the turn ends Durin removes the file and stops the server.
+- Claude Code’s `CLAUDE_CODE_SHELL_PREFIX` calls `computer.shell`. The caller and host
+  authenticate over a Unix socket with a secret in the harness’s folder. The caller passes
+  the working folder, command, environment without the harness’s keys and three file
+  descriptors. The host starts the process in its own group, returns its status and stops
+  the group when the caller leaves. The ACP session options carry the file permission rules.
+
+[Security](SECURITY.md) describes what each sandbox allows and the limits of those settings.
+
 ## A computer asked from afar
 
 On the relay's second wire a person's computer is asked, beside its runs' sessions, for what is no

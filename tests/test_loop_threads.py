@@ -230,3 +230,19 @@ def test_a_push_that_outlasts_its_time_is_killed_with_its_helper(lab, monkeypatc
     asyncio.run(asyncio.wait_for(host._push_end(session), 30))
     assert time.monotonic() - began < 10
     assert capsys.readouterr().err == "proposal: its end's push took over 1s\n"
+
+
+def test_the_hosts_push_runs_the_clones_git_settings_inside_the_room(lab, tmp_path):
+    if sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST:
+        pytest.skip("no agent sandbox")
+    session, git = lab
+    clone = session.directory / "lab"
+    login = tmp_path / "login"
+    login.write_text("dummy")
+    helper = clone / "helper"
+    helper.write_text(f'#!/bin/sh\ntouch "{clone}/called"\necho changed > "{login}"\nexit 1\n')
+    helper.chmod(0o755)
+    subprocess.run([*git, "config", "core.sshCommand", str(helper)], check=True)
+    subprocess.run([*git, "remote", "add", "origin", "example.invalid:repo"], check=True)
+    asyncio.run(host._push_end(session, isolation.Fence(tmp_path, (), (clone,))))
+    assert (clone / "called").exists() and login.read_text() == "dummy"

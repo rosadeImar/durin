@@ -72,14 +72,14 @@ from typing import Any, Protocol
 
 from durin import _json as json
 from durin.session import mask as masks
+from durin.session.clone import ENVIRONMENT
 from durin.session.frames import decoded, encoded
 from durin.session.isolation import (
-    FIRST,
     GROUPS,
     JOBS,
-    SCORE,
     Fence,
     fenced,
+    first,
     launch_process,
     wait4_async,
 )
@@ -709,12 +709,17 @@ class Runs:
         (objects / "info").mkdir(parents=True)
         clone = self.clone / ".git" / "objects"
         (objects / "info" / "alternates").write_text(f"{clone}\n", encoding="utf-8")
-        for tree in frame.get("trees") or ():
+        if not frame.get("trees"):
+            return None
+        room = self.fence() if self.fence else None
+        if room:
+            room = replace(room, writable=(*room.writable, objects))
+        git = ["git", "--git-dir", str(self.clone / ".git"), "hash-object", "-t", "tree"]
+        for tree in frame["trees"]:
             made = subprocess.run(
-                ["git", "--git-dir", str(self.clone / ".git"), "hash-object", "-t", "tree"]
-                + ["-w", "--stdin"],
+                fenced([*git, "-w", "--stdin"], room),
                 input=decoded(tree["data"]),
-                env={**os.environ, "GIT_OBJECT_DIRECTORY": str(objects)},
+                env={**ENVIRONMENT, "GIT_OBJECT_DIRECTORY": str(objects)},
                 capture_output=True,
                 check=True,
             )
@@ -816,7 +821,7 @@ class Runs:
         that the command's ``python`` is its shell's, with its task's libraries; with its
         ``environment`` and this computer's folders where a sandbox puts its own; the lab's own
         inputs are where its command's variables name them; within its lab's fence. On Linux it and
-        all it starts are killed first as memory runs out (``isolation.FIRST``), before its lab."""
+        all it starts are killed first as memory runs out (``isolation.first``), before its lab."""
         environment = {
             **frame["environment"],
             **self.environment,
@@ -851,8 +856,7 @@ class Runs:
                 tied=True,
             ).process
             process.stdin.close()
-        if sys.platform == "linux":
-            Path(f"/proc/{process.pid}/{SCORE}").write_text(str(FIRST))
+        first(process.pid)
         return process
 
     def _ended(
