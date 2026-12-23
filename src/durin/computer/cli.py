@@ -5,7 +5,7 @@ Mac and on Linux:
   where its key is missing or refused, by the setup ``CODE`` where the website gives one and it
   may pair (``pair.redeem``, no approval), else by its person's one browser step (``durin
   pair``); lays Git's credential helper for the Git host its key opens (``durin.rosadelmar.git``);
-  adds the harness whose chat runs it where it is not added yet, beside each one installed here
+  adds missing harnesses for the chat running setup and the programs found on this computer
   (``_added``); serves as its person's service from its folders (``durin service
   on``); and reads the doctor while it fails on what passes by itself (the service starting, the
   relay out of reach) until ``--wait`` has gone, exiting with its code. It reads no stdin, which
@@ -65,7 +65,7 @@ from pathlib import Path
 
 from durin import _json as json
 from durin.computer import doctor, host, sandbox, service
-from durin.harness import harnesses
+from durin.harness import adapter, harnesses
 from durin.rosadelmar import git, pair, release, site, update
 from durin.rosadelmar.relay import Unpaired, runs
 
@@ -160,20 +160,27 @@ def _step(as_json: bool, step: str, words: str) -> None:
 
 
 def _added(as_json: bool) -> None:
-    """Each harness installed here added (``harnesses.installed``), and the one whose chat runs this
-    process (``harnesses.chat``) where it is not among them, whatever else is, so that its person
-    sets up once and their agents can work in the program they set up from; a refusal said,
-    stopping nothing, since the doctor says what to do next."""
-    for word, why in harnesses.installed(sandbox.fence).items():
+    """Add local ACP commands first, then fetch missing adapters for the chat running setup
+    and the programs installed here. Say each refusal and go on to the doctor."""
+    refused = harnesses.installed(sandbox.fence)
+    for word, why in refused.items():
         _step(as_json, "harness", f"{word} is not added: {why}")
-    word = harnesses.chat(os.environ)
-    if word is None or harnesses.named_by(word) is not None:
-        return
-    _step(as_json, "harness", f"adding {word}, the program you are using")
-    try:
-        harnesses.add(word, fence=sandbox.fence)
-    except (harnesses.Refused, OSError) as error:
-        _step(as_json, "harness", f"{word} is not added: {error}")
+    chat = harnesses.chat(os.environ)
+    for held in harnesses.known():
+        word = held.word
+        if word == chat:
+            why = "the program you are using"
+        elif word not in refused and any(adapter.where(name) for name in held.runs.values()):
+            why = "which is on this computer"
+        else:
+            continue
+        if harnesses.named_by(word) is not None:
+            continue
+        _step(as_json, "harness", f"adding {word}, {why}")
+        try:
+            harnesses.add(word, fence=sandbox.fence)
+        except (harnesses.Refused, OSError) as error:
+            _step(as_json, "harness", f"{word} is not added: {error}")
 
 
 def _choice(names: list[str]) -> str:

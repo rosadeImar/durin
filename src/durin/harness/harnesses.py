@@ -1,13 +1,13 @@
 """The harnesses a person's computer runs its labs on: any program that speaks the Agent Client
-Protocol (ACP), added once by its person with ``rosadelmar computer harness add``, or in a script
+Protocol (ACP), added by setup, with ``rosadelmar computer harness add``, or in a script
 with ``add WORD`` or ``add WORD -- COMMAND...`` for one already on this computer.
 
 Each is one file, ``ROOT/WORD/harness.json`` (``Harness``): the word it was added by, the name and
 version it says of itself, the command that starts its ACP, every path whole, and the PATH of the
 shell that added it. ``add`` alone writes it, once the harness has answered (``check``), and beside
 it, for one it fetched, lays the files at ``ROOT/WORD/VERSION``. What it fetches is what ACP's
-registry lists (``REGISTRY``), at the version it lists, when its person adds it and at no other
-time; an npm package runs on the one Node of ``NODE``. A command of the person's own is started
+registry lists (``REGISTRY``), at the version it lists, when setup or its person adds it.
+An npm package runs on the one Node of ``NODE``. A command of the person's own is started
 where it is, renews itself, and stays when its word is added again alone.
 
 What we know of a few of them is data, ``src/durin/harness/facts/WORD.toml`` (``Facts``), found by
@@ -1483,8 +1483,8 @@ def remove(word: str) -> None:
 
 
 def installed(fence: Fenced) -> dict[str, str]:
-    """Add each known harness installed here already that was never added, by its own command
-    (``own``), checked within ``fence``. Nothing is fetched. Return why each refusal was made."""
+    """Add missing harnesses with their own local ACP command (``own``), checked within ``fence``.
+    Service startup stops here. Only setup fetches missing adapters. Return each refusal."""
     refused = {}
     here = {each.word for each in added()}
     for held in known():

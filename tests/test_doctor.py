@@ -19,7 +19,7 @@ import pytest
 
 from durin import _json as json
 from durin.computer import awake, cli, doctor, host, service
-from durin.harness import harnesses
+from durin.harness import adapter, harnesses
 from durin.rosadelmar import site, update
 from durin.rosadelmar.relay import Unpaired
 
@@ -441,6 +441,40 @@ def test_setup_pairs_a_computer_with_no_key_serves_and_waits_only_for_what_passe
     assert added == ["claude"]
     assert served == [service.arguments(*folders, key)]
     assert read == [key] * reads and all(folder.is_dir() for folder in folders)
+
+
+@pytest.fixture(autouse=True)
+def programs(monkeypatch):
+    here = {}
+    monkeypatch.setattr(adapter, "where", here.get)
+    return here
+
+
+def test_setup_fetches_only_missing_harnesses_for_programs_here(programs, monkeypatch, capsys):
+    """Outside a chat, setup fetches nothing on an empty computer. A refusal for one program
+    leaves the next to be added, and only the refused one is tried again."""
+    monkeypatch.setattr(harnesses, "chat", lambda environ: None)
+    added = set()
+    tried = []
+
+    def add(word, *, fence):
+        tried.append(word)
+        if word == "claude":
+            raise harnesses.Refused("it did not start")
+        added.add(word)
+
+    monkeypatch.setattr(harnesses, "add", add)
+    monkeypatch.setattr(harnesses, "named_by", lambda word: word if word in added else None)
+    cli._added(False)
+    assert not tried
+    programs.update(claude="/bin/claude", codex="/bin/codex")
+    cli._added(False)
+    assert tried == ["claude", "codex"]
+    said = capsys.readouterr().out
+    assert "claude is not added: it did not start" in said
+    assert "adding codex" in said
+    cli._added(False)
+    assert tried == ["claude", "codex", "claude"]
 
 
 @pytest.mark.parametrize("held", [False, True], ids=["not added", "added already"])

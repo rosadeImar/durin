@@ -3,6 +3,10 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.15
+
+- Setup now adds Codex and Claude Code automatically when it finds them on your computer.
+
 ## 2.6.14
 
 - **Codex agents try again after a rate limit or a temporary server error.** With recent
