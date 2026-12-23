@@ -50,12 +50,14 @@ message, ``{"setups": [ROW, ...], "unready": {NAME: WHY}, "room": BOOL, "wire": 
 "size": {"cores": N, "memory_bytes": N}}``: the rows it offers, of those each it cannot run a lab
 on now with why, whether it holds its labs in a room of ours, the wires whose labs its host serves
 (``LABS`` to ``WIRE``), and, a person's, its logical CPUs and memory. A host that can run
-grading rooms adds ``"grader": true`` independently of the wire its labs speak. It says
+grading rooms adds ``"grader": true`` independently of the wire its labs speak. A person's adds
+``"unsandboxed": {NAME: WHY}``, of the rows it offers each whose agents' commands do not run in a
+sandbox of their own, with why: empty where all do. It says
 it as each connection opens and again as it changes (``say``): on wire 1 on each run's connection,
 and on wire 2 once, up its one connection. The relay keeps its newest word while the computer holds
 a run and tells our end each of its keys beside where the computer stands, by its person, which our
-end reads in ``offered``, ``unready``, ``room``, ``wire``, ``grader`` and ``size``. There is no
-entry for a key that its host did not send or its relay did not pass along.
+end reads in ``offered``, ``unready``, ``unsandboxed``, ``room``, ``wire``, ``grader`` and ``size``.
+There is no entry for a key that its host did not send or its relay did not pass along.
 
 A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with neither a
 receipt nor any byte of what this end sent leaving it meanwhile, closes its connection, which dials
@@ -376,6 +378,7 @@ class _Run:
         self.since: dict[str, int] = {}
         self.offered: dict[str, list[dict[str, Any]]] = {}
         self.unready: dict[str, dict[str, str]] = {}
+        self.unsandboxed: dict[str, dict[str, str]] = {}
         self.resources: dict[str, dict[str, Any]] = {}
         self.room: dict[str, bool] = {}
         self.wire: dict[str, list[int]] = {}
@@ -558,6 +561,7 @@ class _Run:
             self.since = dict(said.get("since", {}))
             self.offered = dict(said.get("setups", {}))
             self.unready = dict(said.get("unready", {}))
+            self.unsandboxed = dict(said.get("unsandboxed", {}))
             self.resources = dict(said.get("resources", {}))
             self.room = dict(said.get("room", {}))
             self.wire = dict(said.get("wire", {}))

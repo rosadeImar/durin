@@ -1,49 +1,52 @@
-"""A turn's shell prefix. Only the three descriptors cross for I/O. The private file
-authenticates the caller even where another room can connect to a named Unix socket."""
+"""The words a turn's harness puts before a command, by which the host starts it in the turn's one
+room, so that what one leaves running the next finds. Only the three descriptors cross for I/O. The
+harness's own folder, which no command sees, holds the socket and the key that says a caller read
+it, since a Linux that makes no room lets any program find a socket."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import hmac
 import os
 import secrets
 import shlex
 import socket
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
+SOCKET = "shell"
 
-def _call(path: Path, command: str) -> int:
-    address, names, key = path.read_bytes().split(b"\n", 2)
+
+def _call(path: Path, command: list[str]) -> int:
+    names, key = path.read_bytes().split(b"\n", 1)
     exclude = set(os.fsdecode(names).split("\0"))
+    words = [
+        os.getcwd(),
+        str(len(command)),
+        *command,
+        *(f"{k}={v}" for k, v in os.environ.items() if k not in exclude),
+    ]
+    body = os.fsencode("\0".join(words))
+    # By its name alone: a socket's whole path holds 108 characters at most, 104 on a Mac.
+    os.chdir(path.parent)
     with socket.socket(socket.AF_UNIX) as peer:
-        peer.connect(address)
-        # A temporary socket path can be replaced. Check its owner before sending descriptors.
-        nonce = secrets.token_bytes(32)
-        peer.sendall(nonce)
-        proof = hmac.digest(key, nonce, "sha256")
-        if not secrets.compare_digest(peer.recv(32, socket.MSG_WAITALL), proof):
-            return 126
-        socket.send_fds(peer, [b"!"], [0, 1, 2])
-        words = [
-            os.getcwd(),
-            command,
-            *(f"{k}={v}" for k, v in os.environ.items() if k not in exclude),
-        ]
-        body = os.fsencode("\0".join(words))
-        peer.sendall(hmac.digest(key, b"caller" + nonce, "sha256") + len(body).to_bytes(8) + body)
+        peer.connect(SOCKET)
+        socket.send_fds(peer, [key], [0, 1, 2])
+        peer.sendall(len(body).to_bytes(8) + body)
         return int(peer.recv(16) or b"126")
 
 
 @contextlib.asynccontextmanager
 async def prefix(directory, own, room, shell, exclude):
+    """The words that run in ``room`` the command that follows them."""
     from durin.session import isolation
 
     loop = asyncio.get_running_loop()
     key = secrets.token_bytes(32)
     tasks = set()
+    inside = None
 
     async def serve(peer):
         with (
@@ -52,33 +55,25 @@ async def prefix(directory, own, room, shell, exclude):
             contextlib.ExitStack() as close,
             contextlib.ExitStack() as given,
         ):
-            nonce = b""
-            while len(nonce) < 32:
-                if not (part := await loop.sock_recv(peer, 32 - len(nonce))):
-                    return
-                nonce += part
-            await loop.sock_sendall(peer, hmac.digest(key, nonce, "sha256"))
             ready = asyncio.Event()
             loop.add_reader(peer, ready.set)
             try:
                 await ready.wait()
             finally:
                 loop.remove_reader(peer)
-            _, files, _, _ = socket.recv_fds(peer, 1, 3)
+            said, files, _, _ = socket.recv_fds(peer, len(key), 3)
             for fd in files:
                 given.callback(os.close, fd)
-            if len(files) != 3:
+            if len(files) != 3 or not secrets.compare_digest(said, key):
                 return
             reader, writer = await asyncio.open_unix_connection(sock=peer)
             close.callback(writer.close)
-            proof = hmac.digest(key, b"caller" + nonce, "sha256")
-            if not secrets.compare_digest(await reader.readexactly(32), proof):
-                return
             size = int.from_bytes(await reader.readexactly(8))
-            cwd, command, *pairs = os.fsdecode(await reader.readexactly(size)).split("\0")
+            cwd, count, *words = os.fsdecode(await reader.readexactly(size)).split("\0")
+            command, pairs = words[: int(count)], words[int(count) :]
             env = dict(pair.split("=", 1) for pair in pairs)
             process = await isolation.launch_async(
-                isolation.fenced(["/bin/bash", "-c", command], room),
+                isolation.fenced(command, inside),
                 environment={**env, **shell},
                 cwd=Path(cwd),
                 tied=True,
@@ -114,29 +109,34 @@ async def prefix(directory, own, room, shell, exclude):
             task.add_done_callback(tasks.discard)
 
     with (
-        tempfile.TemporaryDirectory(dir="/tmp") as folder,
         socket.socket(socket.AF_UNIX) as listener,
+        contextlib.nullcontext() if room is None else isolation.held(room) as first,
     ):
-        address = folder + "/shell"
-        listener.bind(address)
+        inside = room
+        if first is not None:
+            inside = replace(room, room=first)
+            # What leaves the group of its command is the room's still.
+            isolation.GROUPS[first] = directory
+        secret, address = own / "caller", own / SOCKET
+        address.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            (Path(folder) / "own").symlink_to(own)
+            listener.bind(f"{folder}/own/{SOCKET}")
         listener.listen()
         listener.setblocking(False)
-        secret, program = own / "caller", own / "prefix"
-        secret.write_bytes(os.fsencode(address + "\n" + "\0".join(exclude)) + b"\n" + key)
-        run = shlex.join([sys.executable, "-I", __file__, str(secret)])
-        program.write_text(f'#!/bin/sh\nexec {run} "$1"\n')
-        program.chmod(0o700)
+        secret.write_bytes(os.fsencode("\0".join(exclude)) + b"\n" + key)
         accepting = asyncio.create_task(accept())
         try:
-            yield shlex.quote(str(program))
+            yield shlex.join([sys.executable, "-I", __file__, str(secret)])
         finally:
             accepting.cancel()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(accepting, *tasks, return_exceptions=True)
-            secret.unlink(missing_ok=True)
-            program.unlink(missing_ok=True)
+            isolation.GROUPS.pop(first, None)
+            for path in (secret, address):
+                path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
-    sys.exit(_call(Path(sys.argv[1]), sys.argv[2]))
+    sys.exit(_call(Path(sys.argv[1]), sys.argv[2:]))

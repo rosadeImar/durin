@@ -58,7 +58,7 @@ import time
 import tomllib
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -127,12 +127,16 @@ class Facts:
     session ``mode`` with no approvals and no sandbox; what its session is opened with beside ACP's
     own (``meta``); its variables (``env``: a value may hold ``{model}`` and ``{effort}``, left out
     where the session names none, ``{session}``, the session's own folder, or ``~``, and a table is
-    given as JSON); a program of the person's own a variable names to it (``runs``); a folder of
+    given as JSON); a program of the person's own a variable names to it (``runs``), and the
+    oldest version of these that takes what a turn gives it (``least``); a folder of
     the session's own a variable names, which links the person's (``own``: ``_own``), and what it
     says, signed out, where they lack an entry it links (its ``lacking``: ``check``); what of its
     person's home its login is, each file, which its agents hold a copy of (``logins``), or folder,
     ending in ``/``, which a sandbox lets them reach (``login``: ``reach``);
-    how to send commands to a separate sandbox and which keys stay behind (``room``);
+    how to send commands to a separate sandbox (the ``server`` it asks, or the variable of what it
+    puts before each, ``prefix``, else by ``PROGRAMS``), which ``keys`` stay behind, and which
+    folders of its checkout and its home, whose files it would run, are ``empty`` for it and none of
+    its commands' to write (``room``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); the words of a turn that failed on its plan's limit (``limited``, else
     ``LIMITED``); and the program of its own that says its plan's limits, and the method it is asked
@@ -148,6 +152,7 @@ class Facts:
     meta: Mapping[str, Any] = field(default_factory=dict)
     env: Mapping[str, Any] = field(default_factory=dict)
     runs: Mapping[str, str] = field(default_factory=dict)
+    least: str | None = None
     own: Mapping[str, Any] | None = None
     login: tuple[str, ...] | None = None
     fails: str | None = None
@@ -439,9 +444,38 @@ def _environment(
     for name, value in tables.items():
         environment[name] = value if isinstance(value, str) else json.dumps(value)
     for variable, command in held.runs.items():
-        if (found := shutil.which(command, path=_path(harness))) is not None:
+        found = shutil.which(command, path=_path(harness))
+        if found is not None and not _outdated(harness, found):
             environment[variable] = found
     return environment
+
+
+def _outdated(harness: Harness, program: str) -> bool:
+    """Whether ``program``, its person's own, is older than ``harness`` takes (``least``): it then
+    runs the one it came with. One that does not say its version is not."""
+    held = harness.facts
+    if held is None or held.least is None:
+        return False
+    said = _version(program, os.stat(program).st_mtime_ns, _path(harness))
+    return () < said < _numbers(held.least)
+
+
+@functools.cache
+def _version(program: str, _changed: int, path: str) -> tuple[int, ...]:
+    """The version ``program`` says it is, asked once until its file changes."""
+    asked = [program, "--version"]
+    try:
+        said = subprocess.run(
+            asked, env={**os.environ, "PATH": path}, capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    return _numbers(said.stdout)
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    found = re.search(r"\d+(?:\.\d+)+", version)
+    return () if found is None else tuple(map(int, found[0].split(".")))
 
 
 def _path(harness: Harness) -> str:
@@ -454,7 +488,7 @@ def reach(
 ) -> tuple[tuple[Path, ...], tuple[Path, ...]] | None:
     """What of its person's home an agent of ``harness`` reaches in a sandbox
     (``isolation.Fence``): to read, the folder of Durin's own harnesses and their Node (``ROOT``'s),
-    the installation of each program its start and its facts name, each folder of its PATH,
+    each program its start and its facts name with its installation, each folder of its PATH,
     and what its own folder links of its person's beside its login;
     to read and write, its ``account``'s folder where it runs on one, and no other login's, else
     the folder of its login's copies and each folder of its login. None where it runs on its
@@ -476,11 +510,11 @@ def reach(
     readable = (
         ROOT.expanduser().parent,
         *linked,
-        *(_installation(program) for program in programs if program.exists()),
+        *_laid(programs),
         *(
             Path(folder)
             for folder in _path(harness).split(os.pathsep)
-            if folder and Path(folder).is_relative_to(home)
+            if folder and home in Path(folder).parents
         ),
     )
     writable = (
@@ -489,6 +523,19 @@ def reach(
         else (logins.folder(harness.word), *logins.folders(named or ()))
     )
     return tuple(dict.fromkeys(readable)), writable
+
+
+def serves(harness: Harness) -> tuple[Path, ...]:
+    """What the server that runs ``harness``'s commands is read from, where its facts name one."""
+    held = harness.facts
+    server = None if held is None or held.room is None else held.room.get("server")
+    found = None if server is None else shutil.which(held.runs[server], path=_path(harness))
+    return _laid(() if found is None else (Path(found),))
+
+
+def _laid(programs: Iterable[Path]) -> tuple[Path, ...]:
+    """Each of ``programs`` that is there, and its installation."""
+    return tuple(path for one in programs if one.exists() for path in (one, _installation(one)))
 
 
 def _installation(program: Path) -> Path:
@@ -581,6 +628,8 @@ def _opening(
         own_home.mkdir()
         home(own_home, fence, harness, account)
         own = Path(folder) / "own"
+        if fence is not None:
+            fence = dataclasses.replace(fence, writable=(*fence.writable, Path(folder)))
         if fence is not None and held is not None and held.own is not None:
             checks = CHECKS.expanduser() / harness.word / (account.name if account else ".person")
             stack.enter_context(_making(checks))
@@ -592,6 +641,8 @@ def _opening(
             # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
             **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
             "HOME": str(own_home),
+            # Claude Code keeps its own in /tmp, whatever TMPDIR says, unless this names a folder.
+            **({held.room["temporary"]: folder} if held and "prefix" in (held.room or {}) else {}),
             **_environment(harness, held, account, session=folder, **settings),
             **_own(harness, own, account),
         }
@@ -624,7 +675,8 @@ def _opening(
                     "initialize", acp_client.initialize(__version__, terminal_auth=True)
                 )
             )
-            return _opened(connection, said, empty, held, **settings)
+            meta = _meta(harness, Path(folder), account)
+            return _opened(connection, said, empty, held, meta, **settings)
         except acp_client._Refused as refused:
             return _answered(said, f"it refuses: {refused}", refused.error.get("code") == -32000)
         except acp_client._Ended:
@@ -648,17 +700,17 @@ def _opened(
     said: Mapping[str, Any],
     folder: Path,
     held: Facts | None,
+    meta: Mapping[str, Any],
     **settings: str | None,
 ) -> Checked:
     """A session opened on ``connection``, whose harness answered ``said`` as it began, as a lab's
-    is: with what it is opened with beside ACP's own (its facts' ``meta``: Claude Code's settings
-    and servers kept out), and in its facts' ``mode`` where the session offers it, as a lab's turn
-    sets it (``acp_client.settle``), so that a mode it refuses fails here as it would there."""
+    is: with what it is opened with beside ACP's own (``meta``: Claude Code's settings and servers
+    kept out, and its rules), and in its facts' ``mode`` where the session offers it, as a lab's
+    turn sets it (``acp_client.settle``), so that what it refuses fails here as it would there."""
     capabilities = said.get("agentCapabilities") or {}
     sessions = capabilities.get("sessionCapabilities") or {}
     if sessions.get("resume") is None and not capabilities.get("loadSession"):
         return _answered(said, "it cannot go on with a session, which a lab does after each rest")
-    meta = {} if held is None else held.meta
     opened = connection.call(
         "session/new",
         {"cwd": str(folder), "mcpServers": [], **({"_meta": dict(meta)} if meta else {})},
@@ -1038,14 +1090,20 @@ def _signing_in(
     """``harness`` signed in by ``way`` on the account ``on``, or its person's login: what it
     prints on its stderr (a link to open, where no browser opens) shown as it comes, and on WSL a
     link it opens opened in Windows' browser (``_opener``). On an account, run within ``fence``
-    where given so that it writes that login into the account's folder alone."""
+    where given so that it writes that login into the account's folder alone, each link it opens
+    opened outside it (``_browsing``)."""
     word = harness.word
     environment = _signing(harness, on)
-    with tempfile.TemporaryDirectory(prefix="durin-sign-in-") as opening:
+    with (
+        tempfile.TemporaryDirectory(prefix="durin-sign-in-") as opening,
+        contextlib.ExitStack() as stack,
+    ):
         folder = Path(opening)
         if _opener(folder, environment["PATH"]):
             environment["PATH"] = f"{folder}{os.pathsep}{environment['PATH']}"
         bounded = None if on is None or fence is None else fence(harness, (folder,), account=on)
+        if bounded is not None:
+            environment = stack.enter_context(_browsing(folder / "links", environment))
         process = subprocess.Popen(
             isolation.fenced(harness.start, bounded),
             stdin=subprocess.PIPE,
@@ -1072,6 +1130,33 @@ def _signing_in(
         given = {**environment, **(ways[way].get("env") or {})}
         command = [*harness.start, *(ways[way].get("args") or ())]
         subprocess.run(isolation.fenced(command, bounded), env=given, check=True)
+
+
+@contextlib.contextmanager
+def _browsing(folder: Path, environment: dict[str, str]) -> Iterator[dict[str, str]]:
+    """The environment of a harness that signs in within a fence, where it reaches no browser: each
+    link it opens there (``_openers``, in ``folder``) is opened here, by what opens one with
+    ``environment``; as it is where nothing does, for the harness to print its link."""
+    opens = shutil.which(
+        "open" if sys.platform == "darwin" else "xdg-open", path=environment["PATH"]
+    )
+    if opens is None:
+        yield environment
+        return
+    folder.mkdir()
+    looked = _Looked(folder / "opened", lambda link: subprocess.run([opens, link], env=environment))
+    ended = threading.Event()
+
+    def look() -> None:
+        while not ended.wait(LOOK_SECONDS):
+            looked.look()
+
+    threading.Thread(target=look, daemon=True).start()
+    try:
+        path = f"{folder}{os.pathsep}{environment['PATH']}"
+        yield {**environment, "PATH": path, "BROWSER": str(_openers(folder))}
+    finally:
+        ended.set()
 
 
 # Where Linux says which kernel it runs on: Windows' (WSL) names Microsoft.
@@ -1290,7 +1375,7 @@ def _headless(
         environment["PATH"] = f"{folder}{os.pathsep}{environment['PATH']}"
         environment["BROWSER"] = str(_openers(folder))
         bounded = None if on is None or fence is None else fence(harness, (folder,), account=on)
-        looked = _Looked(folder / "opened", said)
+        looked = _Looked(folder / "opened", said.opened)
         process, printer = _printing(
             isolation.fenced(harness.start, bounded), environment, said, acp=True
         )
@@ -1321,7 +1406,7 @@ def _headless(
 
         threading.Thread(target=asked, daemon=True).start()
         try:
-            _awaited(lambda: not answered.empty(), looked, deadline, timeout, cancel)
+            _awaited(lambda: not answered.empty(), looked, said, deadline, timeout, cancel)
         finally:
             _stopped(process)
             printer.join(PROMPT_SECONDS)
@@ -1339,7 +1424,7 @@ def _headless(
         if read_input is not None:
             threading.Thread(target=_forwarded, args=(process, read_input), daemon=True).start()
         try:
-            _awaited(lambda: process.poll() is not None, looked, deadline, timeout, cancel)
+            _awaited(lambda: process.poll() is not None, looked, said, deadline, timeout, cancel)
         finally:
             _stopped(process)
             printer.join(PROMPT_SECONDS)
@@ -1364,10 +1449,10 @@ def _openers(folder: Path) -> Path:
 
 class _Looked:
     """The links a harness opened (``_openers``), read from their file as it grows, each web link
-    said (``_Headless.opened``)."""
+    given to ``opened``."""
 
-    def __init__(self, path: Path, said: _Headless) -> None:
-        self.path, self.said, self.offset = path, said, 0
+    def __init__(self, path: Path, opened: Callable[[str], object]) -> None:
+        self.path, self.opened, self.offset = path, opened, 0
 
     def look(self) -> None:
         try:
@@ -1380,7 +1465,7 @@ class _Looked:
         self.offset += len(whole)
         for line in whole.decode(errors="replace").splitlines():
             if _LINK.fullmatch(line.strip()):
-                self.said.opened(line.strip())
+                self.opened(line.strip())
 
 
 def _printing(
@@ -1417,6 +1502,7 @@ def _printing(
 def _awaited(
     ready: Callable[[], bool],
     looked: _Looked,
+    said: _Headless,
     deadline: float,
     timeout: float,
     cancel: threading.Event | None,
@@ -1425,7 +1511,7 @@ def _awaited(
     ``cancel`` is set, or ``deadline`` passes, first."""
     while not ready():
         looked.look()
-        looked.said.waited()
+        said.waited()
         if cancel is not None and cancel.is_set():
             raise Refused("its sign-in was cancelled")
         if time.monotonic() >= deadline:
@@ -1581,6 +1667,11 @@ def _logins(harness: Harness, account: logins.Account | None) -> dict[Path, Path
     return {} if named is None else logins.places(harness.word, named)
 
 
+# What a harness starts its commands by, where it takes them from its PATH: each program runs its
+# own name in the commands' room, by the words the variable holds.
+PROGRAMS, RUNS = Path(__file__).resolve().parent / "programs", "DURIN_RUNS"
+
+
 @contextlib.asynccontextmanager
 async def tools(
     harness: Harness,
@@ -1594,21 +1685,37 @@ async def tools(
     """One turn's commands, launched by the host with only the lab's environment, each counted as
     what the session in ``directory`` runs (``isolation.GROUPS``)."""
     held, scratch = harness.facts, directory / "scratch"
-    assert held and held.room and held.own
-    own = held.own["variable"]
+    assert held and held.room
+    own = held.own["variable"] if held.own else None
     for key in held.room["keys"]:
         shell.pop(key, None)
     shell.update(dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(scratch)))
+    # Where zsh, a Mac's shell, writes a heredoc, which is /tmp else, whatever TMPDIR says.
+    shell["TMPPREFIX"] = f"{scratch}/zsh"
     shell.pop("SHELL", None)
-    if variable := held.room.get("prefix"):
-        environment[held.room["temporary"]] = str(scratch)
-        exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, variable, own, "SHELL"}
-        async with prefix(directory, Path(environment[own]), room, shell, exclude) as program:
-            environment[variable] = program
+    if "server" not in held.room:
+        from durin.harness import acp
+
+        given, variable = environment.copy(), held.room.get("prefix")
+        exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, RUNS, "SHELL"}
+        exclude |= {name for name in (variable, own) if name}
+        folder = Path(environment[own]) if own else directory / acp.HOME
+        folder.mkdir(parents=True, exist_ok=True)
+        async with prefix(directory, folder, room, shell, exclude) as run:
+            if variable:
+                program = folder / "prefix"
+                program.write_text(f'#!/bin/sh\nexec {run} /bin/bash -c "$1"\n')
+                program.chmod(0o700)
+                environment[held.room["temporary"]] = str(scratch)
+                environment[variable] = shlex.quote(str(program))
+            else:
+                environment[RUNS] = run
+                environment["PATH"] = f"{PROGRAMS}{os.pathsep}{environment['PATH']}"
             try:
                 yield
             finally:
-                environment.pop(variable, None)
+                environment.clear()
+                environment.update(given)
         return
     executable = environment.get(held.room["server"])
     if not executable:
@@ -1651,22 +1758,15 @@ async def tools(
         await isolation.stop_async(process, process.pid)
 
 
-def start(
-    harness: Harness,
-    model: str | None,
-    effort: str | None,
-    directory: Path,
-    account: logins.Account | None = None,
-) -> tuple[list[str], dict[str, str], str]:
-    """A lab's one launch of ``harness``: the client of a turn around its command, given where the
-    session's record lies in its ``directory`` and the ``model`` (its harness's word off) and
-    ``effort`` its session names; the variables its facts set, on its person's login or its
-    ``account``; and where else its programs are, the
-    PATH of the shell that added it, which comes last on the lab's."""
+def _meta(
+    harness: Harness, directory: Path, account: logins.Account | None = None
+) -> dict[str, Any]:
+    """What a session of ``harness`` in ``directory`` is opened with beside ACP's own: its facts'
+    ``meta``, and, where they put a prefix before its commands, the rules that keep its own file
+    tools from its login."""
     from durin.harness import acp
 
-    held, record = harness.facts, adapter.on(harness.program)
-    named, word = adapter.unworded(model), record.prefix or ""
+    held = harness.facts
     meta = {} if held is None else dict(held.meta)
     if held and held.room and "prefix" in held.room:
         paths = [
@@ -1686,6 +1786,26 @@ def start(
         ]
         options = meta["claudeCode"]["options"]
         meta = {"claudeCode": {"options": {**options, "settings": {"permissions": {"deny": deny}}}}}
+    return meta
+
+
+def start(
+    harness: Harness,
+    model: str | None,
+    effort: str | None,
+    directory: Path,
+    account: logins.Account | None = None,
+) -> tuple[list[str], dict[str, str], str]:
+    """A lab's one launch of ``harness``: the client of a turn around its command, given where the
+    session's record lies in its ``directory`` and the ``model`` (its harness's word off) and
+    ``effort`` its session names; the variables its facts set, on its person's login or its
+    ``account``; and where else its programs are, the
+    PATH of the shell that added it, which comes last on the lab's."""
+    from durin.harness import acp
+
+    held, record = harness.facts, adapter.on(harness.program)
+    named, word = adapter.unworded(model), record.prefix or ""
+    meta = _meta(harness, directory, account)
     command = [
         sys.executable,
         "-I",

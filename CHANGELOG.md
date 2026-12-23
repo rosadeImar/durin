@@ -13,6 +13,18 @@ release's notes.
   restricted access. See [Security](SECURITY.md) for the limits and platform requirements.
 - The limit on memory counts what runs in the second sandbox, with what a command of Claude Code's
   leaves running in the background.
+- **A sandbox now starts empty.** It holds the system's programs, the agent's own folders and your
+  network, and nothing else of your computer: not your other files, your running programs or your
+  system's services. Before, it kept an agent from your files and still shared the rest. Linux needs
+  `bubblewrap` for it: where it is missing, `rosadelmar computer status` prints the command to
+  paste, and your agents work on as before until then.
+- An agent's commands no longer find programs you installed in your home, such as `uv` or conda. To
+  let them, add the folder to `~/.config/durin/sandbox-reads`, one a line.
+- On a Mac, an agent's commands use a scratch folder in place of `/tmp`.
+- Grading on a Linux older than 6.7 needs `bubblewrap`.
+- **Antigravity's commands run in that separate sandbox too.** It uses nothing that the folders
+  `.agents`, `.agent`, `_agents` and `_agent` of its checkout hold, and its commands can read these
+  and not change them.
 - Antigravity 1.6 finds its login in the sandbox again: it keeps it in a new file.
 
 ## 2.6.18

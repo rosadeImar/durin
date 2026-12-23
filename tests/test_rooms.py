@@ -1,9 +1,11 @@
 """The agent's programs get a turn of their own, without the harness's login."""
 
 import asyncio
+import errno
 import hashlib
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -11,9 +13,9 @@ import tomllib
 
 import pytest
 
-from durin.computer import resources, shell
+from durin.computer import resources, sandbox, shell
 from durin.harness import harnesses
-from durin.session import isolation
+from durin.session import isolation, session_program
 
 
 def test_each_turn_names_only_its_server_and_retires_its_token(tmp_path):
@@ -81,6 +83,8 @@ def test_the_shell_stops_its_command_when_the_caller_goes(tmp_path):
         async with shell.prefix(tmp_path, tmp_path, None, {"PATH": os.defpath}, ()) as prefix:
             caller = await asyncio.create_subprocess_exec(
                 *shlex.split(prefix),
+                "/bin/bash",
+                "-c",
                 "echo $$; exec sleep 600",
                 stdout=asyncio.subprocess.PIPE,
             )
@@ -158,7 +162,7 @@ def test_what_a_command_leaves_running_goes_on_until_the_turn_ends(tmp_path):
             async def left(code):
                 line = f"{shlex.join([sys.executable, '-c', code])} > /dev/null & echo $!"
                 caller = await asyncio.create_subprocess_exec(
-                    *shlex.split(prefix), line, stdout=asyncio.subprocess.PIPE
+                    *shlex.split(prefix), "/bin/bash", "-c", line, stdout=asyncio.subprocess.PIPE
                 )
                 said, _ = await asyncio.wait_for(caller.communicate(), 10)
                 assert caller.returncode == 0
@@ -179,6 +183,130 @@ def test_what_a_command_leaves_running_goes_on_until_the_turn_ends(tmp_path):
     assert not isolation.GROUPS and not isolation.JOBS
 
 
+def test_a_harness_that_finds_its_shell_on_its_path_starts_it_in_the_room(tmp_path):
+    harness = harnesses.Harness("agy", "antigravity-acp", "1", None, ("/x",), "")
+    env, given = {"PATH": os.defpath, "GEMINI_API_KEY": "dummy"}, {"PATH": os.defpath}
+
+    async def run():
+        async with harnesses.tools(harness, env, tmp_path, tmp_path, None, given, shell.prefix):
+            line = 'echo "$0 $1 $HOME $GEMINI_API_KEY$DURIN_RUNS"; exit 42'
+            process = await asyncio.create_subprocess_exec(
+                shutil.which("bash", path=env["PATH"]), "-c", line, "a", "b c", env=env, stdout=-1
+            )
+            out, _ = await asyncio.wait_for(process.communicate(), 15)
+            assert process.returncode == 42
+            assert out.decode() == f"a b c {tmp_path / 'scratch'} \n"
+
+    asyncio.run(run())
+    assert env == {"PATH": os.defpath, "GEMINI_API_KEY": "dummy"}
+
+
+@pytest.mark.skipif(isolation.unsandboxed() is not None, reason="no room here")
+def test_a_folder_whose_files_a_harness_would_run_is_empty_for_it_and_no_commands_to_write(
+    tmp_path, monkeypatch
+):
+    """Its commands find what the checkout tracks there, so that Git misses nothing of it, and can
+    lay nothing there, where there is such a folder and where there is none."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    harness = harnesses.Harness("agy", "antigravity-acp", "1", None, ("/x",), "")
+    work, session = tmp_path / "work", tmp_path / "session"
+    for folder in (work / ".agents", session / "scratch"):
+        folder.mkdir(parents=True)
+    (work / ".agents/x").touch()
+    git = ["git", "-c", "user.name=a", "-c", "user.email=a@b"]
+    for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+        subprocess.run([*git, *words], cwd=work, check=True)
+    (work / "_agents").symlink_to(".agents")
+    given = {"writable": (session, work), "scratch": session / "scratch"}
+    (link,) = sandbox.filled(sandbox.fence(harness, **given))
+    assert link == work / "_agents"
+    link.unlink()  # as the host does before a turn: it would lead past the folder laid there
+
+    def said(line, agent):
+        command = ["/bin/sh", "-c", f"cd {work}; {line}"]
+        fence = sandbox.fence(harness, agent=agent, **given)
+        return subprocess.run(isolation.fenced(command, fence), capture_output=True, text=True)
+
+    home = session / "tmp/home/.gemini/config"
+    laid = (
+        "for at in .agents .agent _agents _agent {}; do mkdir -p $at/y || mv $at z; done; ls -A {}"
+    )
+    said(laid.format(home, home), agent=False)
+    said(laid.format("", ""), agent=True)
+    assert not any((work / name / "y").exists() for name in (".agents", ".agent", "_agent", "z"))
+    assert "x" not in said("ls .agents", agent=False).stdout
+    assert said("ls .agents; git status --porcelain", agent=True).stdout == "x\n"
+
+
+KEYCTL = """import ctypes, os
+system, calls = ctypes.CDLL(None, use_errno=True), {"x86_64": 250, "aarch64": 219}
+system.syscall(calls[os.uname().machine], 0, -3, 0)
+print(ctypes.get_errno())
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux" or isolation.unsandboxed(), reason="no room here")
+def test_a_turns_commands_share_a_room_that_holds_what_it_is_handed(tmp_path):
+    """Of the computer there is only what the fence names: none of its person's home, processes or
+    services. What a command leaves running, a daemon too, the next one finds, and it ends with the
+    turn; a file its harness leaves in /tmp is in theirs."""
+    home, work, scratch, own = (tmp_path / name for name in ("home", "work", "scratch", "own"))
+    for folder in (home, work, scratch, own):
+        folder.mkdir()
+    (home / "mine").write_text("their person's")
+    room = isolation.Fence(home, session_program.installed(), (work, scratch), scratch=scratch)
+    outer = isolation.Fence(home, session_program.installed(), (own, work), scratch=scratch)
+
+    async def run():
+        async with shell.prefix(tmp_path, own, room, {"PATH": os.defpath}, ()) as prefix:
+
+            async def said(line):
+                caller = isolation.fenced([*shlex.split(prefix), "/bin/bash", "-c", line], outer)
+                running = await isolation.launch_async(caller, cwd=work, tied=True)
+                out, err = await asyncio.wait_for(running.communicate(), 20)
+                assert running.returncode == 0, err
+                return out.decode().split()
+
+            subprocess.run(isolation.fenced(["touch", "/tmp/script"], outer), check=True)
+            assert await said("ls /tmp") == ["script"]
+            await said(f"! test -e {home} && ! test -e {own} && test -e {work}")
+            assert await said("find /run -type s") == []
+            # The kernel keeps a person's keys by user, whatever room they are in.
+            assert await said(shlex.join([sys.executable, "-c", KEYCTL])) == [str(errno.EPERM)]
+            pid, daemon = await said(
+                "sleep 600 > /dev/null 2>&1 & echo $!; "
+                "setsid -f sleep 601 > /dev/null 2>&1; pgrep -x -f 'sleep 601'"
+            )
+            assert await said("pgrep -x sleep") == [pid, daemon]
+            assert set(await said("ps -A -o comm=")) == {"cat", "sleep", "ps"}
+            await said(f"kill {pid}; sleep 0.2; ! kill -0 {pid} 2> /dev/null")
+            # What is left is the room's first program and the daemon, counted still.
+            ps = subprocess.check_output(isolation.PS, text=True)
+            return [held for *_, held, _ in isolation.processes(ps, isolation.GROUPS)]
+
+    held = asyncio.run(run())
+    assert len(held) == 2 and all(_state(pid) in ("", "Z") for pid in held)
+    assert not isolation.GROUPS
+
+
+@pytest.mark.skipif(
+    isolation.landlock() < isolation.LANDLOCK_LEAST, reason="this kernel takes no Landlock 2"
+)
+def test_a_linux_that_makes_no_room_still_keeps_a_command_to_its_fence(tmp_path):
+    home = tmp_path / "home"
+    (home / "work").mkdir(parents=True)
+    (home / "mine").write_text("their person's")
+    fence = isolation.Fence(home, (), (home / "work",))
+    words = isolation.fenced(["/bin/sh", "-c", f"touch {home}/work/made; cat {home}/mine"], fence)
+    program = (
+        "import sys; from durin.session import isolation; isolation.BWRAP_PATH = '/none'; "
+        "isolation._fence(sys.argv[1:])"
+    )
+    done = subprocess.run([sys.executable, "-c", program, *words[4:]], capture_output=True)
+    assert done.returncode == 1 and b"Permission denied" in done.stderr, done
+    assert (home / "work/made").exists()
+
+
 def _state(pid):
     """A process's state, as `ps` says it, in one letter: nothing where it has gone."""
     said = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
@@ -186,7 +314,6 @@ def _state(pid):
 
 
 def test_the_harness_can_renew_its_login_while_the_agent_cannot_truncate_it(tmp_path, monkeypatch):
-    from durin.computer import sandbox
     from durin.harness import logins
 
     if not isolation.can_grade():
@@ -203,7 +330,7 @@ print("started", flush=True)
 input()
 try:
     os.truncate(sys.argv[1], 0)
-except PermissionError:
+except OSError:
     sys.exit(0)
 sys.exit(1)
 """

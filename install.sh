@@ -113,7 +113,7 @@ durin_install() {
     done
     case "$status" in
       200) ;;
-      401 | 403) echo "install: $site refused the request for this computer's release ($status)" >&2; exit 6 ;;
+      401 | 403) echo "install: $site refuses this computer's key (revoked, or its person is in no team now): remove $keyed and run this line again, which pairs it afresh" >&2; exit 6 ;;
       409) echo "install: $site names no release of rosadelmar for $platform yet: try the line again later" >&2; exit 6 ;;
       *) echo "install: $site answered $status for this computer's release: try the line again" >&2; exit 5 ;;
     esac

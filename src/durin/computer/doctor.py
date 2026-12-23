@@ -181,6 +181,7 @@ def check(key: Path, service: bool = False) -> Report:
         report.noted(f"harness {harness.word}", said.why is None, stood(harness, said))
         own = harnesses.account(harness, None)
         fenced = sandbox.fence(harness, account=own) is not None
+        fenced &= sandbox.unsandboxed(harness) in (None, sandbox.UNHELD)
         report.noted(f"sandbox {harness.word}", fenced, sandbox.said(harness))
     if not any(each["works"] for each in report.harnesses):
         words = [each["word"] for each in report.harnesses]

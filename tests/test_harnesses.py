@@ -281,7 +281,9 @@ def test_the_doctor_opens_a_harness_as_its_labs_are_opened(scripted, tmp_path, m
         os.environ["PATH"],
     )
     assert harnesses.check(claude).why is None
-    assert [each["_meta"] for each in opened] == [harnesses.facts("claude").meta]
+    (options,) = (each["_meta"]["claudeCode"]["options"] for each in opened)
+    assert options.items() >= harnesses.facts("claude").meta["claudeCode"]["options"].items()
+    assert options["settings"]["permissions"]["deny"]  # a turn's rules, which it may refuse
 
 
 class _Spoken:
@@ -581,7 +583,7 @@ def test_a_working_login_keeps_the_methods_the_agent_offers_to_add_another(tmp_p
         "agentCapabilities": {"loadSession": True},
         "authMethods": [{"id": "browser", "name": "Use your browser"}, {"id": "device"}],
     }
-    result = harnesses._opened(_Spoken({"sessionId": "s"}), said, tmp_path, None)
+    result = harnesses._opened(_Spoken({"sessionId": "s"}), said, tmp_path, None, {})
     assert not result.signed_out and result.why is None
     assert result.sign_in == (("browser", "Use your browser"), ("device", "device"))
 
@@ -689,6 +691,39 @@ def test_on_wsl_a_sign_in_opens_its_link_in_windows_browser_reading_none_of_it_a
     assert not harnesses._opener(tmp_path, str(windows))
     kernel.write_text("Linux version 6.12.115+deb13.1-cloud-amd64\n")
     assert not harnesses._opener(tmp_path, "/nowhere")
+
+
+def test_a_claude_code_older_than_its_adapter_takes_gives_way_to_the_adapters_own(
+    tmp_path, monkeypatch
+):
+    """An old one refuses the rules a turn gives it, so that its person's agents would run no turn:
+    the adapter is named none and runs the one it came with. One that is new enough, or that does
+    not say its version, is the person's own as before."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for says, runs in (("2.1.99", False), ("2.1.327", True), ("2.2.0", True), ("no", True)):
+        own = tmp_path / says / "claude"
+        own.parent.mkdir()
+        own.write_text(f"#!/bin/sh\necho '{says} (Claude Code)'\n")
+        own.chmod(0o755)
+        path = f"{own.parent}{os.pathsep}{os.defpath}"
+        claude = harnesses.Harness("claude", "claude", "1", "claude-acp", ("/x",), path)
+        _, environment, _ = harnesses.start(claude, None, None, tmp_path / "session")
+        assert environment.get("CLAUDE_CODE_EXECUTABLE") == (str(own) if runs else None), says
+
+
+def test_a_link_a_harness_opens_in_its_sandbox_is_opened_outside_it(tmp_path):
+    """A sandbox holds no browser: a person who signs a harness in there still sees its page."""
+    opens, opened = "open" if sys.platform == "darwin" else "xdg-open", tmp_path / "opened"
+    (tmp_path / opens).write_text(f'#!/bin/sh\necho "$1" > {opened}\n')
+    (tmp_path / opens).chmod(0o755)
+    outside = {"PATH": f"{tmp_path}{os.pathsep}{os.defpath}"}
+    link = "https://sign.in/?state=abc"
+    with harnesses._browsing(tmp_path / "links", outside) as inside:
+        subprocess.run([inside["BROWSER"], link], env=inside, check=True)
+        deadline = time.monotonic() + 10
+        while not (opened.exists() and opened.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert opened.read_text() == link + "\n"
 
 
 def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):

@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -18,55 +20,129 @@ from durin.computer import sandbox as sandboxes
 from durin.harness import harnesses, logins
 from durin.session import isolation
 from durin.session.isolation import Fence
+from durin.session.session_program import python_roots
 
 CODEX = harnesses.Harness("codex", "@agentclientprotocol/codex-acp", "1", "codex-acp", ("/x",), "")
 
 
-def test_a_fence_reads_only_what_it_names_of_its_home_and_writes_only_what_it_may(tmp_path):
-    """Nothing of the home is read but what the fence names, and nothing anywhere written but what
-    it names writable and the system's devices and temporary folders."""
-    home = tmp_path / "home"
-    run, tools = home / "durin/runs/r", home / ".local/share/durin"
-    for folder in (run, tools):
-        folder.mkdir(parents=True)
-    fence = Fence(home=home, readable=(tools,), writable=(run,))
-    profile = isolation.profile(fence).splitlines()
-    assert profile[:4] == [
-        "(version 1)",
-        "(allow default)",
-        f'(deny file-read-data (subpath "{home}"))',
-        '(deny file-write* (subpath "/"))',
-    ]
-    reads, writes = profile[-2], profile[-1]
-    assert reads.startswith("(allow file-read-data ") and writes.startswith("(allow file-write* ")
-    assert f'(subpath "{tools}")' in reads and f'(subpath "{tools}")' not in writes
-    assert f'(subpath "{run}")' in reads and f'(subpath "{run}")' in writes
-    assert '(deny process-exec (literal "/usr/bin/security"))' in profile
-    keychains = home / "Library/Keychains"
+def test_a_mac_fence_opens_only_what_it_names_and_the_keychain_only_to_a_login_there(tmp_path):
+    """A Mac's fence is closed but for ``MAC_ROOM``: of the folders it is given it opens each for
+    reading, those writable for writing, and in a grading room neither for sockets, which has no
+    network; the Keychain's services are open where the fence writes its person's Keychains."""
+    tools, run = tmp_path / "tools", tmp_path / "run"
+    keychains = tmp_path / "Library/Keychains"
     keychains.mkdir(parents=True)
-    with_keychains = isolation.profile(Fence(home=home, readable=(tools,), writable=(keychains,)))
-    assert '(deny process-exec (literal "/usr/bin/security"))' not in with_keychains
+    said = isolation.profile(Fence(tmp_path, (tools,), (run,)))
+    assert "(deny default)" in said and "(allow default)" not in said
+    for path, writes in ((tools, False), (run, True)):
+        assert f'(allow file-read* file-map-executable (subpath "{path}"))' in said
+        assert f'(allow network-bind network-outbound (subpath "{path}"))' in said
+        assert (f'(allow file-write* (subpath "{path}"))' in said) is writes
+    assert "(define keychains #f)" in said and "(define network #t)" in said
+    assert "(define keychains #t)" in isolation.profile(Fence(tmp_path, (), (keychains,)))
+    room = isolation.profile(Fence(tmp_path, (tools,), (run,), deny_network=True))
+    assert "(define network #f)" in room and "(allow network-bind network-outbound (sub" not in room
 
 
-def test_a_mac_fence_without_keychains_puts_the_no_keychain_security_shim_first_on_path(
-    tmp_path, monkeypatch
-):
-    """On a Mac without Keychain access, ``isolation.fenced`` prepends ``NO_KEYCHAIN`` to PATH so
-    tools that run ``security`` by name (Claude Code) see exit 44 on finds and exit 1 on writes
-    and fall back to plaintext files, while ``/usr/bin/security`` remains blocked by the profile."""
-    home = tmp_path / "home"
-    account, keychains = home / "accounts/claude/work", home / "Library/Keychains"
-    for folder in (account, keychains):
-        folder.mkdir(parents=True)
-    monkeypatch.setattr(sys, "platform", "darwin")
-    without = isolation.fenced(["/bin/true"], Fence(home=home, readable=(), writable=(account,)))
-    assert str(isolation.NO_KEYCHAIN) in without
-    with_kc = isolation.fenced(["/bin/true"], Fence(home=home, readable=(), writable=(keychains,)))
-    assert with_kc[-1] == "/bin/true" and str(isolation.NO_KEYCHAIN) not in with_kc
-    # The shim itself exits 44 on find-* and 1 on writes.
-    shim = str(isolation.NO_KEYCHAIN / "security")
-    assert subprocess.run([shim, "find-generic-password", "-s", "x"]).returncode == 44
-    assert subprocess.run([shim, "add-generic-password", "-s", "x"]).returncode == 1
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac's sandbox")
+def test_a_mac_fence_holds_a_command_to_its_folders_and_sockets(tmp_path):
+    """A command in a Mac's fence runs Python's process pool, a pseudo-terminal and a server of its
+    own, and connects to the socket its fence names; it lists no temporary folder, reads and links
+    in no file outside its fence, connects to no other socket, and is told of no Keychain nor of
+    the arguments of a process outside."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as short:  # a socket's path holds 104 bytes
+        root = Path(short).resolve()
+        for name in ("work", "named", "other"):
+            (root / name).mkdir()
+        (root / "other/secret").write_text("theirs")
+        with (
+            socket.socket(socket.AF_UNIX) as named,
+            socket.socket(socket.AF_UNIX) as other,
+        ):
+            for held, name in ((named, "named"), (other, "other")):
+                held.bind(str(root / name / "s"))
+                held.listen()
+            program = root / "work/program.py"
+            program.write_text(MAC_COMMAND)
+            fence = Fence(Path.home(), (*python_roots(), root / "named"), (root / "work",))
+            done = subprocess.run(
+                isolation.fenced(
+                    [sys.executable, "-I", str(program), str(root), str(os.getpid())], fence
+                ),
+                env={"TMPDIR": str(root / "work"), "PATH": "/usr/bin:/bin"},
+                cwd=root / "work",
+                capture_output=True,
+            )
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac's Keychain")
+def test_a_mac_fence_saves_a_login_in_the_keychains_it_writes(tmp_path):
+    """A harness whose login a Mac's Keychain holds saves the one it refreshed there, and reads it
+    back: here in a keychain of the test's own, by its path, in a home of its own."""
+    keychain = tmp_path / "Library/Keychains/own.keychain-db"
+    keychain.parent.mkdir(parents=True)
+    fence = Fence(tmp_path, (), (keychain.parent,))
+    item = ("-s", "durin-test", "-a", "durin")
+
+    def security(*words: str, within: Fence | None = fence) -> str:
+        done = subprocess.run(
+            isolation.fenced(["/usr/bin/security", *words, str(keychain)], within),
+            env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    security("create-keychain", "-p", "test", within=None)
+    try:
+        for held in ("first", "second"):
+            security("add-generic-password", "-U", *item, "-w", held)
+            assert security("find-generic-password", *item, "-w") == held
+    finally:
+        security("delete-keychain", within=None)
+
+
+MAC_COMMAND = """
+import ctypes, multiprocessing, os, pty, socket, subprocess, sys
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+def dial(path):
+    with socket.socket(socket.AF_UNIX) as dialled:
+        dialled.connect(str(path))
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    for way in ("spawn", "forkserver"):
+        with ProcessPoolExecutor(2, multiprocessing.get_context(way)) as pool:
+            assert list(pool.map(abs, [-1, -2])) == [1, 2]
+    assert pty.spawn(["/bin/ls"]) == 0
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        socket.create_connection(server.getsockname()).close()
+    dial(root / "named/s")
+    secret = root / "other/secret"
+    for refused in (
+        lambda: os.listdir("/private/tmp"),
+        lambda: secret.read_text(),
+        lambda: os.link(secret, root / "work/linked"),
+        lambda: (root / "named/mine").touch(),
+        lambda: dial(root / "other/s"),
+    ):
+        try:
+            refused()
+        except PermissionError:
+            continue
+        raise AssertionError("reached what its fence does not name")
+    asked = ["/usr/bin/security", "find-generic-password", "-s", "none"]
+    assert subprocess.run(asked, capture_output=True).returncode == 44
+    size = ctypes.c_size_t(1 << 20)
+    process = (ctypes.c_int * 3)(1, 49, int(sys.argv[2]))  # KERN_PROCARGS2 of its starter
+    held = ctypes.create_string_buffer(size.value)
+    assert ctypes.CDLL(None).sysctl(process, 3, held, ctypes.byref(size), None, 0)
+"""
 
 
 def test_every_harness_we_hold_facts_of_names_its_login():
@@ -116,6 +192,38 @@ def test_linux_without_landlock_runs_its_agents_in_no_fence_and_says_why(tmp_pat
     monkeypatch.setattr(isolation, "landlock", lambda: 1)
     assert sandboxes.fence(CODEX) is None
     assert "kernel takes Landlock 1" in sandboxes.said(CODEX)
+
+
+@pytest.mark.parametrize(
+    ("version", "room", "grades"),
+    [(2, True, False), (3, False, False), (3, True, True), (4, False, True)],
+)
+def test_a_linux_grades_only_where_a_grade_has_no_network(monkeypatch, version, room, grades):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(isolation, "landlock", lambda: version)
+    monkeypatch.setattr(isolation, "unsandboxed", lambda: None if room else "no bubblewrap")
+    assert isolation.can_grade() is grades
+
+
+def test_a_computer_says_whose_commands_run_in_no_sandbox_and_the_line_to_paste(monkeypatch):
+    """A public board asks for it: a harness whose commands Durin holds in no sandbox, and, where
+    this computer makes none yet, the one line that lets it, which the doctor says too."""
+    claude = harnesses.Harness("claude", "claude", "1", "claude-acp", ("/x",), "")
+    cursor = dataclasses.replace(claude, word="cursor", id="cursor", name="cursor")
+    monkeypatch.setattr(sandboxes, "_unmade", lambda: None)
+    monkeypatch.setattr(sandboxes, "RESTRICTED", Path("/none"))
+    monkeypatch.setattr(sandboxes, "PROFILE", Path("/none"))
+    monkeypatch.setattr(
+        sandboxes.shutil, "which", lambda name, path=None: "/dnf" if name == "dnf" else None
+    )
+    monkeypatch.setattr(isolation, "unsandboxed", lambda: None)
+    assert sandboxes.unsandboxed(claude) is None
+    assert sandboxes.unsandboxed(cursor) == "No sandbox yet, so it can't join."
+    monkeypatch.setattr(isolation, "unsandboxed", lambda: "this computer has no bubblewrap")
+    line = sandboxes.PASTE.format("sudo dnf install bubblewrap")
+    assert sandboxes.unsandboxed(claude) == line == sandboxes.said(claude)
+    monkeypatch.setattr(sandboxes, "RESTRICTED", Path(__file__))
+    assert sandboxes.unsandboxed(claude) == sandboxes.PASTE.format(sandboxes.ALLOWS)
 
 
 def test_landlocks_rules_read_all_but_the_home_and_change_what_the_fence_names(tmp_path):
@@ -224,23 +332,8 @@ def test_harness_add_with_sign_in_adds_first_then_signs_in_and_checks(monkeypatc
     ]
 
 
-def test_an_offline_room_denies_network_and_has_no_general_scratch_on_a_mac(tmp_path):
-    fence = Fence(tmp_path, (), (), deny_network=True)
-    profile = isolation.profile(fence)
-    assert "(deny network*)" in profile
-    assert '(deny file-read-data (subpath "/Users")' in profile
-    assert f'(subpath "{tmp_path.resolve()}")' in profile
-    assert "/private/var/folders" not in profile.split("(allow file-write*")[1]
-    assert '(allow file-write* (subpath "/dev/null"))' in profile
-    assert "(deny network*)" not in isolation.profile(Fence(tmp_path, (), ()))
-
-
 @pytest.mark.skipif(not isolation.can_grade(), reason="no room sandbox")
 def test_a_room_reads_only_its_inputs_and_cannot_dial_a_local_listener(tmp_path):
-    import socket
-
-    from durin.session.session_program import python_roots
-
     private = tmp_path / "private"
     private.write_text("for the other room")
     scratch = tmp_path / "work"
@@ -252,7 +345,7 @@ from pathlib import Path
 private, work = map(Path, sys.argv[1:3])
 try:
     private.read_bytes()
-except PermissionError:
+except OSError:
     pass
 else:
     raise AssertionError("read the other room")
@@ -269,34 +362,6 @@ else:
         command = [sys.executable, "-I", "-c", program, str(private), str(scratch), str(port)]
         done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
     assert done.returncode == 0, done.stderr
-
-
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux user namespaces")
-def test_a_kernel_refusing_user_namespaces_still_applies_landlock(monkeypatch):
-    from types import SimpleNamespace
-
-    seen = []
-    monkeypatch.setattr(isolation, "landlock", lambda: 4)
-    monkeypatch.setattr(isolation, "_libc", lambda: SimpleNamespace(unshare=lambda flags: -1))
-    monkeypatch.setattr(isolation, "_restrict", lambda rules, version, offline: seen.append(rules))
-    monkeypatch.setattr(isolation.os, "execvp", lambda *args: None)
-    isolation._fence(["/", "--offline", "--read", "/inputs", "--", "driver"])
-    assert (Path("/inputs"), isolation.READS) in seen[0]
-
-
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux AppArmor userns restriction")
-def test_an_apparmor_restricted_userns_that_fails_uid_map_falls_back_to_landlock(monkeypatch):
-    seen = []
-    monkeypatch.setattr(isolation, "landlock", lambda: 4)
-
-    def broken_unshare(uid: int, gid: int) -> bool:
-        raise PermissionError(1, "Operation not permitted")
-
-    monkeypatch.setattr(isolation, "_unshare_net", broken_unshare)
-    monkeypatch.setattr(isolation, "_restrict", lambda rules, version, offline: seen.append(rules))
-    monkeypatch.setattr(isolation.os, "execvp", lambda *args: None)
-    isolation._fence(["/", "--offline", "--read", "/inputs", "--", "driver"])
-    assert (Path("/inputs"), isolation.READS) in seen[0]
 
 
 @pytest.mark.skipif(
@@ -353,22 +418,22 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
     program = """
 import os, sys
 from pathlib import Path
-agent, root, cached, login, account = map(Path, sys.argv[1:])
+agent, root, cached, login, account, checkout = map(Path, sys.argv[1:])
 assert Path(sys.prefix).resolve() == (agent / "python").resolve(), sys.prefix
-(agent / "lab" / "work").touch()
+(checkout / "work").touch()
 assert (root / "written/reply").read_text() == "shared"
 assert (agent / "compute/result").read_text() == "finished"
 for path in (root / ".grader", root / ".grader/grading.py", agent / "link/grading.py",
-             cached, agent.parent / "two", agent / "own", agent / "lab/link", account / "auth"):
+             cached, agent.parent / "two", agent / "own", checkout / "link", account / "auth"):
     try:
         list(path.iterdir()) if path.is_dir() else path.read_bytes()
-    except PermissionError:
+    except OSError:
         continue
     raise AssertionError(f"agent reached {path}")
 (agent / "scratch/file").touch()
-for operation in [lambda: (agent / "lab/link").write_text(""),
-                  lambda: (agent / "lab/old").replace(login),
-                  lambda: os.link(login, agent / "lab/hard")]:
+for operation in [lambda: (checkout / "link").write_text(""),
+                  lambda: (checkout / "old").replace(login),
+                  lambda: os.link(login, checkout / "hard")]:
     try:
         operation()
     except OSError:
@@ -385,6 +450,7 @@ for operation in [lambda: (agent / "lab/link").write_text(""),
         str(cached),
         str(login),
         str(account),
+        str(checkout),
     ]
     done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
     assert done.returncode == 0, done.stderr
@@ -434,7 +500,7 @@ for act in (cached.read_bytes, (other / "lab/theirs").read_bytes, (other / "lab/
             (own / "inputs/more").touch, (own / "tools/help.py").unlink):
     try:
         act()
-    except PermissionError:
+    except OSError:
         continue
     raise AssertionError(f"agent did {act}")
 """
