@@ -1,8 +1,8 @@
 """One turn of a harness that speaks the Agent Client Protocol (ACP): the client of ours that is the
 turn's process, run as ``python -I acp_client.py --record FOLDER [--word W] [--model M] [--effort E]
 [--mode M] [--meta JSON] [--harness H] [--thread ID] [--cwd FOLDER] [--system-prompt FILE]
-[--mcp JSON] [--refuse] [--fails WORDS] [--failing UPDATE] -- AGENT ...`` (``durin.harness.acp``,
-which reads what it keeps).
+[--mcp JSON] [--fence JSON] [--refuse] [--fails WORDS] [--failing UPDATE] -- AGENT ...``
+(``durin.harness.acp``, which reads what it keeps).
 
 ACP (agentclientprotocol.com, protocol 1) is JSON-RPC over a child's stdin and stdout, one message
 a line. The client reads the turn's message on stdin and starts the agent as its child, with the
@@ -23,10 +23,11 @@ are off; a single-shot session's, the one in which it asks before it acts) among
 options once open (``session/set_config_option``, or ``session/set_model`` and ``session/set_mode``
 where only those are offered), checking what the agent says it holds before every prompt
 (``settle``), and failing the turn in its words where it refuses one. It sets a lab's mode only
-where its agent offers it. It sends the message (``session/prompt``) and grants every permission
-the agent asks (``session/request_permission``), always where it may, as a lab's own sandbox is off
-and its wall is the room on our machines and its person's computer elsewhere, or, with ``--refuse``,
-a single-shot session's, refuses every one, so that no tool it asks for runs.
+where its agent offers it. It sends the message (``session/prompt``) and answers each permission
+the agent asks (``session/request_permission``): with ``--refuse``, a single-shot session's,
+refusing every one; with ``--fence``, refusing any whose target path lies outside the active
+fence's readable/writable roots or inside a protected folder, and granting allowed ones once so
+later paths are checked too; else granting always where it may.
 A turn whose agent ended it as answered, its error said as its model's last words, failed with
 them: where they are those
 ``--fails`` names, or where, once the message was sent, it sent the update ``--failing`` names
@@ -61,6 +62,7 @@ import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.parse import unquote
 
 # The protocol this client speaks.
 PROTOCOL = 1
@@ -161,17 +163,282 @@ def _say(event: Mapping[str, Any]) -> None:
     sys.stdout.flush()
 
 
+# Path-bearing keys inspected in ACP toolCall.rawInput when enforcing ``--fence``.
+_PATH_KEYS = frozenset(
+    {
+        "path",
+        "file_path",
+        "filepath",
+        "target_file",
+        "targetfile",
+        "absolute_path",
+        "absolutepath",
+        "search_path",
+        "searchpath",
+        "directory_path",
+        "directorypath",
+        "directory",
+        "dir",
+        "cwd",
+        "working_directory",
+        "workdir",
+        "destination",
+        "dest",
+        "source",
+        "src",
+        "old_path",
+        "new_path",
+        "from_path",
+        "to_path",
+        "notebook_path",
+        "notebookpath",
+        "file",
+        "folder",
+        "root",
+        "root_dir",
+        "base_dir",
+        "target",
+        "target_path",
+        "target_dir",
+        "uri",
+    }
+)
+_PATH_LIST_KEYS = frozenset(
+    {
+        "paths",
+        "files",
+        "file_paths",
+        "filepaths",
+        "target_files",
+        "targetfiles",
+        "targets",
+        "directories",
+        "dirs",
+        "locations",
+        "edits",
+        "items",
+        "entries",
+    }
+)
+_EXECUTE_DIR_KEYS = frozenset(
+    {
+        "cwd",
+        "working_directory",
+        "workdir",
+        "directory",
+        "dir",
+        "directory_path",
+        "directorypath",
+        "root",
+        "root_dir",
+    }
+)
+_WRITE_INPUT_KEYS = frozenset(
+    {
+        "new_string",
+        "old_string",
+        "new_source",
+        "content",
+        "codecontent",
+        "replacementcontent",
+        "targetcontent",
+        "patch",
+        "edits",
+    }
+)
+_WRITE_TOOL_WORDS = (
+    "write",
+    "edit",
+    "delete",
+    "remove",
+    "move",
+    "rename",
+    "patch",
+    "create",
+    "mkdir",
+    "rmdir",
+    "unlink",
+    "replace",
+)
+_GLOB_KEYS = frozenset({"pattern", "glob", "include"})
+_GLOB_META = re.compile(r"[*?\[\{]")
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return Path(os.path.abspath(path))
+
+
+def _within(path: Path, root: Path) -> bool:
+    return path == root or path.is_relative_to(root)
+
+
+def _both(raw: str | Path) -> tuple[Path, ...]:
+    path = Path(os.path.expanduser(str(raw)))
+    lexical = Path(os.path.abspath(path))
+    resolved = _resolved(path)
+    return (lexical,) if lexical == resolved else (lexical, resolved)
+
+
+def _strip_uri(value: str) -> str:
+    if value.startswith("file://"):
+        return unquote(value.removeprefix("file://"))
+    return value
+
+
+def _glob_prefix(pattern: str) -> str | None:
+    """When a glob pattern starts with ``/``, ``~`` or contains ``..`` segments, return its
+    non-glob path prefix so ``_Fence`` can refuse out-of-fence patterns."""
+    cleaned = pattern.strip()
+    if not cleaned:
+        return None
+    parts = cleaned.replace("\\", "/").split("/")
+    if not (cleaned.startswith(("/", "~")) or ".." in parts):
+        return None
+    match = _GLOB_META.search(cleaned)
+    prefix = cleaned[: match.start()] if match else cleaned
+    prefix = prefix.rstrip("/")
+    return prefix or ("/" if cleaned.startswith("/") else cleaned)
+
+
+def _looks_like_write(name: str, raw: Any, content: Any) -> bool:
+    if isinstance(content, list) and any(
+        isinstance(block, Mapping) and block.get("type") == "diff" for block in content
+    ):
+        return True
+    if any(word in name for word in _WRITE_TOOL_WORDS):
+        return True
+    if isinstance(raw, Mapping):
+        lowered = {str(key).lower() for key in raw}
+        if lowered & _WRITE_INPUT_KEYS:
+            return True
+        if "text" in lowered and bool(lowered & _PATH_KEYS):
+            return True
+    return False
+
+
+def _collect_paths(value: Any, *, execute_only: bool, found: list[str]) -> None:
+    if not isinstance(value, Mapping):
+        return
+    for key, item in value.items():
+        lowered = str(key).lower()
+        if execute_only:
+            if lowered in _EXECUTE_DIR_KEYS and isinstance(item, str) and item.strip():
+                found.append(_strip_uri(item))
+            continue
+        if lowered in _PATH_KEYS and isinstance(item, str) and item.strip():
+            found.append(_strip_uri(item))
+        elif lowered in _GLOB_KEYS and isinstance(item, str):
+            if prefix := _glob_prefix(item):
+                found.append(prefix)
+        elif lowered in _PATH_LIST_KEYS and isinstance(item, list):
+            for entry in item:
+                if isinstance(entry, str) and entry.strip():
+                    found.append(_strip_uri(entry))
+                elif isinstance(entry, Mapping):
+                    _collect_paths(entry, execute_only=False, found=found)
+        elif isinstance(item, Mapping):
+            _collect_paths(item, execute_only=False, found=found)
+
+
+def _target_paths(call: Mapping[str, Any], *, is_execute: bool) -> list[str]:
+    found: list[str] = []
+    for location in call.get("locations") or ():
+        if isinstance(location, Mapping) and isinstance(location.get("path"), str):
+            if location["path"].strip():
+                found.append(_strip_uri(location["path"]))
+    for block in call.get("content") or ():
+        if isinstance(block, Mapping) and isinstance(block.get("path"), str):
+            if block["path"].strip():
+                found.append(_strip_uri(block["path"]))
+    raw = call.get("rawInput")
+    if isinstance(raw, Mapping):
+        _collect_paths(raw, execute_only=is_execute, found=found)
+    return found
+
+
+class _Fence:
+    """Permission-request path policy derived from the turn's active ``isolation.Fence`` and
+    protected directories. Resolves symlinks (including macOS ``/private/var`` and
+    ``/private/tmp``) so symlinks cannot escape the fence."""
+
+    def __init__(self, policy: Mapping[str, Any], cwd: str | Path) -> None:
+        self.cwd = _resolved(Path(cwd))
+        writable = [_resolved(Path(p)) for p in policy.get("writable") or ()]
+        readable = [*writable, *(_resolved(Path(p)) for p in policy.get("readable") or ())]
+        scratch = policy.get("scratch")
+        if isinstance(scratch, str) and scratch:
+            scratch_resolved = _resolved(Path(scratch))
+            writable.append(scratch_resolved)
+            readable.append(scratch_resolved)
+            # Inside Linux bubblewrap, /tmp is bind-mounted to scratch.
+            try:
+                if os.path.samefile("/tmp", scratch):
+                    tmp = _resolved(Path("/tmp"))
+                    writable.append(tmp)
+                    readable.append(tmp)
+            except OSError:
+                pass
+        self.writable = tuple(dict.fromkeys(writable))
+        self.readable = tuple(dict.fromkeys(readable))
+        self.denied = tuple(
+            dict.fromkeys(each for p in policy.get("denied") or () for each in _both(p))
+        )
+        self.read_only = tuple(
+            dict.fromkeys(each for p in policy.get("read_only") or () for each in _both(p))
+        )
+
+    def path_allowed(self, raw_path: str, *, write: bool) -> bool:
+        if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
+            return False
+        try:
+            candidate = Path(os.path.expanduser(raw_path))
+            if not candidate.is_absolute():
+                candidate = self.cwd / candidate
+            lexical = Path(os.path.abspath(candidate))
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+        if any(_within(p, root) for p in (lexical, resolved) for root in self.denied):
+            return False
+        if write:
+            if any(_within(p, root) for p in (lexical, resolved) for root in self.read_only):
+                return False
+            return any(_within(resolved, root) for root in self.writable)
+        return any(_within(resolved, root) for root in self.readable)
+
+    def allows(self, call: Mapping[str, Any]) -> bool:
+        kind = str(call.get("kind") or "").lower()
+        name = str(call.get("name") or "").lower()
+        is_execute = kind == "execute"
+        is_write = kind in ("edit", "delete", "move") or (
+            not is_execute and _looks_like_write(name, call.get("rawInput"), call.get("content"))
+        )
+        targets = _target_paths(call, is_execute=is_execute)
+        if not targets and kind in ("read", "search", "edit", "delete", "move"):
+            targets = [str(self.cwd)]
+        return all(self.path_allowed(target, write=is_write) for target in targets)
+
+
 class _Connection:
     """An agent's JSON-RPC on its stdin and stdout, each message one line of the session's record,
     held until the record's path is known (``named``), and a replay of its history left out; every
-    permission the agent asks granted, or, ``refusing``, refused."""
+    permission the agent asks answered according to ``refusing`` and ``fence``."""
 
     def __init__(
-        self, process: subprocess.Popen[bytes], refusing: bool = False, quiet: bool = False
+        self,
+        process: subprocess.Popen[bytes],
+        refusing: bool = False,
+        quiet: bool = False,
+        fence: _Fence | None = None,
     ):
         self.process = process
         self.refusing = refusing
         self.quiet = quiet
+        self.fence = fence
+        self._calls: dict[str, dict[str, Any]] = {}
         # The update with which the agent says its turn failed, watched for once the message is
         # sent (``watch``), and whether it has said it since.
         self.failing: Mapping[str, Any] | None = None
@@ -307,31 +574,47 @@ class _Connection:
 
     def _heard(self, params: Mapping[str, Any]) -> None:
         update = params.get("update") or {}
-        if self.settings is not None and update.get("sessionUpdate") == "config_option_update":
+        kind = update.get("sessionUpdate")
+        if kind in ("tool_call", "tool_call_update"):
+            identity = update.get("toolCallId")
+            if isinstance(identity, str):
+                call = self._calls.setdefault(identity, {})
+                call.update({k: v for k, v in update.items() if v is not None})
+        if self.settings is not None and kind == "config_option_update":
             before = _held(self.settings)
             self.settings["configOptions"] = update.get("configOptions")
             held = _held(self.settings)
             if held != before:
                 self._note(held)
         content = update.get("content") or {}
-        if update.get("sessionUpdate") == "agent_message_chunk" and content.get("type") == "text":
+        if kind == "agent_message_chunk" and content.get("type") == "text":
             self.said = str(content.get("text") or "")
         if self.failing is not None and _holds(update, self.failing):
             self.failed = True
             self.said = ""  # Only the words after the failure can explain it.
 
     def _answer(self, request: Mapping[str, Any]) -> None:
-        """An agent's request of the client: every permission granted, always where it may, else
-        once, or, ``refusing``, refused, once where it may, else always; ``cancelled``, as a client
-        that has cancelled its turn answers, where it offers neither; any other request refused,
-        since the client offered no other."""
+        """An agent's request of the client: under ``refusing`` or when ``fence`` denies the
+        tool call's target path(s), refused (once where offered, else always, else cancelled);
+        otherwise granted (preferring ``allow_once`` when ``fence`` is active so every later call
+        is checked too); any other request refused, since the client offered no other."""
         if request["method"] == "session/request_permission":
-            options = (request.get("params") or {}).get("options") or []
-            kinds = (
-                ("reject_once", "reject_always")
-                if self.refusing
-                else ("allow_always", "allow_once")
-            )
+            params = request.get("params") or {}
+            options = params.get("options") or []
+            tool_call = params.get("toolCall") or {}
+            merged: dict[str, Any] = {}
+            if isinstance(tool_call, Mapping):
+                identity = tool_call.get("toolCallId")
+                if isinstance(identity, str) and identity in self._calls:
+                    merged.update(self._calls[identity])
+                merged.update({k: v for k, v in tool_call.items() if v is not None})
+            refuse = self.refusing or (self.fence is not None and not self.fence.allows(merged))
+            if refuse:
+                kinds = ("reject_once", "reject_always")
+            elif self.fence is not None:
+                kinds = ("allow_once", "allow_always")
+            else:
+                kinds = ("allow_always", "allow_once")
             chosen = next(
                 (
                     option["optionId"]
@@ -562,6 +845,7 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--cwd")
     parser.add_argument("--system-prompt", type=Path)
     parser.add_argument("--mcp", type=json.loads, default=[])
+    parser.add_argument("--fence", type=json.loads)
     parser.add_argument("--refuse", action="store_true")
     parser.add_argument("--fails")
     parser.add_argument("--failing", type=json.loads)
@@ -570,10 +854,11 @@ def main(argv: Sequence[str]) -> int:
     agent = args.agent[1:] if args.agent[:1] == ["--"] else args.agent
     message = sys.stdin.read()
     cwd = args.cwd or os.getcwd()
+    fence = _Fence(args.fence, cwd) if isinstance(args.fence, Mapping) else None
     process = subprocess.Popen(
         agent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd
     )
-    connection = _Connection(process, args.refuse)
+    connection = _Connection(process, args.refuse, fence=fence)
     # Stopped, it stops its agent before it ends (``_end``), which outlives it otherwise (Cursor's).
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     try:

@@ -322,7 +322,9 @@ def decode(records, *, source, state=None):
     response's first item came, a command's process, how many requests a turn made).
 
     An agent's text and thinking come in chunks, which are one message until a record of another
-    kind, or of another message, comes. A tool call is one call once it has ended, its reply beside
+    kind, or of another message, comes. An agent's ``user_message_chunk`` carries ``"chunk": True``
+    so a reader can tell mid-turn or replayed user chunks apart from a new prompt turn
+    (``session/prompt``). A tool call is one call once it has ended, its reply beside
     it, and a shell's command, an edit's patch and each lab verb a command ran beside that; one
     still running when its turn's answer comes is a call with no reply. A turn's usage is its
     prompt's answer's, summed over its requests (``summed``); what its context holds, as each
@@ -345,9 +347,10 @@ def decode(records, *, source, state=None):
         text = "".join(texts)
         if kind == "agent_thought_chunk":
             yield {**base, "kind": "summary", "text": text}
+        elif kind == "user_message_chunk":
+            yield {**base, "kind": "message", "role": "user", "text": text, "chunk": True}
         else:
-            role = "user" if kind == "user_message_chunk" else "assistant"
-            yield {**base, "kind": "message", "role": role, "text": text}
+            yield {**base, "kind": "message", "role": "assistant", "text": text}
 
     def ended(call: Mapping[str, Any], base: Mapping[str, Any]):
         identity = call["toolCallId"]

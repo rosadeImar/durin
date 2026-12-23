@@ -43,6 +43,158 @@ def test_a_mac_fence_opens_only_what_it_names_and_the_keychain_only_to_a_login_t
     assert "(define keychains #t)" in isolation.profile(Fence(tmp_path, (), (keychains,)))
     room = isolation.profile(Fence(tmp_path, (tools,), (run,), deny_network=True))
     assert "(define network #f)" in room and "(allow network-bind network-outbound (sub" not in room
+    # `(allow process-info-listpids)` is top-level (unconditional), outside `(if network)`.
+    for text in (said, room):
+        depth = 0
+        found_at = None
+        for line in text.splitlines():
+            code = line.split(";", 1)[0]
+            if "(allow process-info-listpids)" in code:
+                found_at = depth
+            depth += code.count("(") - code.count(")")
+            assert depth >= 0
+        assert depth == 0 and found_at == 0
+
+
+def test_sandbox_required_refuses_unsandboxed_turn_every_time(tmp_path, monkeypatch):
+    """A session with ``sandbox_required=True`` refuses to execute on any turn where no real OS
+    sandbox / command room is active, including when the sandbox is turned off between turns."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from durin.computer import host, setups
+    from durin.rosadelmar import relay
+    from durin.session import session_program
+
+    lab = session_program.Lab(
+        session_program.Network.of("off"),
+        (),
+        {},
+        100,
+        2**30,
+        walled=False,
+        sandbox_required=True,
+    )
+    directory = tmp_path / "session"
+    (directory / "lab").mkdir(parents=True)
+    session = session_program.Session(directory, "claude-haiku-5-5", None, "Go.", lab=lab)
+    with pytest.raises(harnesses.Refused, match="requires a sandbox"):
+        asyncio.run(
+            session_program._turn(
+                session,
+                session_program.program_of(session),
+                ["/bin/true"],
+                {},
+                "Go.",
+                directory / "r.json",
+                None,
+                None,
+                lambda: None,
+            )
+        )
+
+    # Through host.serve: turning the sandbox off before a turn raises Refused and sends `ended`.
+    person = tmp_path / "person"
+    person.mkdir()
+    monkeypatch.setenv("HOME", str(person))
+    claude = harnesses.Harness(
+        "claude", "@agentclientprotocol/claude-agent-acp", "1", "claude-acp", ("/c",), "/bin"
+    )
+    monkeypatch.setattr(harnesses, "added", lambda: (claude,))
+    sandboxes.turn(False)
+    row = setups.Setup("claude", "claude", None)
+    ours = tmp_path / "ours"
+    (ours / "ada/lab").mkdir(parents=True)
+    remote = session_program.Session(
+        directory=ours / "ada",
+        model="claude-haiku-5-5",
+        effort=None,
+        prompt="Go.",
+        harness="claude",
+        setup="claude",
+        one_launch=True,
+        lab=lab,
+    )
+    sent: list[dict] = []
+
+    async def run():
+        down: asyncio.Queue[dict] = asyncio.Queue()
+        down.put_nowait(
+            {
+                "kind": "open",
+                "wire": relay.WIRE,
+                "wakes": False,
+                "cut": False,
+                "socket": None,
+                "session": remote.document(ours),
+                "lay": [],
+            }
+        )
+        channel = SimpleNamespace(
+            send=lambda f: asyncio.sleep(0, sent.append(dict(f))), receive=down.get
+        )
+        with pytest.raises(harnesses.Refused, match="requires a sandbox"):
+            await host.serve(channel, tmp_path / "host", rows=(row,))
+
+    asyncio.run(run())
+    (ended,) = [frame for frame in sent if frame["kind"] == "ended"]
+    assert ended["exit_code"] is None and "requires a sandbox" in ended["error"]
+
+    # Mid-run enforcement: Turn 1 runs while sandbox is on, then sandbox is turned off before
+    # Turn 2 -> real session_program._turn raises Refused on Turn 2 and never runs unsandboxed.
+    if sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST:
+        return
+    from support import scripted_harness
+    from support import scripted_messages_server as messages
+
+    program = scripted_harness.install(tmp_path / "scripted")
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(scripted_harness.VARIABLE, str(tmp_path / "agent"))
+    mine, _ = harnesses.add(
+        "mine", (scripted_harness.COMMAND,), yes=True, fence=lambda *a, **k: None
+    )
+    sandboxes.turn(True)
+    turn_dir = tmp_path / "midrun"
+    for sub in ("lab", "client"):
+        (turn_dir / sub).mkdir(parents=True)
+    with messages.ScriptedMessagesServer(lambda *_: [messages.text("Ok.")]) as server:
+        held = {
+            "SCRIPTED_URL": server.base_url,
+            "SCRIPTED_API_KEY": "placeholder",
+            scripted_harness.VARIABLE: str(tmp_path / "agent"),
+        }
+        monkeypatch.setattr(harnesses, "added", lambda: (dataclasses.replace(mine, env=held),))
+        mid_session = session_program.Session(
+            directory=turn_dir,
+            model="mine:one",
+            effort=None,
+            prompt="Turn 1.",
+            lab=lab,
+            harness=mine.program.command,
+            one_launch=True,
+        )
+        session_program.write_texts(mid_session)
+        wakes = [session_program.Message("wake", (("words", "Turn 2."),)), None]
+
+        async def wake(failed):
+            assert failed is None
+            sandboxes.turn(False)
+            return wakes.pop(0)
+
+        turn1_fence = Fence(
+            home=person,
+            readable=(*session_program.installed(), program.parent, tmp_path / "scripted"),
+            writable=(turn_dir, tmp_path / "agent"),
+        )
+        with pytest.raises(harnesses.Refused, match="requires a sandbox"):
+            asyncio.run(
+                session_program.turns(
+                    mid_session,
+                    wake=wake,
+                    fence=lambda: turn1_fence if sandboxes.on() else None,
+                )
+            )
+        assert len(server.requests) == 1
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the Mac's sandbox")

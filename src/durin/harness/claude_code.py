@@ -323,7 +323,7 @@ def start(
 ) -> tuple[list[str], dict[str, str]]:
     """A lab's one launch of Claude Code: ``claude -p``, its permission checks off, its stream in
     JSON lines, its first message on stdin, at the ``model`` and ``effort`` its session names where
-    it names them, on a session id of its own."""
+    it names them, on a session id of its own, with background Bash tasks disabled."""
     command = [
         COMMAND,
         "-p",
@@ -336,7 +336,7 @@ def start(
         "--session-id",
         str(uuid.uuid4()),
     ]
-    return command, {}
+    return command, {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
 
 
 def provided(folder: Path, session: Session) -> dict[str, str]:
@@ -358,6 +358,7 @@ def provided(folder: Path, session: Session) -> dict[str, str]:
         "DISABLE_ERROR_REPORTING": "1",
         "CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "1",
         "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
         **({"CLAUDE_CODE_MAX_RETRIES": "1"} if session.lab is None else {}),
     }
 
@@ -1034,6 +1035,9 @@ ACP = acp.Harness(
     shell=(*SHELL, "BUN_ENABLE_CRASH_REPORTING"),
     provider="anthropic",
     provided=provided,
+    environment=lambda model, effort, tools, directory: {
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    },
 )
 ADAPTER = Adapter(
     name=NAME,

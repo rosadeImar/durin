@@ -58,7 +58,7 @@ import time
 import tomllib
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -1668,8 +1668,309 @@ def _logins(harness: Harness, account: logins.Account | None) -> dict[Path, Path
 
 
 # What a harness starts its commands by, where it takes them from its PATH: each program runs its
-# own name in the commands' room, by the words the variable holds.
-PROGRAMS, RUNS = Path(__file__).resolve().parent / "programs", "DURIN_RUNS"
+# own name in the commands' room without shell ``eval``, using these wrapper variables.
+PROGRAMS = Path(__file__).resolve().parent / "programs"
+WRAPPER_ENV = ("DURIN_PYTHON", "DURIN_SHELL", "DURIN_CALLER", "DURIN_RUNS")
+# Claude Code file tools denied access to login, session-home and runner folders.
+_DENY_TOOLS = ("Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "NotebookEdit")
+# System read directories on macOS whose PATH entries outside the home are allowed in a fenced
+# command room (Linux uses ``isolation.SYSTEM``).
+_MAC_SYSTEM_DIRS = (
+    Path("/bin"),
+    Path("/sbin"),
+    Path("/usr"),
+    Path("/opt"),
+    Path("/nix"),
+    Path("/System"),
+    Path("/Library/Apple"),
+    Path("/Library/Developer"),
+    Path("/Library/Frameworks"),
+    Path("/Applications/Xcode.app/Contents/Developer"),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RoomContract:
+    """Unified fence contract enforced across Codex, Claude Code, Antigravity and any fenced
+    harness for one turn: the readable/writable roots, protected ``denied`` paths, ``read_only``
+    paths, optional ``scratch``, the per-turn host command-runner folder (``caller``) that only the
+    harness's outer fence may reach, and any harness-specific room CLI flags (``harness_args``)."""
+
+    readable: tuple[Path, ...] = ()
+    writable: tuple[Path, ...] = ()
+    denied: tuple[Path, ...] = ()
+    read_only: tuple[Path, ...] = ()
+    scratch: Path | None = None
+    caller: Path | None = None
+    harness_args: tuple[str, ...] = ()
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "readable": [str(path) for path in self.readable],
+            "writable": [str(path) for path in self.writable],
+            "denied": [str(path) for path in self.denied],
+            "read_only": [str(path) for path in self.read_only],
+            **({"scratch": str(self.scratch)} if self.scratch is not None else {}),
+        }
+
+
+def _resolved_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return Path(os.path.abspath(path))
+
+
+def _with_resolved(paths: Iterable[Path]) -> tuple[Path, ...]:
+    found: list[Path] = []
+    for path in paths:
+        found.append(path)
+        resolved = _resolved_path(path)
+        if resolved != path:
+            found.append(resolved)
+    return tuple(dict.fromkeys(found))
+
+
+def _protected(
+    harness: Harness | None,
+    directory: Path,
+    account: logins.Account | None = None,
+    extra: Iterable[Path] = (),
+) -> tuple[Path, ...]:
+    """Paths that a harness's own file tools may never read or write: the session's native home
+    and temporary home, login copies, Durin account folders, ``/proc``, declared login paths, the
+    active account folder, and any per-turn runner folder (``extra``), each with its resolved
+    symlink variant."""
+    from durin.harness import acp
+
+    raw: list[Path] = [
+        directory / acp.HOME,
+        directory / "tmp/home",
+        *((logins.folder(harness.word),) if harness is not None else ()),
+        logins.ROOT.expanduser(),
+        FOLDERS.expanduser(),
+        Path("/proc"),
+        *(
+            Path(path).expanduser()
+            for path in (login(harness) if harness is not None else None) or ()
+        ),
+    ]
+    if account is not None:
+        raw.append(account.folder)
+    raw.extend(extra)
+    return _with_resolved(raw)
+
+
+def _deny_rules(paths: Iterable[Path]) -> list[str]:
+    return [
+        f"{tool}(/{path}{suffix})"
+        for path in paths
+        for suffix in ("", "/**")
+        for tool in _DENY_TOOLS
+    ]
+
+
+def permitted_path(harness: Harness, fence: isolation.Fence | None) -> list[str]:
+    """Entries of ``harness``'s PATH permitted in a command shell under ``fence``: all non-empty
+    entries of ``harness.path`` when unfenced, and when fenced only absolute system directories
+    outside ``fence.home``/``fence.private`` or paths allowed by ``fence.readable`` /
+    ``fence.writable`` (never unpermitted personal home folders)."""
+    if fence is None:
+        return list(dict.fromkeys(entry for entry in harness.path.split(os.pathsep) if entry))
+    home = _resolved_path(fence.home)
+    private = {_resolved_path(path) for path in fence.private}
+    allowed = tuple(dict.fromkeys(_resolved_path(p) for p in (*fence.readable, *fence.writable)))
+    system = _MAC_SYSTEM_DIRS if sys.platform == "darwin" else tuple(map(Path, isolation.SYSTEM))
+    kept: list[str] = []
+    for raw in _path(harness).split(os.pathsep):
+        if not raw:
+            continue
+        entry = Path(raw)
+        if not entry.is_absolute():
+            continue
+        try:
+            resolved = entry.resolve()
+        except (OSError, RuntimeError):
+            continue
+        in_fence = any(resolved == root or resolved.is_relative_to(root) for root in allowed)
+        in_system = (
+            not (resolved == home or resolved.is_relative_to(home))
+            and isolation.apart(resolved, private)
+            and any(resolved == root or resolved.is_relative_to(root) for root in system)
+        )
+        if in_fence or in_system:
+            kept.append(raw)
+    return list(dict.fromkeys(kept))
+
+
+def _isolate_settings(home_dir: Path, relative: str, source_dir: Path | None = None) -> None:
+    """Write ``home_dir / relative`` as a session-local JSON file with
+    ``allowNonWorkspaceAccess = False`` without ever mutating the person's real home, login copies
+    or account folders."""
+    if _resolved_path(home_dir) == _resolved_path(Path.home()):
+        raise Refused("refusing to modify settings in the person's real home")
+    parts = Path(relative).parts
+    if not parts or any(part in ("", ".", "..", "/") for part in parts):
+        raise ValueError(f"{relative!r} is no relative settings path")
+    target_file = home_dir / relative
+    source_file = None if source_dir is None else source_dir / parts[-1]
+    data: dict[str, Any] = {}
+    for candidate in (source_file, target_file):
+        if candidate is None:
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            loaded = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+                break
+    data["allowNonWorkspaceAccess"] = False
+    current = home_dir
+    for idx, part in enumerate(parts[:-1]):
+        nxt = current / part
+        next_part = parts[idx + 1]
+        is_last_dir = idx == len(parts) - 2
+        if nxt.is_symlink():
+            source = _resolved_path(nxt)
+            nxt.unlink()
+            nxt.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if source.is_dir():
+                for entry in sorted(source.iterdir()):
+                    if is_last_dir and entry.name == next_part:
+                        continue
+                    link = nxt / entry.name
+                    if not link.exists() and not link.is_symlink():
+                        link.symlink_to(entry)
+        else:
+            nxt.mkdir(mode=0o700, parents=True, exist_ok=True)
+        current = nxt
+    if source_dir is not None and source_dir.is_dir():
+        for entry in sorted(source_dir.iterdir()):
+            if entry.name == parts[-1]:
+                continue
+            link = target_file.parent / entry.name
+            if link.is_symlink() and link.readlink() != entry:
+                link.unlink()
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to(entry)
+    if target_file.is_symlink():
+        target_file.unlink()
+    fd, temporary = tempfile.mkstemp(dir=target_file.parent, prefix=f".{target_file.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(data, indent=2) + "\n")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target_file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def _room_args(
+    held: Facts,
+    work: Path,
+    room: isolation.Fence | None,
+    protected: Sequence[Path],
+) -> tuple[str, ...]:
+    """CLI flags that align a harness's built-in sandbox with ``room`` (e.g. Antigravity's
+    ``--sandbox`` and repeatable ``--add-dir``)."""
+    if room is None or not held.room or "sandbox" not in held.room:
+        return ()
+    from durin.session import session_program
+
+    args: list[str] = [str(held.room["sandbox"])]
+    add_dir = held.room.get("add_dir")
+    if not add_dir:
+        return tuple(args)
+    work_resolved = _resolved_path(work)
+    excluded = {
+        _resolved_path(path) for path in (*protected, *room.empty, *session_program.installed())
+    }
+    seen: set[Path] = {work_resolved}
+    for candidate in (*room.writable, *room.readable):
+        resolved = _resolved_path(candidate)
+        if resolved in seen or not resolved.is_dir():
+            continue
+        if resolved.is_relative_to(work_resolved):
+            continue
+        if resolved.name.startswith("durin-bridge-"):
+            continue
+        if any(resolved == root or resolved.is_relative_to(root) for root in excluded):
+            continue
+        seen.add(resolved)
+        args.extend((str(add_dir), str(resolved)))
+    return tuple(args)
+
+
+def contract(
+    harness: Harness | None,
+    directory: Path,
+    fence: isolation.Fence | None,
+    account: logins.Account | None = None,
+    *,
+    caller: Path | None = None,
+    harness_args: tuple[str, ...] = (),
+) -> RoomContract:
+    """Build the turn's ``RoomContract`` from ``fence`` and protected folders."""
+    extra = (caller,) if caller is not None else ()
+    denied = _protected(harness, directory, account, extra)
+    if fence is None:
+        return RoomContract(denied=denied, caller=caller, harness_args=harness_args)
+    if fence.empty:
+        denied = tuple(dict.fromkeys((*denied, *_with_resolved(fence.empty))))
+    return RoomContract(
+        readable=fence.readable,
+        writable=fence.writable,
+        denied=denied,
+        read_only=fence.kept,
+        scratch=fence.scratch,
+        caller=caller,
+        harness_args=harness_args,
+    )
+
+
+def apply_contract(
+    command: Sequence[str],
+    fence: isolation.Fence | None,
+    active: RoomContract | None,
+) -> tuple[list[str], isolation.Fence | None]:
+    """Apply a turn's ``RoomContract`` to its ACP client command and outer harness fence without
+    mutating ``command`` or ``command.json``."""
+    updated = list(command)
+    if active is None:
+        return updated, fence
+    if active.caller is not None and fence is not None:
+        readable = tuple(dict.fromkeys((*fence.readable, active.caller)))
+        fence = dataclasses.replace(fence, readable=readable)
+    if "--" in updated and any(Path(word).name == "acp_client.py" for word in updated):
+        split = updated.index("--")
+        head, tail = updated[:split], updated[split + 1 :]
+        if "--fence" in head:
+            at = head.index("--fence")
+            head = [*head[:at], *head[at + 2 :]]
+        if active.caller is not None and "--meta" in head:
+            at = head.index("--meta")
+            with contextlib.suppress(ValueError, KeyError, TypeError):
+                meta = json.loads(head[at + 1])
+                deny = (
+                    meta.get("claudeCode", {})
+                    .get("options", {})
+                    .get("settings", {})
+                    .get("permissions", {})
+                    .get("deny")
+                )
+                if isinstance(deny, list):
+                    extra_rules = _deny_rules(_with_resolved((active.caller,)))
+                    meta["claudeCode"]["options"]["settings"]["permissions"]["deny"] = list(
+                        dict.fromkeys((*deny, *extra_rules))
+                    )
+                    head[at + 1] = json.dumps(meta)
+        if active.readable or active.writable or active.denied or active.read_only:
+            head = [*head, "--fence", json.dumps(active.document())]
+        if active.harness_args:
+            tail = [*tail, *active.harness_args]
+        updated = [*head, "--", *tail]
+    return updated, fence
 
 
 @contextlib.asynccontextmanager
@@ -1678,41 +1979,65 @@ async def tools(
     environment: dict[str, str],
     work: Path,
     directory: Path,
-    room: isolation.Fence,
+    room: isolation.Fence | None,
     shell: dict[str, str],
     prefix: Callable | None = None,
-):
+    account: logins.Account | None = None,
+) -> AsyncIterator[RoomContract]:
     """One turn's commands, launched by the host with only the lab's environment, each counted as
-    what the session in ``directory`` runs (``isolation.GROUPS``)."""
+    what the session in ``directory`` runs (``isolation.GROUPS``), yielding the turn's
+    ``RoomContract``."""
     held, scratch = harness.facts, directory / "scratch"
     assert held and held.room
     own = held.own["variable"] if held.own else None
+    shell = dict(shell)
     for key in held.room["keys"]:
         shell.pop(key, None)
     shell.update(dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(scratch)))
     # Where zsh, a Mac's shell, writes a heredoc, which is /tmp else, whatever TMPDIR says.
     shell["TMPPREFIX"] = f"{scratch}/zsh"
     shell.pop("SHELL", None)
+    extra_path = permitted_path(harness, room)
+    if extra_path:
+        base_path = [entry for entry in shell.get("PATH", "").split(os.pathsep) if entry]
+        shell["PATH"] = os.pathsep.join(dict.fromkeys((*base_path, *extra_path)))
     if "server" not in held.room:
-        from durin.harness import acp
-
         given, variable = environment.copy(), held.room.get("prefix")
-        exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, RUNS, "SHELL"}
+        exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, *WRAPPER_ENV, "SHELL"}
         exclude |= {name for name in (variable, own) if name}
-        folder = Path(environment[own]) if own else directory / acp.HOME
-        folder.mkdir(parents=True, exist_ok=True)
-        async with prefix(directory, folder, room, shell, exclude) as run:
+        assert prefix is not None
+        async with prefix(directory, room, shell, exclude) as caller:
             if variable:
-                program = folder / "prefix"
-                program.write_text(f'#!/bin/sh\nexec {run} /bin/bash -c "$1"\n')
+                program = caller.folder / "prefix"
+                program.write_text(f'#!/bin/sh\nexec {shlex.join(caller.argv)} /bin/bash -c "$1"\n')
                 program.chmod(0o700)
                 environment[held.room["temporary"]] = str(scratch)
                 environment[variable] = shlex.quote(str(program))
             else:
-                environment[RUNS] = run
+                environment["DURIN_PYTHON"] = caller.python
+                environment["DURIN_SHELL"] = caller.script
+                environment["DURIN_CALLER"] = str(caller.secret)
                 environment["PATH"] = f"{PROGRAMS}{os.pathsep}{environment['PATH']}"
+                if room is not None and "settings" in held.room and "HOME" in environment:
+                    relative = str(held.room["settings"])
+                    parent_rel = Path(relative).parent
+                    source_dir = (
+                        account.folder / parent_rel
+                        if account is not None
+                        else logins.folder(harness.word) / parent_rel
+                    )
+                    _isolate_settings(
+                        Path(environment["HOME"]),
+                        relative,
+                        source_dir if source_dir.is_dir() else None,
+                    )
+            protected = _protected(harness, directory, account, (caller.folder,))
+            args = _room_args(held, work, room, protected)
+            turn_contract = contract(
+                harness, directory, room, account, caller=caller.folder, harness_args=args
+            )
             try:
-                yield
+                yield turn_contract
             finally:
                 environment.clear()
                 environment.update(given)
@@ -1751,7 +2076,7 @@ async def tools(
             'default = "agent"\ninclude_local = false\n[[environments]]\n'
             f'id = "agent"\nurl = "{url}"\nauth_bearer_token = "{token}"\n'
         )
-        yield
+        yield contract(harness, directory, room, account)
     finally:
         isolation.GROUPS.pop(process.pid, None)
         settings.unlink(missing_ok=True)
@@ -1759,31 +2084,18 @@ async def tools(
 
 
 def _meta(
-    harness: Harness, directory: Path, account: logins.Account | None = None
+    harness: Harness,
+    directory: Path,
+    account: logins.Account | None = None,
+    extra: Iterable[Path] = (),
 ) -> dict[str, Any]:
     """What a session of ``harness`` in ``directory`` is opened with beside ACP's own: its facts'
     ``meta``, and, where they put a prefix before its commands, the rules that keep its own file
-    tools from its login."""
-    from durin.harness import acp
-
+    tools from its login, session home, account folders and ``/proc``."""
     held = harness.facts
     meta = {} if held is None else dict(held.meta)
     if held and held.room and "prefix" in held.room:
-        paths = [
-            directory / acp.HOME,
-            directory / "tmp/home",
-            logins.folder(harness.word),
-            Path("/proc"),
-            *(Path(path).expanduser() for path in login(harness) or ()),
-        ]
-        if account:
-            paths.append(account.folder)
-        deny = [
-            f"{tool}(/{path}{suffix})"
-            for path in paths
-            for suffix in ("", "/**")
-            for tool in ("Read", "Edit")
-        ]
+        deny = _deny_rules(_protected(harness, directory, account, extra))
         options = meta["claudeCode"]["options"]
         meta = {"claudeCode": {"options": {**options, "settings": {"permissions": {"deny": deny}}}}}
     return meta

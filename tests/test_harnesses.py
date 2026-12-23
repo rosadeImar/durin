@@ -734,11 +734,25 @@ def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
 
 
 def test_a_lab_waits_for_a_command_no_longer_than_its_harness_does():
-    """Durin raises no harness's limit on a command, so that a lab goes on past one that never ends:
-    with Claude Code's raised past any run, five labs of one day (23 December 2026) waited for
-    theirs, up to two hours each."""
+    """Durin raises no harness's limit on a command and disables Claude Code background tasks at
+    the harness boundary so timed-out Bash calls terminate cleanly instead of backgrounding."""
     assert not [name for held in harnesses.known() for name in held.env if "TIMEOUT" in name]
-    assert claude_code.start(None, None, Path())[1] == {} and claude_code.ACP.environment is None
+    assert harnesses.facts("claude").env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+    assert claude_code.start(None, None, Path())[1] == {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+    assert claude_code.ACP.environment(None, None, True, Path()) == {
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"
+    }
+    session = session_program.Session(
+        Path("/tmp"),
+        "claude-haiku-5-5",
+        "low",
+        "Go.",
+        instructions="i",
+        provider=session_program.Provider("https://example.invalid", "k"),
+    )
+    assert (
+        claude_code.provided(Path("/tmp"), session)["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+    )
 
 
 def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_path, monkeypatch):
@@ -763,6 +777,16 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     deny = options.pop("settings")["permissions"]["deny"]
     assert f"Read(/{logins.folder('claude')}/**)" in deny
     assert f"Edit(/{tmp_path}/.claude/.credentials.json)" in deny
+    for tool in ("Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "NotebookEdit"):
+        for protected in (
+            tmp_path / "a" / acp.HOME,
+            tmp_path / "a/tmp/home",
+            logins.folder("claude"),
+            harnesses.FOLDERS.expanduser(),
+            Path("/proc"),
+        ):
+            assert f"{tool}(/{protected})" in deny
+            assert f"{tool}(/{protected}/**)" in deny
     assert options == {"settingSources": [], "strictMcpConfig": True}
     assert command[command.index("--model") + 1] == "claude-haiku-5-5"
     own = Path(environment["CLAUDE_CONFIG_DIR"])
@@ -1268,6 +1292,193 @@ def test_a_message_without_a_switch_reads_as_before():
     switched = dataclasses.replace(plain, switch=("cursor:Auto", None))
     assert session_program.Message.of(switched.document) == switched
     assert session_program.Message.of(plain.document) == plain
+
+
+def test_claude_meta_deny_includes_account_folder_and_resolved_symlink_variants(
+    tmp_path, monkeypatch
+):
+    """Claude Code deny rules include account folders and symlink-resolved variants (such as macOS
+    ``/var`` -> ``/private/var``) with Claude Code's ``//abs/path`` syntax intact."""
+    real_base = tmp_path / "real"
+    real_base.mkdir()
+    link_base = tmp_path / "link"
+    link_base.symlink_to(real_base)
+    monkeypatch.setenv("HOME", str(link_base))
+    account_dir = link_base / "acct"
+    account_dir.mkdir()
+    claude = harnesses.Harness(
+        "claude", "@agentclientprotocol/claude-agent-acp", "1", "claude-acp", ("/c",), "/bin"
+    )
+    meta = harnesses._meta(claude, link_base / "session", logins.Account("work", account_dir))
+    deny = set(meta["claudeCode"]["options"]["settings"]["permissions"]["deny"])
+    for tool in ("Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "NotebookEdit"):
+        assert f"{tool}(/{account_dir}/**)" in deny
+        assert f"{tool}(/{account_dir.resolve()}/**)" in deny
+        assert f"{tool}(/{link_base / 'session' / acp.HOME}/**)" in deny
+        assert f"{tool}(/{(link_base / 'session' / acp.HOME).resolve()}/**)" in deny
+        assert f"{tool}(//proc/**)" in deny
+
+
+def test_acp_client_fence_enforces_paths_and_symlinks_on_request_permission(
+    scripted, tmp_path, monkeypatch
+):
+    """When ``--fence`` is given, ``acp_client`` checks every ``session/request_permission`` target
+    path (resolving symlinks) against readable/writable roots and protected folders, grants allowed
+    requests once (never ``allow_always``), and refuses out-of-fence or symlink-escaped targets."""
+    real_root = tmp_path / "private_root"
+    work = real_root / "work"
+    shared = real_root / "shared"
+    protected = real_root / "native-home"
+    outside = real_root / "outside"
+    kept_dir = work / ".agents"
+    for folder in (work, shared, protected, outside, kept_dir):
+        folder.mkdir(parents=True)
+    alias = tmp_path / "var_alias"
+    alias.symlink_to(real_root)
+    (work / "escape_file").symlink_to(outside / "secret.txt")
+    (work / "escape_dir").symlink_to(outside)
+    (work / "home_link").symlink_to(protected)
+
+    fence = acp_client._Fence(
+        {
+            "readable": [str(alias / "shared")],
+            "writable": [str(alias / "work")],
+            "denied": [str(alias / "native-home"), "/proc"],
+            "read_only": [str(alias / "work/.agents")],
+        },
+        cwd=alias / "work",
+    )
+    # Allowed reads & writes (including through symlinked root alias).
+    assert fence.allows({"kind": "read", "rawInput": {"path": "ok.py"}})
+    assert fence.allows({"kind": "edit", "rawInput": {"path": str(alias / "work/ok.py")}})
+    assert fence.allows({"kind": "read", "rawInput": {"path": str(shared / "data.csv")}})
+    assert fence.allows({"kind": "read", "rawInput": {"path": ".agents/readme.md"}})
+    # Refused: write into read-only or readable-only, outside fence, protected, symlink escapes.
+    assert not fence.allows({"kind": "edit", "rawInput": {"path": str(shared / "data.csv")}})
+    assert not fence.allows({"kind": "edit", "rawInput": {"path": ".agents/hook.sh"}})
+    assert not fence.allows({"kind": "read", "rawInput": {"path": str(outside / "secret.txt")}})
+    assert not fence.allows({"kind": "read", "rawInput": {"path": "../outside/secret.txt"}})
+    assert not fence.allows({"kind": "read", "rawInput": {"path": str(protected / "auth.json")}})
+    assert not fence.allows({"kind": "read", "rawInput": {"path": "/proc/self/environ"}})
+    assert not fence.allows({"kind": "read", "rawInput": {"path": "escape_file"}})
+    assert not fence.allows({"kind": "edit", "rawInput": {"path": "escape_dir/new.txt"}})
+    assert not fence.allows({"kind": "read", "rawInput": {"path": "home_link/tok"}})
+    assert not fence.allows({"kind": "search", "rawInput": {"pattern": "/etc/*"}})
+    assert not fence.allows({"kind": "search", "rawInput": {"pattern": "../outside/*"}})
+    assert not fence.allows({"kind": "execute", "rawInput": {"command": "ls", "cwd": str(outside)}})
+    assert fence.allows({"kind": "execute", "rawInput": {"command": "ls", "cwd": str(work)}})
+
+    # End-to-end through real acp_client + scripted_harness: write inside work succeeds (using
+    # allow_once), while write through symlink outside work is refused.
+    def script(request, turn):
+        if turn == 0:
+            return [
+                messages.tool("write", {"path": "good.txt", "text": "ok"}),
+                messages.tool("write", {"path": "escape_dir/bad.txt", "text": "pwn"}),
+            ]
+        return [messages.text("Done.")]
+
+    with messages.ScriptedMessagesServer(script) as server:
+        monkeypatch.setenv("SCRIPTED_URL", server.base_url)
+        policy = {
+            "readable": [str(shared)],
+            "writable": [str(work)],
+            "denied": [str(protected), "/proc"],
+            "read_only": [],
+        }
+        record = tmp_path / "record"
+        ran = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(acp.CLIENT),
+                "--record",
+                str(record),
+                "--cwd",
+                str(work),
+                "--fence",
+                json.dumps(policy),
+                "--",
+                str(scripted),
+            ],
+            input="Go.",
+            text=True,
+            capture_output=True,
+        )
+    assert ran.returncode == 0, ran.stderr
+    assert (work / "good.txt").read_text() == "ok"
+    assert not (outside / "bad.txt").exists()
+    (rec_path,) = record.glob("*.jsonl")
+    rows = [json.loads(line) for line in rec_path.read_text().splitlines()]
+    outcomes = [
+        row["message"]["result"]["outcome"]
+        for row in rows
+        if row.get("from") == "client"
+        and isinstance(row.get("message", {}).get("result"), dict)
+        and "outcome" in row["message"]["result"]
+    ]
+    assert outcomes == [
+        {"outcome": "selected", "optionId": "once"},
+        {"outcome": "selected", "optionId": "no"},
+    ]
+
+
+def test_acp_decode_distinguishes_user_message_chunk_from_prompt_turns():
+    """Mid-turn or replayed ``user_message_chunk`` updates carry ``"chunk": True`` so downstream
+    readers distinguish them from real ``session/prompt`` user turns."""
+    rows = [
+        {
+            "from": "client",
+            "message": {
+                "id": 1,
+                "method": "session/prompt",
+                "params": {"prompt": [{"type": "text", "text": "Real user turn."}]},
+            },
+        },
+        {
+            "from": "agent",
+            "message": {
+                "method": "session/update",
+                "params": {
+                    "update": {
+                        "sessionUpdate": "user_message_chunk",
+                        "content": {"type": "text", "text": "Replayed "},
+                    }
+                },
+            },
+        },
+        {
+            "from": "agent",
+            "message": {
+                "method": "session/update",
+                "params": {
+                    "update": {
+                        "sessionUpdate": "user_message_chunk",
+                        "content": {"type": "text", "text": "chunk."},
+                    }
+                },
+            },
+        },
+        {
+            "from": "agent",
+            "message": {
+                "method": "session/update",
+                "params": {
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Reply."},
+                    }
+                },
+            },
+        },
+    ]
+    records = [{"document": row, "start": i, "end": i + 1} for i, row in enumerate(rows)]
+    messages_out = [e for e in acp.decode(records, source="s") if e["kind"] == "message"]
+    assert [(m["role"], m["text"], m.get("chunk")) for m in messages_out] == [
+        ("user", "Real user turn.", None),
+        ("user", "Replayed chunk.", True),
+        ("assistant", "Reply.", None),
+    ]
 
 
 def test_a_probe_names_a_timeout_only_when_its_timer_ended_the_program(monkeypatch):

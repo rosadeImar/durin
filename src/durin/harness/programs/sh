@@ -1,2 +1,2 @@
 #!/bin/sh
-eval "exec $DURIN_RUNS ${0##*/} \"\$@\""
+exec "$DURIN_PYTHON" -I "$DURIN_SHELL" "$DURIN_CALLER" "${0##*/}" "$@"

@@ -318,17 +318,29 @@ def _once(
         "GIT_CONFIG_GLOBAL": os.devnull,
     }
 
-    def run():
+    def run(contract: harnesses.RoomContract | None = None):
+        if contract is None and reach is not None:
+            contract = harnesses.contract(harness, directory, reach, login)
+        turn_command, turn_fence = harnesses.apply_contract(command, reach, contract)
         return _prompt(
-            turn, directory, work, record, session, said, cancel, command, environment, reach
+            turn,
+            directory,
+            work,
+            record,
+            session,
+            said,
+            cancel,
+            turn_command,
+            environment,
+            turn_fence,
         )
 
     if not tools or not reach or not harness.facts or not harness.facts.room:
         return run()
 
     async def served():
-        async with tools(harness, login, directory, work, environment):
-            return await asyncio.to_thread(run)
+        async with tools(harness, login, directory, work, environment) as contract:
+            return await asyncio.to_thread(run, contract)
 
     return asyncio.run(served())
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import io
 import os
-import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -56,12 +56,6 @@ OPTIONAL_WHY = {
     },
 }
 WITH_WHY = {**WORK, "inputSchema": {**OPTIONAL_WHY["inputSchema"], "required": ["why"]}}
-
-
-@pytest.fixture(autouse=True)
-def no_harness(monkeypatch):
-    """Whatever program's shell runs these tests, no harness waits for the tool's command."""
-    monkeypatch.delenv("CLAUDECODE", raising=False)
 
 
 class Screen(io.StringIO):
@@ -293,51 +287,131 @@ def test_a_command_whose_reader_has_gone_does_not_say_it_showed_its_result(monke
         assert (status, said) == (0, b"")
 
 
-@pytest.mark.parametrize(
-    ("harness", "called", "said"),
-    [
-        ("CLAUDECODE", 5, True),
-        ("CLAUDECODE", 115, False),
-        ("CLAUDECODE", None, False),
-        ("X", 500, True),
-    ],
-    ids=["waited for", "late", "of no known age", "of another harness"],
-)
-def test_a_result_is_said_read_only_while_claude_code_waits_for_its_command(
-    monkeypatch, harness, called, said
-):
-    """Claude Code leaves a command in the background two minutes into it, and what it then prints
-    goes to a file. A result printed there is not said read, so that its lab's wake brings it: a
-    grade that ended during a turn's last words was told to nobody. One whose call's age nothing
-    tells is taken for such a command."""
-    monkeypatch.setenv(harness, "1")
-    monkeypatch.setattr(lab_cli.os, "getsid", lambda _: 0)
-    monkeypatch.delenv(lab_cli.CALLED, raising=False)
-    if called is not None:
-        monkeypatch.setenv(lab_cli.CALLED, str(time.time() - called))
-    with session({**DONE, "read": False}) as (configuration, heard):
-        status = lab_cli.main(["lab_cli.py", str(configuration), "result", "r-1"])
-    [(_call, word, _)] = heard
-    assert (status, word) == (0, lab_cli.READ if said else b"")
+def test_reactive_claude_age_heuristics_are_deleted():
+    """Claude Code backgrounding is disabled at the harness boundary, so the old 110s age
+    heuristics (``_left``, ``WAITED``, ``CALLED``) no longer exist in ``lab_cli``."""
+    for name in ("_left", "WAITED", "CALLED"):
+        assert not hasattr(lab_cli, name)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="a call's shell is read in /proc")
-def test_a_calls_age_is_its_shells_and_not_the_tools():
-    """`sleep 100; grade ...` is as old as its shell, which is what Claude Code waits for."""
-    ask = "from durin.session import lab_cli; lab_cli.WAITED = 1; print(lab_cli._left())"
-    environment = {**os.environ, "CLAUDECODE": "1", "PYTHONPATH": os.pathsep.join(sys.path)}
-    environment.pop(lab_cli.CALLED, None)
-    for wait, left in (("true", "False"), ("sleep 1.5", "True")):
-        line = shlex.join([sys.executable, "-c", ask])
-        ran = subprocess.run(
-            ["/bin/sh", "-c", f"{wait}; {line}; true"],
-            capture_output=True,
-            text=True,
-            input="",
-            env=environment,
-            start_new_session=True,
-        )
-        assert ran.stdout.strip() == left, ran.stderr
+@pytest.mark.parametrize("how", ["sigterm", "stderr_closed", "session_closed"])
+def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_path, how):
+    """Interrupting or detaching a followed ``work`` job after submission restores any
+    intermediate pushed files, never lays final outputs asynchronously, and never sends ``READ``."""
+    work_dir = tmp_path / "lab"
+    work_dir.mkdir()
+    (work_dir / "keep.txt").write_text("original\n")
+    pushed_dir = tmp_path / "pushed"
+    pushed_dir.mkdir()
+    (pushed_dir / "keep.txt").write_text("intermediate\n")
+    (pushed_dir / "temp.txt").write_text("temp\n")
+    final_dir = tmp_path / "final"
+    final_dir.mkdir()
+    (final_dir / "keep.txt").write_text("clobbered\n")
+    (final_dir / "final.txt").write_text("late\n")
+
+    pushed_sent = threading.Event()
+    release_final = threading.Event()
+    heard: list[bytes] = []
+
+    with tempfile.TemporaryDirectory(prefix="lab-cli-", dir="/tmp") as folder:
+        sock_path = Path(folder) / "socket"
+        settings = {
+            "socket": str(sock_path),
+            "work": {"folder": str(work_dir), "variables": [], "given": []},
+        }
+        (Path(folder) / lab_cli.SETTINGS).write_text(json.dumps(settings))
+        (Path(folder) / lab_cli.LISTING).write_text(json.dumps([WORK]))
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.settimeout(10)
+            listener.bind(str(sock_path))
+            listener.listen()
+
+            def serve() -> None:
+                conn, _ = listener.accept()
+                with conn, conn.makefile("rb") as stream:
+                    call = json.loads(stream.readline())
+                    accept = {
+                        "call_id": call["call_id"],
+                        "request_id": call["request_id"],
+                        "cores": 1,
+                    }
+                    conn.sendall(json.dumps(accept).encode() + b"\n")
+                    push = {
+                        "pushed": {
+                            "path": str(pushed_dir),
+                            "files": ["keep.txt", "temp.txt"],
+                            "stdout": "tick\n",
+                        }
+                    }
+                    conn.sendall(json.dumps(push).encode() + b"\n")
+                    pushed_sent.set()
+                    if how == "session_closed":
+                        release_final.wait(5)
+                        return
+                    release_final.wait(5)
+                    final = {
+                        "returncode": 0,
+                        "output_path": str(final_dir),
+                        "output_digests": {"keep.txt": "a", "final.txt": "b"},
+                    }
+                    try:
+                        conn.sendall(json.dumps(final).encode() + b"\n")
+                        heard.append(stream.readline())
+                    except OSError:
+                        pass
+
+            server = threading.Thread(target=serve)
+            server.start()
+            # Run `_followed` in a child process with real pipes so signals & pipe hangup are real.
+            driver = f"""
+import json, socket, sys, time
+from pathlib import Path
+sys.path.insert(0, {str(Path(lab_cli.__file__).resolve().parents[2])!r})
+from durin.session import lab_cli
+settings = json.loads(Path({str(Path(folder) / lab_cli.SETTINGS)!r}).read_text())
+conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+conn.connect(settings["socket"])
+req = {{"operation": "work", "call_id": "c1", "request_id": "r1"}}
+conn.sendall(json.dumps(req).encode() + b"\\n")
+reader = lab_cli._Reader(conn)
+json.loads(reader.readline())
+with conn:
+    sys.exit(lab_cli._followed(settings["work"], reader, conn, time.time()))
+"""
+            proc = subprocess.Popen(
+                [sys.executable, "-I", "-c", driver],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            assert pushed_sent.wait(10)
+            assert proc.stdout is not None and proc.stdout.readline() == b"tick\n"
+            assert (work_dir / "keep.txt").read_text() == "intermediate\n"
+            assert (work_dir / "temp.txt").exists()
+            if how == "sigterm":
+                proc.send_signal(signal.SIGTERM)
+                code = proc.wait(timeout=10)
+                assert code == 128 + signal.SIGTERM
+            elif how == "stderr_closed":
+                assert proc.stderr is not None
+                proc.stderr.close()
+                code = proc.wait(timeout=10)
+                assert code == 1
+            else:
+                release_final.set()
+                code = proc.wait(timeout=10)
+                assert code == 1
+            release_final.set()
+            server.join(10)
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+
+    assert (work_dir / "keep.txt").read_text() == "original\n"
+    assert not (work_dir / "temp.txt").exists()
+    assert not (work_dir / "final.txt").exists()
+    assert heard == [] or heard == [b""]
 
 
 def test_a_grade_is_named_by_its_line_whatever_ends_it():
