@@ -88,8 +88,6 @@ SHELL = (
     "AI_AGENT",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
-    "BASH_DEFAULT_TIMEOUT_MS",
-    "BASH_MAX_TIMEOUT_MS",
     "CLAUDECODE",
     "CLAUDE_*",
     "COREPACK_ENABLE_AUTO_PIN",
@@ -132,12 +130,11 @@ _UNBARE_ENVIRONMENT = {
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
 }
-# How long a call of its Bash tool waits for its command, when its model names no `timeout` and at
-# most when it names one: the most a JavaScript timer holds (2**31 - 1 ms, 24.8 days; Node fires a
-# longer one at once), so that a command whose verb waits on its session (a `grade`, a `work`) is
-# never cut by its call, however long a lab's turn is (a lab has no clock). With only the most
-# set, 2.1.322 cut a `grade` at its two minutes; a turn's cut ends a command at once.
-WAIT_MS = 2**31 - 1
+# A lab's command still running at its limit, two minutes or up to ten where its model names a
+# longer wait, ends there. In the background, where Claude Code would leave it, a verb that waits
+# on its session (a `grade`, a `work`) would print its result into a file and say it was read, and
+# a lab whose turn ended just then would never be told. Ended, it leaves it to its lab's wake.
+ENDS = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
 # Its own words, 2.1.322's, in what a lab's model is sent, which our end's read-back of what a lab
 # is told knows them by: the first block of the instructions of every request, the line before
 # them that its records leave out, the openings of a refused call's reply (cut by a pause, or
@@ -322,8 +319,6 @@ def launch(session: Session) -> tuple[list[str], dict[str, str]]:
         # Its shell shares its environment.
         **shell(lab, directory),
         **_quiet(session),
-        "BASH_DEFAULT_TIMEOUT_MS": str(WAIT_MS),
-        "BASH_MAX_TIMEOUT_MS": str(WAIT_MS),
     }
     return command, environment
 
@@ -333,8 +328,7 @@ def start(
 ) -> tuple[list[str], dict[str, str]]:
     """A lab's one launch of Claude Code: ``claude -p``, its permission checks off, its stream in
     JSON lines, its first message on stdin, at the ``model`` and ``effort`` its session names where
-    it names them, on a session id of its own; and its Bash tool's waits, which a command whose verb
-    waits on its session (a ``grade``, a ``work``) is never cut by (``WAIT_MS``)."""
+    it names them, on a session id of its own; a command ends at its limit (``ENDS``)."""
     command = [
         COMMAND,
         "-p",
@@ -347,7 +341,7 @@ def start(
         "--session-id",
         str(uuid.uuid4()),
     ]
-    return command, {"BASH_DEFAULT_TIMEOUT_MS": str(WAIT_MS), "BASH_MAX_TIMEOUT_MS": str(WAIT_MS)}
+    return command, dict(ENDS)
 
 
 def provided(folder: Path, session: Session) -> dict[str, str]:
@@ -1025,8 +1019,8 @@ def _request_differences(captured: list[dict[str, Any]], *, model: str, effort: 
 # (``Adapter.acp``): the ACP project's adapter, `claude-agent-acp` (0.114.0), which a run's machine
 # is given beside Claude Code and a person adds (``durin.harness.harnesses``), and which runs the
 # Claude Code this computer has (`CLAUDE_CODE_EXECUTABLE`, else its own), on the login of
-# `CLAUDE_CONFIG_DIR`, in its mode with no permission checks, its Bash tool's waits as its one
-# launch sets them (``WAIT_MS``). It takes a model's whole name, as it names it among its own. What
+# `CLAUDE_CONFIG_DIR`, in its mode with no permission checks, a command ending at its limit as its
+# one launch has it (``ENDS``). It takes a model's whole name, as it names it among its own. What
 # keeps its person's own setup out is its facts'; what gives a session no tools is none of Claude
 # Code's own, its sub-agents (`Agent`) among them, and no MCP server but those its client gives it
 # (`strictMcpConfig`), as its own launch's single-shot session has `--strict-mcp-config`.
@@ -1045,10 +1039,7 @@ ACP = acp.Harness(
     shell=(*SHELL, "BUN_ENABLE_CRASH_REPORTING"),
     provider="anthropic",
     provided=provided,
-    environment=lambda model, effort, tools, directory: {
-        "BASH_DEFAULT_TIMEOUT_MS": str(WAIT_MS),
-        "BASH_MAX_TIMEOUT_MS": str(WAIT_MS),
-    },
+    environment=lambda model, effort, tools, directory: ENDS,
 )
 ADAPTER = Adapter(
     name=NAME,

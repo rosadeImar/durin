@@ -27,9 +27,9 @@ once the tool, having shown it, says so on the reply's connection (``READ``), so
 lab's turn ends before then leaves the result to its lab's wake. It exits 0 when the answer is
 done, pending or read, and 1 when it is refused or failed. A reader of its stdout that has gone, as
 ``| head`` goes, ends nothing: what is left to print goes nowhere, and the command lays its files
-and ends with its own status, saying of no result printed after that that it showed it. A
-program's call of its shell waits on it as long as it waits
-(``durin.harness.claude_code.WAIT_MS``).
+and ends with its own status, saying of no result printed after that that it showed it. A tool
+that its program ends as it waits (Claude Code's after two minutes, or up to ten where its model
+names a longer wait) leaves its request running and the result to its lab's wake.
 
 ``work`` is the one verb the tool builds itself (``work``): ``work [--why WHY] [--cores N] [--memory
 SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job over a commit:
