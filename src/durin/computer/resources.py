@@ -10,13 +10,15 @@ and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its process
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import errno
 import os
 import re
 import signal
 import subprocess
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -54,55 +56,57 @@ def sample(root: Path) -> dict[str, Any]:
 
 def keep(total: int) -> str | None:
     """Where the agents here and what they run hold more than ``SHARE`` of this computer's
-    ``total`` bytes, end the largest command they run and say so; else None. A command is a job, or
-    a process group a turn started, and ends whole. Of a turn's own group, which holds its harness,
-    only a program that holds more than the share by itself ends: so its agent goes on and sees its
-    command killed. A program that left the command that started it, as a daemon does, is not seen
-    here. No system does this for us: a Mac has no such limit, and a Linux at its limit can stall
-    for good without ending anything."""
-    groups = isolation.GROUPS.copy()
-    turns = groups.keys() - isolation.JOBS.copy()
+    ``total`` bytes, end the largest command they run and say so; else None. A command is a job and
+    all it started, or a process group a turn started, and ends whole. Of a turn's own group, which
+    holds its harness, a program counts as one only where it holds more than the share by itself:
+    so an agent goes on and sees its command killed. Several smaller ones there are left, and a
+    program that left the command that started it, as a daemon does, is not seen here. No system
+    does this for us: a Mac has no such limit, and a Linux at its limit can stall for good without
+    ending anything."""
+    groups, jobs = isolation.GROUPS.copy(), isolation.JOBS.copy()
     rows = (isolation.processes(_said(*isolation.PS), groups) if groups else None) or ()
-    size, commands, programs = 0, Counter(), Counter()
-    for _, group, pid, kib in rows:
-        size += (held := _held(pid, kib))
-        if group in turns:
-            programs[pid] = held
-        else:
-            commands[group] += held
+    # What each command holds, and what ends it, as `os.kill` names it: a group below zero.
+    size, held, ends, programs = 0, Counter(), defaultdict(set), set()
+    for start, group, pid, kib in rows:
+        command, end = (start if start in jobs else group), -group
+        if group in groups and group not in jobs:
+            command = end = pid
+            programs.add(pid)
+        size += (holds := _held(pid, kib))
+        held[command] += holds
+        ends[command].add(end)
     if size <= SHARE * total:
         return None
-    ((pid, held),) = programs.most_common(1) or ((0, 0),)
-    end = os.kill
-    if held <= SHARE * total:
-        if not commands:
-            return None
-        ((pid, held),) = commands.most_common(1)
-        end = os.killpg
-    try:
-        end(pid, signal.SIGKILL)
-    except OSError:
-        return None  # it ended by itself, or is another user's, as `sudo` makes it
+    commands = [one for one in held if one not in programs or held[one] > SHARE * total]
+    if not commands:
+        return None
+    largest = max(commands, key=held.__getitem__)
+    for end in ends[largest]:
+        with contextlib.suppress(OSError):  # it ended by itself, or `sudo` made it another's
+            os.kill(end, signal.SIGKILL)
     return (
-        f"ended what an agent ran, process {pid}, which held {_gib(held)} GiB: the agents here "
-        f"held {_gib(size)} of this computer's {_gib(total)} GiB, over half"
+        f"ends what an agent ran, process {largest}, which held {_gib(held[largest])} GiB: the "
+        f"agents here held {_gib(size)} of this computer's {_gib(total)} GiB, over half"
     )
 
 
 def _held(pid: int, kib: int) -> int:
-    """The bytes a process holds that its system cannot take back: its share of what it wrote, in
-    memory, compressed or on disk, and no file it only reads. Where the system does not say, its
-    resident ``kib``, which counts in each process the pages several share."""
+    """The bytes a process holds that its system cannot take back: what it wrote, in memory,
+    compressed or on disk, and no file it only reads; on Linux its share of what several hold. 0 for
+    one that has ended. Where the system does not say, its resident ``kib``."""
     if sys.platform == "darwin":
         # `struct rusage_info_v0`: 16 bytes of an id, then numbers of 8 bytes, the eighth its
         # `ri_phys_footprint`, which Activity Monitor calls its memory.
         said = (ctypes.c_uint64 * 12)()
-        if ctypes.CDLL(None).proc_pid_rusage(pid, 0, ctypes.byref(said)) == 0:
+        system = ctypes.CDLL(None, use_errno=True)
+        if system.proc_pid_rusage(pid, 0, ctypes.byref(said)) == 0:
             return said[9]
-        return kib * 2**10
+        return 0 if ctypes.get_errno() == errno.ESRCH else kib * 2**10
     try:
         said = _numbers(Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8"))
         return int(said["Pss_Anon"] + said["Pss_Shmem"] + said["SwapPss"]) * 2**10
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
     except (OSError, KeyError):
         return kib * 2**10
 

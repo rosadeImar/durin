@@ -12,6 +12,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -121,9 +122,9 @@ def agent(monkeypatch):
         assert process.stdin is not None and process.stdout is not None
         monkeypatch.setattr(isolation, "GROUPS", {process.pid: None})
         assert [process.stdout.readline() for _ in range(2)] == ["full\n"] * 2
+        held = isolation.groups(process.pid)
         yield process
-        monkeypatch.undo()
-        for group in isolation.groups(process.pid):
+        for group in held:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(group, signal.SIGKILL)
 
@@ -138,10 +139,24 @@ def test_the_largest_command_ends_once_the_agents_hold_over_half_the_memory(agen
 
 
 def test_a_job_over_half_the_memory_ends_whole(agent, monkeypatch):
-    """What `work` runs is a command too, though it is the first of its group."""
+    """What `work` runs is one command, with all it started in groups of their own: a worker left
+    behind would hold its memory where no one looks any more."""
     monkeypatch.setattr(isolation, "JOBS", {agent.pid})
+    started = isolation.groups(agent.pid) - {agent.pid}
     assert f"process {agent.pid}," in str(resources.keep(600 * MIB))
     assert agent.wait(10) == -signal.SIGKILL
+    until = time.monotonic() + 10
+    while (left := [group for group in started if _runs(group)]) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert len(started) == 2 and left == []
+
+
+def _runs(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="Python starts no worker by a fork there")
