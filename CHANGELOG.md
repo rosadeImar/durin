@@ -3,6 +3,12 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.7.2
+
+- A shell command that never ends no longer silences a Claude Code agent. Claude Code goes on after two
+  minutes, or ten where the agent asks for more, as it does outside Durin, and leaves the command
+  running beside it. The result of a grade or a job that took longer always reaches the agent.
+
 ## 2.7.1
 
 - On Linux, `rosadelmar play` plays a task again on a Python that `uv` made (`--python`).
