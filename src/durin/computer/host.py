@@ -169,7 +169,7 @@ from websockets.exceptions import InvalidStatus
 
 from durin import __version__
 from durin import _json as json
-from durin.computer import awake, carriage, erofs, quota, resources, sandbox, setups
+from durin.computer import awake, carriage, erofs, quota, resources, sandbox, setups, shell
 from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar import git, links, release, site, update
 from durin.rosadelmar.relay import (
@@ -845,7 +845,9 @@ def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | 
     return None
 
 
-def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None:
+def _fence(
+    session: Session, root: Path, store: Cache, *, agent: bool = False
+) -> isolation.Fence | None:
     """The agent's own session and checkout, the folder its checkout lies in, which holds its
     task's public data and tools, its shared inputs and its task's installations. The run and the
     cache themselves are never grants, even through a link."""
@@ -869,9 +871,21 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
     # Its checkout, by the Git folder its run names in it, never by its session's link there,
     # which the agent can point elsewhere.
     checkouts = [path.parent for path in lab.writable if path.name == ".git"]
-    writable = within((session.directory, *checkouts))
     own = within([checkout.parent for checkout in checkouts])
     written = within((root / "written", *(p for p in lab.readable if p.name == "written")))
+    folder = session.directory
+    if agent:
+        folder = session.directory / "scratch"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        # The task interpreter and the files `result` brings back from a finished job.
+        written += within(
+            (
+                lab_cli.config(session.directory),
+                session.directory / "python",
+                *(p for p in lab.readable if p.name == "compute"),
+            )
+        )
+    writable = within((folder, *checkouts))
     # Each installed image, set of libraries or toolchain has its own content-addressed
     # folder. No agent needs the files/ tree from which the host laid them.
     installed = set()
@@ -887,6 +901,7 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
         readable=(*own, *written, *sorted(installed)),
         account=account,
         private=(run.parent, cache),
+        agent=agent,
     )
 
 
@@ -1126,6 +1141,7 @@ class _Bridge:
         # The session's masks, and its lab's clone, whose pushes it reads before they go.
         self.mask: mask.Mask | None = None
         self.git: Path | None = None
+        self.room: Callable[[], isolation.Fence | None] = lambda: None
         # A socket's path holds 108 characters at most.
         self.folder = Path(tempfile.mkdtemp(prefix="durin-bridge-", dir="/tmp"))
         self.path = self.folder / "socket"
@@ -1196,7 +1212,9 @@ class _Bridge:
         new = [after for _, after in updates if after.strip("0")]
         if not new:
             return None
-        git = ["git", "--no-replace-objects", "--git-dir", str(self.git)]
+        git = isolation.fenced(
+            ["git", "--no-replace-objects", "--git-dir", str(self.git)], self.room()
+        )
         try:
             held = _held(git, [*new, *(before for before, _ in updates if before.strip("0"))])
             if not set(new) <= held:
@@ -1478,7 +1496,7 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-async def _push_end(session: Session) -> None:
+async def _push_end(session: Session, room: isolation.Fence | None = None) -> None:
     """A lab's ``HEAD`` pushed as it ends to its own end in its island's repository,
     ``lab_cli.ENDS`` and its session's folder's name, its proposal id, through its clone's
     ``origin``, the session's socket (``git-remote-durin``): the tree the run keeps of a folder
@@ -1496,7 +1514,7 @@ async def _push_end(session: Session) -> None:
     ref = f"HEAD:{lab_cli.ENDS}{session.directory.name}"
     command = ["git", "--git-dir", str(git), "push", "--quiet", "--no-verify", "origin", ref]
     pushing = await asyncio.create_subprocess_exec(
-        *command,
+        *isolation.fenced(command, room),
         env={**ENVIRONMENT, "PATH": f"{configured}:{system_path(session.lab)}"},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -1860,6 +1878,24 @@ async def _serve(
         # On the login of the row it runs on now, which a failover moves.
         return _fence(_seated(session, row), root, store)
 
+    def room() -> isolation.Fence | None:
+        return _fence(_seated(session, row), root, store, agent=True)
+
+    def tools(now: Session, environment: dict[str, str]):
+        bound = room()
+        harness = harnesses.named(now.harness) if bound is not None else None
+        if not harness or not harness.facts or not harness.facts.room:
+            return contextlib.nullcontext()
+        return harnesses.tools(
+            harness,
+            environment,
+            (now.directory / "lab").resolve(),
+            now.directory,
+            bound,
+            session_program.shell(now.lab, now.directory),
+            shell.prefix,
+        )
+
     def failover(now: Session, failed: str) -> Session | None:
         """The session on another row, where its turn on this one met its plan's limit and another
         can run it (``_Limits.failover``); None where not."""
@@ -1880,7 +1916,7 @@ async def _serve(
     runs = (
         None
         if session.lab is None or session.lab.walled
-        else jobs.Runs(session, root, frames.send, sender.mask, store, fence)
+        else jobs.Runs(session, root, frames.send, sender.mask, store, room)
     )
     if runs is not None and not fresh:
         await runs.resume()
@@ -1902,6 +1938,7 @@ async def _serve(
                 await frames.send(then)
 
     if bridge is not None:
+        bridge.room = room
         bridge.before, bridge.mask, bridge.git = up, sender.mask, lab_git(session)
 
     # Set as a turn starts, so that what its program first writes goes up after ``TURN_SECONDS``.
@@ -1993,7 +2030,7 @@ async def _serve(
         if runs is not None:
             await runs.close()
         if session.lab is not None and session.lab.socket is not None and not stopped:
-            await _push_end(session)
+            await _push_end(session, room())
         frame = {"kind": "ended", **ended}
         if isinstance(frame.get("error"), str):
             frame["error"] = sender.mask.text(frame["error"], "ended")
@@ -2030,6 +2067,7 @@ async def _serve(
                 again=again,
                 wall=wall,
                 fence=fence,
+                tools=tools,
                 failover=failover if opened["wakes"] else None,
             )
         except Exception as error:
@@ -2309,6 +2347,26 @@ class _Control:
         def fence(harness: harnesses.Harness, login: Any, writable: tuple[Path, ...]):
             return sandbox.fence(harness, writable=writable, account=login)
 
+        def tools(harness, login, directory, work, environment):
+            scratch = directory / "scratch"
+            scratch.mkdir(mode=0o700, exist_ok=True)
+            if directory.is_relative_to(work):
+                raise ValueError("the working folder contains the thread's own files")
+            room = sandbox.fence(
+                harness, (work, scratch), account=login, private=(self.root,), agent=True
+            )
+            if room is None:
+                raise ValueError("the sandbox changed while starting the thread")
+            return harnesses.tools(
+                harness,
+                environment,
+                work,
+                directory,
+                room,
+                {"PATH": environment["PATH"], "GIT_CONFIG_GLOBAL": os.devnull},
+                shell.prefix,
+            )
+
         async def turned() -> None:
             try:
                 await isolation.run_unpooled(
@@ -2318,6 +2376,7 @@ class _Control:
                     emit=said,
                     cancel=running.cancel,
                     fence=fence,
+                    tools=tools,
                     account=None if row is None else row.account,
                     failover=failover,
                 )

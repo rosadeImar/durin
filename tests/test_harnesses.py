@@ -716,7 +716,11 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     )
     command, environment, _ = harnesses.start(claude, "claude-haiku-5-5", None, tmp_path / "a")
     meta = json.loads(command[command.index("--meta") + 1])
-    assert meta["claudeCode"]["options"] == {"settingSources": [], "strictMcpConfig": True}
+    options = meta["claudeCode"]["options"]
+    deny = options.pop("settings")["permissions"]["deny"]
+    assert f"Read(/{logins.folder('claude')}/**)" in deny
+    assert f"Edit(/{tmp_path}/.claude/.credentials.json)" in deny
+    assert options == {"settingSources": [], "strictMcpConfig": True}
     assert command[command.index("--model") + 1] == "claude-haiku-5-5"
     own = Path(environment["CLAUDE_CONFIG_DIR"])
     assert own.is_relative_to(tmp_path / "a") and not any(own.iterdir())

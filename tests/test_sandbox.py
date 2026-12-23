@@ -315,32 +315,77 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
     monkeypatch.setattr(sandboxes, "reads", lambda: (tmp_path,))
     cache = host.Cache(tmp_path / "cache")
     agent, grader = root / "sessions/one", root / ".grader"
-    for folder in (home, agent / "lab", agent.parent / "two", grader, root / "written"):
+    for folder in (home, agent, agent.parent / "two", grader, root / "written"):
         folder.mkdir(parents=True)
     (grader / "grading.py").write_text("private")
     (agent / "link").symlink_to(grader)
     (root / "written/reply").write_text("shared")
     cached = cache.path("a" * 64)
     cached.write_text("private")
-    lab = Lab(Network.of("off"), (root, agent.parent, agent / "link"), {}, 100, 2**30, walled=False)
+    checkout = root / "agents/ada/lab"
+    checkout.mkdir(parents=True)
+    (agent / "lab").symlink_to(checkout)
+    (agent / "compute").mkdir()
+    (agent / "compute/result").write_text("finished")
+    lab = Lab(
+        Network.of("off"),
+        (root, agent.parent, agent / "link", agent / "compute"),
+        {},
+        100,
+        2**30,
+        writable=(checkout / ".git",),
+        walled=False,
+    )
     session = Session(agent, None, None, "try", lab=lab, harness="codex")
-    fence = host._fence(session, root, cache)
+    login = logins.folder("codex") / "auth.json"
+    login.parent.mkdir(parents=True)
+    login.write_text("dummy")
+    (agent / "own").write_text("private")
+    host._lab_python(agent / "python", None)
+    (agent / "lab/link").symlink_to(login)
+    (agent / "lab/old").write_text("new")
+    account = tmp_path / "other-account"
+    account.mkdir()
+    (account / "auth").write_text("dummy")
+    monkeypatch.setattr(harnesses, "accounts", lambda _: (logins.Account("second", account),))
+    fence = host._fence(session, root, cache, agent=True)
     assert fence is not None
     program = """
-import sys
+import os, sys
 from pathlib import Path
-agent, root, cached = map(Path, sys.argv[1:])
+agent, root, cached, login, account = map(Path, sys.argv[1:])
+assert Path(sys.prefix).resolve() == (agent / "python").resolve(), sys.prefix
 (agent / "lab" / "work").touch()
 assert (root / "written/reply").read_text() == "shared"
+assert (agent / "compute/result").read_text() == "finished"
 for path in (root / ".grader", root / ".grader/grading.py", agent / "link/grading.py",
-             cached, agent.parent / "two"):
+             cached, agent.parent / "two", agent / "own", agent / "lab/link", account / "auth"):
     try:
         list(path.iterdir()) if path.is_dir() else path.read_bytes()
     except PermissionError:
         continue
     raise AssertionError(f"agent reached {path}")
+(agent / "scratch/file").touch()
+for operation in [lambda: (agent / "lab/link").write_text(""),
+                  lambda: (agent / "lab/old").replace(login),
+                  lambda: os.link(login, agent / "lab/hard")]:
+    try:
+        operation()
+    except OSError:
+        continue
+    raise AssertionError("agent changed or linked the login")
 """
-    command = [sys.executable, "-I", "-c", program, str(agent), str(root), str(cached)]
+    command = [
+        str(agent / "python/bin/python"),
+        "-I",
+        "-c",
+        program,
+        str(agent),
+        str(root),
+        str(cached),
+        str(login),
+        str(account),
+    ]
     done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
     assert done.returncode == 0, done.stderr
 
@@ -349,7 +394,10 @@ for path in (root / ".grader", root / ".grader/grading.py", agent / "link/gradin
     sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST,
     reason="no agent sandbox",
 )
-def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(tmp_path, monkeypatch):
+@pytest.mark.parametrize("room", [False, True], ids=["harness", "commands"])
+def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(
+    tmp_path, monkeypatch, room
+):
     """A run lays an agent's public data and tools beside its checkout: the agent reads them there
     and changes none, though the cache they come from is kept from it, and pointing its session's
     link to its checkout at another agent's gains it nothing."""
@@ -372,7 +420,8 @@ def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(tmp_path
     (other / "lab/theirs").write_text("theirs")
     git = (own / "lab/.git",)
     lab = Lab(Network.of("off"), (own,), {}, 100, 2**30, writable=git, walled=False)
-    fence = host._fence(Session(agent, None, None, "try", lab=lab, harness="codex"), root, cache)
+    session = Session(agent, None, None, "try", lab=lab, harness="codex")
+    fence = host._fence(session, root, cache, agent=room)
     assert fence is not None
     program = """
 import sys

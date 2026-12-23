@@ -33,6 +33,7 @@ person's own login or one of its accounts.
 
 from __future__ import annotations
 
+import asyncio
 import codecs
 import contextlib
 import dataclasses
@@ -44,6 +45,7 @@ import os
 import platform
 import queue
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -130,6 +132,7 @@ class Facts:
     says, signed out, where they lack an entry it links (its ``lacking``: ``check``); what of its
     person's home its login is, each file, which its agents hold a copy of (``logins``), or folder,
     ending in ``/``, which a sandbox lets them reach (``login``: ``reach``);
+    how to send commands to a separate sandbox and which keys stay behind (``room``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); the words of a turn that failed on its plan's limit (``limited``, else
     ``LIMITED``); and the program of its own that says its plan's limits, and the method it is asked
@@ -151,6 +154,7 @@ class Facts:
     failing: Mapping[str, Any] | None = None
     limited: str | None = None
     quota: Mapping[str, Any] | None = None
+    room: Mapping[str, Any] | None = None
 
 
 @functools.cache
@@ -1577,6 +1581,76 @@ def _logins(harness: Harness, account: logins.Account | None) -> dict[Path, Path
     return {} if named is None else logins.places(harness.word, named)
 
 
+@contextlib.asynccontextmanager
+async def tools(
+    harness: Harness,
+    environment: dict[str, str],
+    work: Path,
+    directory: Path,
+    room: isolation.Fence,
+    shell: dict[str, str],
+    prefix: Callable | None = None,
+):
+    """One turn's commands, launched by the host with only the lab's environment, each counted as
+    what the session in ``directory`` runs (``isolation.GROUPS``)."""
+    held, scratch = harness.facts, directory / "scratch"
+    assert held and held.room and held.own
+    own = held.own["variable"]
+    for key in held.room["keys"]:
+        shell.pop(key, None)
+    shell.update(dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(scratch)))
+    shell.pop("SHELL", None)
+    if variable := held.room.get("prefix"):
+        environment[held.room["temporary"]] = str(scratch)
+        exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, variable, own, "SHELL"}
+        async with prefix(directory, Path(environment[own]), room, shell, exclude) as program:
+            environment[variable] = program
+            try:
+                yield
+            finally:
+                environment.pop(variable, None)
+        return
+    executable = environment.get(held.room["server"])
+    if not executable:
+        raise Refused("Install Codex on the harness's PATH to run its command server")
+    token = secrets.token_urlsafe(32)
+    command = [
+        executable,
+        "exec-server",
+        "--listen",
+        "ws://127.0.0.1:0",
+        "--ws-auth",
+        "capability-token",
+        "--ws-token-sha256",
+        hashlib.sha256(token.encode()).hexdigest(),
+    ]
+    settings = Path(environment[own]) / "environments.toml"
+    process = await isolation.launch_async(
+        isolation.fenced(command, room),
+        environment={**shell, own: str(scratch / ".codex")},
+        cwd=work,
+        tied=True,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    isolation.first(process.pid)
+    # The server is no command, as its harness is none: each it runs has a group of its own.
+    isolation.GROUPS[process.pid] = directory
+    try:
+        url = (await asyncio.wait_for(process.stdout.readline(), CHECK_SECONDS)).decode().strip()
+        if not re.fullmatch(r"ws://127[.]0[.]0[.]1:[0-9]+", url):
+            raise Refused("Codex could not start its command server in the agent's room")
+        settings.write_text(
+            'default = "agent"\ninclude_local = false\n[[environments]]\n'
+            f'id = "agent"\nurl = "{url}"\nauth_bearer_token = "{token}"\n'
+        )
+        yield
+    finally:
+        isolation.GROUPS.pop(process.pid, None)
+        settings.unlink(missing_ok=True)
+        await isolation.stop_async(process, process.pid)
+
+
 def start(
     harness: Harness,
     model: str | None,
@@ -1594,6 +1668,24 @@ def start(
     held, record = harness.facts, adapter.on(harness.program)
     named, word = adapter.unworded(model), record.prefix or ""
     meta = {} if held is None else dict(held.meta)
+    if held and held.room and "prefix" in held.room:
+        paths = [
+            directory / acp.HOME,
+            directory / "tmp/home",
+            logins.folder(harness.word),
+            Path("/proc"),
+            *(Path(path).expanduser() for path in login(harness) or ()),
+        ]
+        if account:
+            paths.append(account.folder)
+        deny = [
+            f"{tool}(/{path}{suffix})"
+            for path in paths
+            for suffix in ("", "/**")
+            for tool in ("Read", "Edit")
+        ]
+        options = meta["claudeCode"]["options"]
+        meta = {"claudeCode": {"options": {**options, "settings": {"permissions": {"deny": deny}}}}}
     command = [
         sys.executable,
         "-I",
