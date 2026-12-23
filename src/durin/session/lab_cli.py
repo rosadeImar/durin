@@ -795,7 +795,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         return 1
     assert reader is not None
     with connection:
-        return _followed(place, reader, connection, started)
+        return _followed(place, reader, connection, started, identity)
 
 
 def _variables(place: Mapping[str, Any]) -> dict[str, str]:
@@ -929,7 +929,28 @@ class _Reader:
             self._buffer.extend(chunk)
 
 
-def _followed(place: Mapping[str, Any], reader: _Reader, connection, started: float) -> int:
+def _handoff(identity: str) -> None:
+    """Tell an agent whose attached ``work`` call was interrupted or timed out that its job is
+    still running before redirecting broken stderr."""
+    if not identity:
+        return
+    try:
+        sys.stderr.write(
+            f"[work] {identity} is still running (not cancelled): end your turn to wake on it, or "
+            f"run result {identity} --wait.\n"
+        )
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
+def _followed(
+    place: Mapping[str, Any],
+    reader: _Reader,
+    connection,
+    started: float,
+    identity: str = "",
+) -> int:
     """What a work command's job printed and made, as each push of it lands and at its result, and
     its end line, after which it says it read the result (``READ``); the command's status, its
     job's. If interrupted or detached after submission, any intermediate pushed files are restored
@@ -983,14 +1004,16 @@ def _followed(place: Mapping[str, Any], reader: _Reader, connection, started: fl
                 # A file a push laid that the job's end does not hold, as it ended, is as it was.
                 pushes.undo(result.get(ENDED[1]) or {})
             except (_Interrupted, BrokenPipeError) as stop:
-                _quiet_stderr()
                 pushes.undo(())
+                _handoff(identity)
+                _quiet_stderr()
                 return stop.code if isinstance(stop, _Interrupted) else 1
         status = _end(place, result, time.time() - started)
         if not _reader_gone:
             _said(connection)
         return status
     except (_Interrupted, BrokenPipeError) as stop:
+        _handoff(identity)
         _quiet_stderr()
         return stop.code if isinstance(stop, _Interrupted) else 1
     finally:

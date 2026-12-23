@@ -375,9 +375,9 @@ conn.connect(settings["socket"])
 req = {{"operation": "work", "call_id": "c1", "request_id": "r1"}}
 conn.sendall(json.dumps(req).encode() + b"\\n")
 reader = lab_cli._Reader(conn)
-json.loads(reader.readline())
+accepted = json.loads(reader.readline())
 with conn:
-    sys.exit(lab_cli._followed(settings["work"], reader, conn, time.time()))
+    sys.exit(lab_cli._followed(settings["work"], reader, conn, time.time(), accepted["request_id"]))
 """
             proc = subprocess.Popen(
                 [sys.executable, "-I", "-c", driver],
@@ -392,6 +392,12 @@ with conn:
                 proc.send_signal(signal.SIGTERM)
                 code = proc.wait(timeout=10)
                 assert code == 128 + signal.SIGTERM
+                assert proc.stderr is not None
+                err_text = proc.stderr.read().decode()
+                assert (
+                    "[work] r1 is still running (not cancelled): end your turn to wake on it, "
+                    "or run result r1 --wait."
+                ) in err_text
             elif how == "stderr_closed":
                 assert proc.stderr is not None
                 proc.stderr.close()
