@@ -347,9 +347,9 @@ def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_pa
                     conn.sendall(json.dumps(push).encode() + b"\n")
                     pushed_sent.set()
                     if how == "session_closed":
-                        release_final.wait(5)
+                        release_final.wait(10)
                         return
-                    release_final.wait(5)
+                    release_final.wait(10)
                     final = {
                         "returncode": 0,
                         "output_path": str(final_dir),
@@ -395,7 +395,7 @@ with conn:
             elif how == "stderr_closed":
                 assert proc.stderr is not None
                 proc.stderr.close()
-                code = proc.wait(timeout=10)
+                code = proc.wait(timeout=4)
                 assert code == 1
             else:
                 release_final.set()
