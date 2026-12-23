@@ -866,12 +866,12 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
             if path.is_relative_to(run) and isolation.apart(path, excluded)
         )
 
-    writable = within((session.directory, session.directory / "lab"))
-    # Of what its run names readable, which can be as wide as the run: the shared replies, and the
-    # folder its checkout lies in.
-    own = (session.directory / "lab").resolve().parent
-    named = (p for p in lab.readable if p.name == "written" or p.resolve() == own)
-    shared = within((root / "written", *named))
+    # Its checkout, by the Git folder its run names in it, never by its session's link there,
+    # which the agent can point elsewhere.
+    checkouts = [path.parent for path in lab.writable if path.name == ".git"]
+    writable = within((session.directory, *checkouts))
+    own = within([checkout.parent for checkout in checkouts])
+    written = within((root / "written", *(p for p in lab.readable if p.name == "written")))
     # Each installed image, set of libraries or toolchain has its own content-addressed
     # folder. No agent needs the files/ tree from which the host laid them.
     installed = set()
@@ -884,7 +884,7 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
     return sandbox.fence(
         harness,
         writable=writable,
-        readable=(*shared, *sorted(installed)),
+        readable=(*own, *written, *sorted(installed)),
         account=account,
         private=(run.parent, cache),
     )

@@ -350,8 +350,9 @@ for path in (root / ".grader", root / ".grader/grading.py", agent / "link/gradin
     reason="no agent sandbox",
 )
 def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(tmp_path, monkeypatch):
-    """A run lays an agent's public data and tools beside its checkout, which its session links:
-    the agent reads them there and changes none, though the cache they come from is kept from it."""
+    """A run lays an agent's public data and tools beside its checkout: the agent reads them there
+    and changes none, though the cache they come from is kept from it, and pointing its session's
+    link to its checkout at another agent's gains it nothing."""
     from durin.computer import host
     from durin.session.session_program import Lab, Network, Session
 
@@ -362,14 +363,15 @@ def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(tmp_path
     agent, own, other = root / "sessions/one", root / "agents/ada", root / "agents/bo"
     for folder in (home, agent, own / "lab", own / "inputs/data", own / "tools", other / "lab"):
         folder.mkdir(parents=True)
-    (agent / "lab").symlink_to(own / "lab")
+    (agent / "lab").symlink_to(other / "lab")
     cached = cache.path("a" * 64)
     cached.write_text("public")
     cached.chmod(0o444)
     os.link(cached, own / "inputs/data/practice")
     (own / "tools/help.py").write_text("tool")
     (other / "lab/theirs").write_text("theirs")
-    lab = Lab(Network.of("off"), (own,), {}, 100, 2**30, walled=False)
+    git = (own / "lab/.git",)
+    lab = Lab(Network.of("off"), (own,), {}, 100, 2**30, writable=git, walled=False)
     fence = host._fence(Session(agent, None, None, "try", lab=lab, harness="codex"), root, cache)
     assert fence is not None
     program = """
@@ -379,8 +381,8 @@ own, other, cached = map(Path, sys.argv[1:])
 assert (own / "inputs/data/practice").read_text() == "public"
 assert (own / "tools/help.py").read_text() == "tool"
 (own / "lab/work").touch()
-for act in (cached.read_bytes, (other / "lab/theirs").read_bytes, (own / "inputs/more").touch,
-            (own / "tools/help.py").unlink):
+for act in (cached.read_bytes, (other / "lab/theirs").read_bytes, (other / "lab/mine").touch,
+            (own / "inputs/more").touch, (own / "tools/help.py").unlink):
     try:
         act()
     except PermissionError:
