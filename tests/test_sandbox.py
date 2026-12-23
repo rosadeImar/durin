@@ -6,6 +6,7 @@ what the profile says, and that each turn and job runs in it, is ours."""
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -340,6 +341,53 @@ for path in (root / ".grader", root / ".grader/grading.py", agent / "link/gradin
     raise AssertionError(f"agent reached {path}")
 """
     command = [sys.executable, "-I", "-c", program, str(agent), str(root), str(cached)]
+    done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST,
+    reason="no agent sandbox",
+)
+def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(tmp_path, monkeypatch):
+    """A run lays an agent's public data and tools beside its checkout, which its session links:
+    the agent reads them there and changes none, though the cache they come from is kept from it."""
+    from durin.computer import host
+    from durin.session.session_program import Lab, Network, Session
+
+    home, root = tmp_path / "home", tmp_path / "runs/run"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(harnesses, "named", lambda name: CODEX)
+    cache = host.Cache(tmp_path / "cache")
+    agent, own, other = root / "sessions/one", root / "agents/ada", root / "agents/bo"
+    for folder in (home, agent, own / "lab", own / "inputs/data", own / "tools", other / "lab"):
+        folder.mkdir(parents=True)
+    (agent / "lab").symlink_to(own / "lab")
+    cached = cache.path("a" * 64)
+    cached.write_text("public")
+    cached.chmod(0o444)
+    os.link(cached, own / "inputs/data/practice")
+    (own / "tools/help.py").write_text("tool")
+    (other / "lab/theirs").write_text("theirs")
+    lab = Lab(Network.of("off"), (own,), {}, 100, 2**30, walled=False)
+    fence = host._fence(Session(agent, None, None, "try", lab=lab, harness="codex"), root, cache)
+    assert fence is not None
+    program = """
+import sys
+from pathlib import Path
+own, other, cached = map(Path, sys.argv[1:])
+assert (own / "inputs/data/practice").read_text() == "public"
+assert (own / "tools/help.py").read_text() == "tool"
+(own / "lab/work").touch()
+for act in (cached.read_bytes, (other / "lab/theirs").read_bytes, (own / "inputs/more").touch,
+            (own / "tools/help.py").unlink):
+    try:
+        act()
+    except PermissionError:
+        continue
+    raise AssertionError(f"agent did {act}")
+"""
+    command = [sys.executable, "-I", "-c", program, str(own), str(other), str(cached)]
     done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
     assert done.returncode == 0, done.stderr
 

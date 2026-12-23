@@ -846,8 +846,9 @@ def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | 
 
 
 def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None:
-    """The agent's own session and checkout, its shared inputs and its task's installations.
-    The run and the cache themselves are never grants, even through a link."""
+    """The agent's own session and checkout, the folder its checkout lies in, which holds its
+    task's public data and tools, its shared inputs and its task's installations. The run and the
+    cache themselves are never grants, even through a link."""
     lab = session.lab
     if lab is None or lab.walled or session.harness is None:
         return None
@@ -866,6 +867,7 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
         )
 
     writable = within((session.directory, session.directory / "lab"))
+    own = within(((session.directory / "lab").resolve().parent,))
     written = within((root / "written", *(p for p in lab.readable if p.name == "written")))
     # Each installed image, set of libraries or toolchain has its own content-addressed
     # folder. No agent needs the files/ tree from which the host laid them.
@@ -879,7 +881,7 @@ def _fence(session: Session, root: Path, store: Cache) -> isolation.Fence | None
     return sandbox.fence(
         harness,
         writable=writable,
-        readable=(*written, *sorted(installed)),
+        readable=(*own, *written, *sorted(installed)),
         account=account,
         private=(run.parent, cache),
     )
