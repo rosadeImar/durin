@@ -734,14 +734,29 @@ def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
 
 
 def test_a_lab_waits_for_a_command_no_longer_than_its_harness_does():
-    """Durin raises no harness's limit on a command and disables Claude Code background tasks at
-    the harness boundary so timed-out Bash calls terminate cleanly instead of backgrounding."""
-    assert not [name for held in harnesses.known() for name in held.env if "TIMEOUT" in name]
-    assert harnesses.facts("claude").env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
-    assert claude_code.start(None, None, Path())[1] == {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
-    assert claude_code.ACP.environment(None, None, True, Path()) == {
-        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"
+    """Durin leaves every harness's default command fuse untouched (``BASH_DEFAULT_TIMEOUT_MS`` is
+    absent across all harnesses), lifts Claude Code's 10-minute ceiling on explicit model
+    ``timeout`` requests to 2 hours (``BASH_MAX_TIMEOUT_MS=7200000``), and disables Claude Code
+    background tasks at the harness boundary."""
+    assert not [
+        name for held in harnesses.known() for name in held.env if "DEFAULT_TIMEOUT" in name
+    ]
+    assert not [
+        name
+        for held in harnesses.known()
+        if held.word != "claude"
+        for name in held.env
+        if "TIMEOUT" in name
+    ]
+    expected = {
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        "BASH_MAX_TIMEOUT_MS": "7200000",
     }
+    claude_env = harnesses.facts("claude").env
+    assert {k: claude_env[k] for k in expected} == expected
+    assert "BASH_MAX_TIMEOUT_MS" in claude_code.SHELL
+    assert claude_code.start(None, None, Path())[1] == expected
+    assert claude_code.ACP.environment(None, None, True, Path()) == expected
     session = session_program.Session(
         Path("/tmp"),
         "claude-haiku-5-5",
@@ -750,9 +765,8 @@ def test_a_lab_waits_for_a_command_no_longer_than_its_harness_does():
         instructions="i",
         provider=session_program.Provider("https://example.invalid", "k"),
     )
-    assert (
-        claude_code.provided(Path("/tmp"), session)["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
-    )
+    provided = claude_code.provided(Path("/tmp"), session)
+    assert {k: provided[k] for k in expected} == expected
 
 
 def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_path, monkeypatch):

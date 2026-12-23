@@ -790,11 +790,12 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         )
         sys.stderr.flush()
     except BrokenPipeError:
+        _quiet_stderr()
         connection.close()
         return 1
     assert reader is not None
     with connection:
-        return _followed(place, reader, connection, started)
+        return _followed(place, reader, connection, started, identity)
 
 
 def _variables(place: Mapping[str, Any]) -> dict[str, str]:
@@ -824,6 +825,21 @@ class _Interrupted(BaseException):
         self.code = code
 
 
+def _quiet_stderr() -> None:
+    """Point fd 2 at /dev/null after caller stderr hangup so interpreter shutdown never exits 120
+    flushing buffered stderr bytes to a broken pipe."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+    except OSError:
+        return
+    try:
+        os.dup2(devnull, 2)
+    except OSError:
+        pass
+    finally:
+        os.close(devnull)
+
+
 def _pipe_fd(stream) -> int | None:
     """The file descriptor of ``stream`` when it is a pipe or socket whose reader's exit can be
     watched by ``poll``; None otherwise (e.g. a tty, file or in-memory test stream)."""
@@ -848,11 +864,48 @@ class _Reader:
         if stderr_fd is None:
             return False
         watcher = select.poll()
-        watcher.register(stderr_fd, 0)
+        # macOS XNU checks PIPE_EOF on the write end of a pipe only when POLLOUT is requested.
+        watcher.register(stderr_fd, select.POLLOUT)
         return any(
             events & (select.POLLERR | select.POLLHUP | select.POLLNVAL)
             for _, events in watcher.poll(0)
         )
+
+    def _wait_readable(self, stderr_fd: int) -> None:
+        conn_fd = self._connection.fileno()
+        if hasattr(select, "kqueue"):
+            with select.kqueue() as kq:
+                changes: list[Any] | None = [
+                    select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD),
+                    select.kevent(
+                        stderr_fd,
+                        select.KQ_FILTER_WRITE,
+                        select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                    ),
+                ]
+                while True:
+                    events = kq.control(changes, 2)
+                    changes = None
+                    if (
+                        any(
+                            ev.ident == stderr_fd
+                            and (ev.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR))
+                            for ev in events
+                        )
+                        or self.detached()
+                    ):
+                        raise _Interrupted(1)
+                    if any(ev.ident == conn_fd for ev in events):
+                        return
+        watcher = select.poll()
+        watcher.register(conn_fd, select.POLLIN)
+        watcher.register(stderr_fd, 0)
+        while True:
+            ready = dict(watcher.poll())
+            if ready.get(stderr_fd, 0) & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+                raise _Interrupted(1)
+            if ready.get(conn_fd):
+                return
 
     def readline(self, *, watch_caller: bool = False) -> bytes:
         """Next newline-terminated line from the socket, raising ``_Interrupted(1)`` if
@@ -867,15 +920,7 @@ class _Reader:
                 del self._buffer[: at + 1]
                 return line
             if stderr_fd is not None:
-                watcher = select.poll()
-                conn_fd = self._connection.fileno()
-                watcher.register(conn_fd, select.POLLIN)
-                watcher.register(stderr_fd, 0)
-                ready = dict(watcher.poll())
-                if ready.get(stderr_fd, 0) & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
-                    raise _Interrupted(1)
-                if not ready.get(conn_fd):
-                    continue
+                self._wait_readable(stderr_fd)
             chunk = self._connection.recv(65536)
             if not chunk:
                 line = bytes(self._buffer)
@@ -884,7 +929,28 @@ class _Reader:
             self._buffer.extend(chunk)
 
 
-def _followed(place: Mapping[str, Any], reader: _Reader, connection, started: float) -> int:
+def _handoff(identity: str) -> None:
+    """Tell an agent whose attached ``work`` call was interrupted or timed out that its job is
+    still running before redirecting broken stderr."""
+    if not identity:
+        return
+    try:
+        sys.stderr.write(
+            f"[work] {identity} is still running (not cancelled): end your turn to wake on it, or "
+            f"run result {identity} --wait.\n"
+        )
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
+def _followed(
+    place: Mapping[str, Any],
+    reader: _Reader,
+    connection,
+    started: float,
+    identity: str = "",
+) -> int:
     """What a work command's job printed and made, as each push of it lands and at its result, and
     its end line, after which it says it read the result (``READ``); the command's status, its
     job's. If interrupted or detached after submission, any intermediate pushed files are restored
@@ -939,12 +1005,16 @@ def _followed(place: Mapping[str, Any], reader: _Reader, connection, started: fl
                 pushes.undo(result.get(ENDED[1]) or {})
             except (_Interrupted, BrokenPipeError) as stop:
                 pushes.undo(())
+                _handoff(identity)
+                _quiet_stderr()
                 return stop.code if isinstance(stop, _Interrupted) else 1
         status = _end(place, result, time.time() - started)
         if not _reader_gone:
             _said(connection)
         return status
     except (_Interrupted, BrokenPipeError) as stop:
+        _handoff(identity)
+        _quiet_stderr()
         return stop.code if isinstance(stop, _Interrupted) else 1
     finally:
         for sig, handler in previous.items():

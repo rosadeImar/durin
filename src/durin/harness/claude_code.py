@@ -88,6 +88,7 @@ SHELL = (
     "AI_AGENT",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
+    "BASH_MAX_TIMEOUT_MS",
     "CLAUDECODE",
     "CLAUDE_*",
     "COREPACK_ENABLE_AUTO_PIN",
@@ -336,7 +337,10 @@ def start(
         "--session-id",
         str(uuid.uuid4()),
     ]
-    return command, {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+    return command, {
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        "BASH_MAX_TIMEOUT_MS": "7200000",
+    }
 
 
 def provided(folder: Path, session: Session) -> dict[str, str]:
@@ -359,6 +363,7 @@ def provided(folder: Path, session: Session) -> dict[str, str]:
         "CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "1",
         "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        "BASH_MAX_TIMEOUT_MS": "7200000",
         **({"CLAUDE_CODE_MAX_RETRIES": "1"} if session.lab is None else {}),
     }
 
@@ -1037,6 +1042,7 @@ ACP = acp.Harness(
     provided=provided,
     environment=lambda model, effort, tools, directory: {
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        "BASH_MAX_TIMEOUT_MS": "7200000",
     },
 )
 ADAPTER = Adapter(

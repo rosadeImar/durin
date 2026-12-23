@@ -347,9 +347,9 @@ def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_pa
                     conn.sendall(json.dumps(push).encode() + b"\n")
                     pushed_sent.set()
                     if how == "session_closed":
-                        release_final.wait(5)
+                        release_final.wait(10)
                         return
-                    release_final.wait(5)
+                    release_final.wait(10)
                     final = {
                         "returncode": 0,
                         "output_path": str(final_dir),
@@ -375,9 +375,9 @@ conn.connect(settings["socket"])
 req = {{"operation": "work", "call_id": "c1", "request_id": "r1"}}
 conn.sendall(json.dumps(req).encode() + b"\\n")
 reader = lab_cli._Reader(conn)
-json.loads(reader.readline())
+accepted = json.loads(reader.readline())
 with conn:
-    sys.exit(lab_cli._followed(settings["work"], reader, conn, time.time()))
+    sys.exit(lab_cli._followed(settings["work"], reader, conn, time.time(), accepted["request_id"]))
 """
             proc = subprocess.Popen(
                 [sys.executable, "-I", "-c", driver],
@@ -392,10 +392,16 @@ with conn:
                 proc.send_signal(signal.SIGTERM)
                 code = proc.wait(timeout=10)
                 assert code == 128 + signal.SIGTERM
+                assert proc.stderr is not None
+                err_text = proc.stderr.read().decode()
+                assert (
+                    "[work] r1 is still running (not cancelled): end your turn to wake on it, "
+                    "or run result r1 --wait."
+                ) in err_text
             elif how == "stderr_closed":
                 assert proc.stderr is not None
                 proc.stderr.close()
-                code = proc.wait(timeout=10)
+                code = proc.wait(timeout=4)
                 assert code == 1
             else:
                 release_final.set()

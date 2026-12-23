@@ -3,14 +3,16 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
-## 2.7.3
+## 2.7.4
 
-- **Claude Code ends timed-out commands cleanly instead of leaving them in the background.**
-  Durin sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` at the harness boundary, so a timed-out
-  command terminates and closes its caller pipe as other harnesses do, removing the 110-second
-  unread-result heuristic (`DURIN_CALLED`). Interrupting or detaching a followed `work` command
-  after submission restores any intermediate pushed files and exits at once without overwriting the
-  workspace later.
+- **Claude Code ends timed-out commands cleanly instead of leaving them in the background, and
+  honors explicit timeouts up to two hours.** Durin sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
+  and `BASH_MAX_TIMEOUT_MS=7200000` at the harness boundary (keeping the 2-minute default fuse
+  when `timeout` is omitted), so a timed-out command terminates and closes its caller pipe as
+  other harnesses do, removing the 110-second unread-result heuristic (`DURIN_CALLED`).
+  Interrupting or detaching a followed `work` command after submission restores any intermediate
+  pushed files, tells the agent on stderr that its job is still running (`end your turn to wake on
+  it, or run result ID --wait`), and exits at once without overwriting the workspace later.
 - **Descendant process groups end with their command or turn.** Command timeouts and turn teardown
   sweep descendant process groups across harnesses, and rooms without a Linux PID namespace keep
   session-leader children tracked for memory accounting and teardown.
