@@ -220,6 +220,8 @@ def play(options: argparse.Namespace) -> int:
         readable = (
             Path(__file__).resolve(),
             room,
+            # Itself too, since a virtual environment's Python can be a link through others.
+            Path(python),
             *map(Path, probed["roots"]),
             *(path.resolve() for path in room.rglob("*") if path.is_symlink()),
         )

@@ -14,8 +14,8 @@ A process started ``fenced`` runs in a room, which holds the system's programs, 
 names and the internet, and nothing else of the computer: on a Mac under ``sandbox-exec`` with the
 profile ``profile`` writes, and on Linux under this file as a program (``python -I isolation.py
 fence HOME ... -- COMMAND``), which makes the room by bubblewrap (``held``), or enters one that is
-held already, and restricts itself by Landlock's ``rules`` before it starts its command, so that
-all it starts holds them too. A Linux that makes no room (``unsandboxed``) has the rules alone: its
+held already, and holds its command to Landlock's ``rules`` before it starts, so that all it
+starts holds them too. A Linux that makes no room (``unsandboxed``) has the rules alone: its
 commands see its processes and reach its services. Which computers have a fence is
 ``durin.computer.sandbox``'s."""
 
@@ -109,7 +109,8 @@ MAC_ROOM = """\
   (allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))
   (allow network-bind network-inbound (local ip))
   (allow mach-lookup
-    (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.trustd.agent"))))
+    (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.trustd.agent")))
+  (allow process-info-listpids))  ; a grade's driver lists its children, to end them
 """
 # Linux's fence: this file as a program, its word, and what a fenced process writes beside its
 # fence's own there: the system's devices, its processes' files (a shell marks itself what Linux
@@ -541,9 +542,11 @@ def _fence(words: Sequence[str]) -> NoReturn:
                 os.setns(os.pidfd_open(room), spaces | (os.CLONE_NEWNET if offline else 0))
                 with contextlib.suppress(OSError):  # it is no folder of the room
                     os.chdir(folder)
-            _restrict(rules(fence, version), version, offline)
-            code = _relayed(subprocess.Popen(command))
-    except OSError as error:
+            # In the command's own process, since what a rule grants of /proc (its children, which
+            # a grade's driver reads) is that process's alone.
+            held_to = functools.partial(_restrict, rules(fence, version), version, offline)
+            code = _relayed(subprocess.Popen(command, preexec_fn=held_to))
+    except (OSError, subprocess.SubprocessError) as error:
         print(f"durin: it did not start in its sandbox: {error}", file=sys.stderr)
         sys.exit(126)
     _end(code)

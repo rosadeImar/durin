@@ -49,6 +49,19 @@ def test_the_example_tasks_starter_and_greedy_score_and_overfull_is_refused(repo
     assert out.splitlines()[-1].startswith("Not tested here: ")
 
 
+def test_a_task_plays_on_a_virtual_environment_that_links_to_its_python(repository, capsys):
+    """As `uv` makes one: its Python is a link through another, beside the folder that holds it."""
+    python, alias = Path(sys.executable).resolve(), repository.parent / "alias"
+    alias.symlink_to(python.parents[1])
+    folder = repository.parent / "venv"
+    (folder / "bin").mkdir(parents=True)
+    (folder / "pyvenv.cfg").write_text(f"home = {alias / 'bin'}\n")
+    (folder / "bin/python3").symlink_to(alias / "bin" / python.name)
+    task = str(repository / "rosadelmar")
+    status, out, _ = played(capsys, task, "--python", str(folder / "bin/python3"))
+    assert status == 0, out
+
+
 @pytest.mark.parametrize(
     ("table", "named"),
     [
