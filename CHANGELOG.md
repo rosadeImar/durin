@@ -3,6 +3,11 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.16
+
+- **Agents on your computer can read their task's public data again.** Since 2.6.3 the sandbox
+  refused it, in an agent's shell and in its experiments.
+
 ## 2.6.15
 
 - Setup now adds Codex and Claude Code automatically when it finds them on your computer.
