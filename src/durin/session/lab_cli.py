@@ -27,9 +27,9 @@ once the tool, having shown it, says so on the reply's connection (``READ``), so
 lab's turn ends before then leaves the result to its lab's wake. It exits 0 when the answer is
 done, pending or read, and 1 when it is refused or failed. A reader of its stdout that has gone, as
 ``| head`` goes, ends nothing: what is left to print goes nowhere, and the command lays its files
-and ends with its own status, saying of no result printed after that that it showed it. A
-program's call of its shell waits on it as long as it waits
-(``durin.harness.claude_code.WAIT_MS``).
+and ends with its own status, saying of no result printed after that that it showed it. Nor does
+it of one printed where its program may no longer wait for it (``_left``): its lab hears of that
+result from its wake, and may hear of it twice.
 
 ``work`` is the one verb the tool builds itself (``work``): ``work [--why WHY] [--cores N] [--memory
 SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job over a commit:
@@ -102,9 +102,12 @@ GIT_BEFORE = "git-remote-rosa-local"
 ENDS = "refs/ends/"
 # The listing a session's client's configuration keeps, beside its settings.
 LISTING = "tools.json"
+# The variable in which a host that starts a harness's command itself says when it did, in seconds
+# since 1970 (``durin.computer.shell``, ``_left``).
+CALLED = "DURIN_CALLED"
 # What a shell keeps of its own among its variables, which a work command's job's shell sets again,
-# and what this tool's Python sets as it starts where the locale is C (PEP 538).
-_SHELLS_OWN = frozenset({"PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE"})
+# what this tool's Python sets as it starts where the locale is C (PEP 538), and ``CALLED``.
+_SHELLS_OWN = frozenset({"PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE", CALLED})
 # The verbs a reader of a transcript knows by name, each by its positional argument, and those
 # whose request the tool names (``named``).
 POSITIONAL: Mapping[str, str | None] = {
@@ -130,6 +133,10 @@ ENDED = ("output_path", "output_digests")
 # stderr (``_followed``). It is said nowhere else, since a session that asked for nothing may have
 # closed its side already. A result whose client goes without it is left to its lab's wake.
 READ = b'{"read": true}\n'
+# How old, in seconds, a call of Claude Code's shell is at most while its lab still waits for it.
+# After two minutes, where its model names no other wait, Claude Code leaves the command running in
+# the background and goes on (``_left``).
+WAITED = 110
 # Where a work command's client keeps its index and what it knows of its folder's large files, in
 # its lab's clone's Git folder, so that Git's record of each file holds from command to command.
 STAGED = "durin"
@@ -845,9 +852,29 @@ def _followed(place: Mapping[str, Any], stream, connection, started: float) -> i
     return status
 
 
+def _left() -> bool:
+    """Whether Claude Code may have left the command this tool runs in, its call older than
+    ``WAITED``, so that what it prints goes to a file its lab may never read. The call began when
+    the host that started it says (``CALLED``), else as its session's first process did, the call's
+    shell. One whose age nothing here tells counts as left: a result told twice, never one lost."""
+    if "CLAUDECODE" not in os.environ:
+        return False
+    try:
+        if CALLED in os.environ:
+            return time.time() - float(os.environ[CALLED]) > WAITED
+        shell = Path(f"/proc/{os.getsid(0)}/stat").read_text().rpartition(")")[2].split()
+        running = float(Path("/proc/uptime").read_text().split()[0])
+        return running - int(shell[19]) / os.sysconf("SC_CLK_TCK") > WAITED
+    except (OSError, ValueError, IndexError):
+        return True
+
+
 def _said(connection) -> None:
-    """``READ``, on the connection a result was handed on, once it has been shown. A session that
-    has gone hears nothing, and the command ends as it would have."""
+    """``READ``, on the connection a result was handed on, once it has been shown, unless its lab
+    may not see it (``_left``). A session that has gone hears nothing, and the command ends as it
+    would have."""
+    if _left():
+        return
     try:
         connection.sendall(READ)
     except OSError:
