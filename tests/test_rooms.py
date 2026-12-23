@@ -3,19 +3,20 @@
 import asyncio
 import errno
 import hashlib
+import json
 import os
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
-import time
 import tomllib
+from pathlib import Path
 
 import pytest
 
 from durin.computer import resources, sandbox, shell
-from durin.harness import harnesses
+from durin.harness import harnesses, logins
 from durin.session import isolation, session_program
 
 
@@ -56,13 +57,24 @@ def test_the_prefix_passes_descriptors_and_status_but_no_harness_keys(tmp_path):
     work.mkdir()
     room = isolation.Fence(tmp_path, (), (work,))
     env = {"CLAUDE_CONFIG_DIR": str(own), "ANTHROPIC_API_KEY": "dummy", "PATH": os.defpath}
+    holder: list[Path] = []
 
     async def run():
-        async with harnesses.tools(harness, env, work, tmp_path, room, {}, shell.prefix):
+        async with harnesses.tools(
+            harness, env, work, tmp_path, room, {}, shell.prefix
+        ) as contract:
+            assert contract.caller is not None
+            holder.append(contract.caller)
+            # Both caller secret and socket live in a mode-0700 folder outside `directory`.
+            assert not contract.caller.is_relative_to(tmp_path)
+            assert contract.caller.stat().st_mode & 0o777 == 0o700
+            assert (contract.caller / "caller").stat().st_mode & 0o777 == 0o600
+            assert not (own / "caller").exists() and not (own / shell.SOCKET).exists()
+            assert not (tmp_path / "native-home" / "caller").exists()
             program = env["CLAUDE_CODE_SHELL_PREFIX"]
             command = """cat
 printf '\\033[32m%s\\033[0m' "$PWD" >&2
-test -z "$ANTHROPIC_API_KEY$CLAUDE_CONFIG_DIR$CLAUDE_CODE_SHELL_PREFIX" || exit 1
+test -z "$ANTHROPIC_API_KEY$CLAUDE_CONFIG_DIR$CLAUDE_CODE_SHELL_PREFIX$DURIN_CALLED" || exit 1
 if test -f /proc/self/environ; then
     grep -zaq '^ANTHROPIC_API_KEY=' /proc/self/environ && exit 2
 fi
@@ -74,23 +86,16 @@ exit 42"""
             out, err = await asyncio.wait_for(proc.communicate(data), 15)
             assert proc.returncode == 42, err
             assert out == data and err == f"\033[32m{work.resolve()}\033[0m".encode()
-            # It is told when its call began, by which a verb knows whether it is waited for.
-            before = time.time()
-            proc = await asyncio.create_subprocess_exec(
-                *shlex.split(program), "echo $DURIN_CALLED", env=env, cwd=work, stdout=-1
-            )
-            called, _ = await asyncio.wait_for(proc.communicate(), 15)
-            assert before <= float(called) <= time.time()
 
     asyncio.run(run())
-    assert not (own / "caller").exists()
+    assert not holder[0].exists() and not (own / "caller").exists()
 
 
 def test_the_shell_stops_its_command_when_the_caller_goes(tmp_path):
     async def run():
-        async with shell.prefix(tmp_path, tmp_path, None, {"PATH": os.defpath}, ()) as prefix:
+        async with shell.prefix(tmp_path, None, {"PATH": os.defpath}, ()) as caller_cfg:
             caller = await asyncio.create_subprocess_exec(
-                *shlex.split(prefix),
+                *caller_cfg.argv,
                 "/bin/bash",
                 "-c",
                 "echo $$; exec sleep 600",
@@ -165,12 +170,12 @@ def test_what_a_command_leaves_running_goes_on_until_the_turn_ends(tmp_path):
     turn at the latest."""
 
     async def run():
-        async with shell.prefix(tmp_path, tmp_path, None, {"PATH": os.defpath}, ()) as prefix:
+        async with shell.prefix(tmp_path, None, {"PATH": os.defpath}, ()) as caller_cfg:
 
             async def left(code):
                 line = f"{shlex.join([sys.executable, '-c', code])} > /dev/null & echo $!"
                 caller = await asyncio.create_subprocess_exec(
-                    *shlex.split(prefix), "/bin/bash", "-c", line, stdout=asyncio.subprocess.PIPE
+                    *caller_cfg.argv, "/bin/bash", "-c", line, stdout=asyncio.subprocess.PIPE
                 )
                 said, _ = await asyncio.wait_for(caller.communicate(), 10)
                 assert caller.returncode == 0
@@ -191,22 +196,235 @@ def test_what_a_command_leaves_running_goes_on_until_the_turn_ends(tmp_path):
     assert not isolation.GROUPS and not isolation.JOBS
 
 
+def test_a_session_leader_child_in_a_room_without_pidns_is_tracked_and_killed_on_turn_end(tmp_path):
+    """Even without a Linux PID namespace (as on a Mac or Landlock-only Linux), a command that
+    creates a new session/process group is tracked in ``isolation.GROUPS`` and swept on teardown."""
+
+    async def run():
+        async with shell.prefix(tmp_path, None, {"PATH": os.defpath}, ()) as caller_cfg:
+            # Start a setsid child and pause long enough for the watcher to observe its group.
+            code = (
+                "import os, subprocess, sys, time; "
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], "
+                "start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+                "print(p.pid, flush=True); time.sleep(0.6)"
+            )
+            caller = await asyncio.create_subprocess_exec(
+                *caller_cfg.argv,
+                sys.executable,
+                "-c",
+                code,
+                stdout=asyncio.subprocess.PIPE,
+            )
+            out, _ = await asyncio.wait_for(caller.communicate(), 15)
+            assert caller.returncode == 0
+            child_pid = int(out.decode().strip())
+            assert child_pid in isolation.GROUPS and isolation.JOBS.get(child_pid) is True
+            assert _state(child_pid) not in ("", "Z")
+        # Turn ended: the session-leader child must be terminated.
+        for _ in range(100):
+            if _state(child_pid) in ("", "Z"):
+                break
+            await asyncio.sleep(0.05)
+        assert _state(child_pid) in ("", "Z")
+
+    asyncio.run(asyncio.wait_for(run(), 30))
+    assert not isolation.GROUPS and not isolation.JOBS
+
+
+def test_stop_async_kills_descendant_groups_even_after_parent_exited(tmp_path):
+    """If a turn or command parent already exited while a descendant group survives, teardown still
+    discovers and kills the surviving descendant groups."""
+
+    async def run():
+        # Keep one child in the parent's group that spawned a grandchild in a new session, while the
+        # direct session leader exits cleanly.
+        script = (
+            "import subprocess, sys, time\n"
+            "grand = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], "
+            "start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "print(grand.pid, flush=True)\n"
+            "time.sleep(600)\n"
+        )
+        parent = (
+            f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {script!r}]); "
+            "sys.exit(0)"
+        )
+        proc = await isolation.launch_async(
+            [sys.executable, "-c", parent], stdout=asyncio.subprocess.PIPE
+        )
+        grand_pid = int((await asyncio.wait_for(proc.stdout.readline(), 10)).decode().strip())
+        await asyncio.wait_for(proc.wait(), 10)
+        assert proc.returncode == 0 and _state(grand_pid) not in ("", "Z")
+        await isolation.stop_async(proc, proc.pid)
+        for _ in range(100):
+            if _state(grand_pid) in ("", "Z"):
+                break
+            await asyncio.sleep(0.05)
+        assert _state(grand_pid) in ("", "Z")
+
+    asyncio.run(asyncio.wait_for(run(), 20))
+
+
 def test_a_harness_that_finds_its_shell_on_its_path_starts_it_in_the_room(tmp_path):
     harness = harnesses.Harness("agy", "antigravity-acp", "1", None, ("/x",), "")
     env, given = {"PATH": os.defpath, "GEMINI_API_KEY": "dummy"}, {"PATH": os.defpath}
 
     async def run():
         async with harnesses.tools(harness, env, tmp_path, tmp_path, None, given, shell.prefix):
-            line = 'echo "$0 $1 $HOME $GEMINI_API_KEY$DURIN_RUNS"; exit 42'
+            # Confirm no eval/word-splitting happens on metacharacters and all DURIN_* wrapper
+            # variables are stripped before the child runs.
+            line = (
+                'echo "$0|$1|$HOME|$GEMINI_API_KEY$DURIN_PYTHON$DURIN_SHELL'
+                '$DURIN_CALLER$DURIN_RUNS"; exit 42'
+            )
+            tricky = 'b c; $(touch pwned) "q"'
             process = await asyncio.create_subprocess_exec(
-                shutil.which("bash", path=env["PATH"]), "-c", line, "a", "b c", env=env, stdout=-1
+                shutil.which("bash", path=env["PATH"]), "-c", line, "a", tricky, env=env, stdout=-1
             )
             out, _ = await asyncio.wait_for(process.communicate(), 15)
             assert process.returncode == 42
-            assert out.decode() == f"a b c {tmp_path / 'scratch'} \n"
+            assert out.decode() == f"a|{tricky}|{tmp_path / 'scratch'}|\n"
+            assert not (tmp_path / "pwned").exists()
 
     asyncio.run(run())
     assert env == {"PATH": os.defpath, "GEMINI_API_KEY": "dummy"}
+
+
+def test_antigravity_room_contract_sets_sandbox_add_dir_and_isolated_settings(
+    tmp_path, monkeypatch
+):
+    """Fenced Antigravity turns launch with ``--sandbox``, repeatable ``--add-dir`` for allowed
+    workspace/fence roots, and a session-local ``settings.json`` with
+    ``allowNonWorkspaceAccess = false`` without mutating ``~/.gemini`` or the login copy."""
+    person = tmp_path / "person"
+    real_cli = person / ".gemini/antigravity-cli"
+    real_cli.mkdir(parents=True)
+    real_settings = real_cli / "settings.json"
+    real_settings.write_text(
+        json.dumps({"selectedAuthType": "oauth-personal", "allowNonWorkspaceAccess": True}) + "\n"
+    )
+    (real_cli / "antigravity-oauth-token").write_text("tok")
+    monkeypatch.setenv("HOME", str(person))
+
+    session = tmp_path / "session"
+    work, scratch, shared, secret_home = (
+        tmp_path / "work",
+        session / "scratch",
+        tmp_path / "shared-data",
+        person / "private",
+    )
+    lab_home = session / "tmp/home"
+    for folder in (work, scratch, shared, secret_home, lab_home):
+        folder.mkdir(parents=True)
+    harness = harnesses.Harness(
+        "antigravity", "Antigravity ACP Server", "1.6.3", "antigravity-acp", ("/bin/agy", "acp"), ""
+    )
+    logins.keep("antigravity", harnesses.login(harness))
+    outer = isolation.Fence(person, (shared,), (session, work, logins.folder("antigravity")))
+    harnesses.home(lab_home, outer, harness)
+    room = isolation.Fence(person, (shared,), (work, scratch), scratch=scratch)
+    env = {"PATH": os.defpath, "HOME": str(lab_home)}
+    command = [
+        sys.executable,
+        "-I",
+        str(Path(harnesses.__file__).with_name("acp_client.py")),
+        "--record",
+        str(session / "native-home/acp"),
+        "--",
+        "/bin/agy",
+        "acp",
+    ]
+
+    async def run():
+        async with harnesses.tools(
+            harness, env, work, session, room, {"PATH": os.defpath}, shell.prefix
+        ) as contract:
+            updated_cmd, updated_outer = harnesses.apply_contract(command, outer, contract)
+            tail = updated_cmd[updated_cmd.index("--") + 1 :]
+            assert tail[:3] == ["/bin/agy", "acp", "--sandbox"]
+            added = [tail[i + 1] for i, w in enumerate(tail) if w == "--add-dir"]
+            assert str(scratch.resolve()) in added and str(shared.resolve()) in added
+            assert str(work.resolve()) not in added
+            assert str(contract.caller.resolve()) not in added
+            assert "--fence" in updated_cmd[: updated_cmd.index("--")]
+            assert updated_outer is not None and contract.caller in updated_outer.readable
+            # Session settings copy disables allowNonWorkspaceAccess while preserving auth settings
+            # and leaving ~/.gemini and the shared login copy untouched.
+            isolated = lab_home / ".gemini/antigravity-cli/settings.json"
+            assert not isolated.is_symlink()
+            assert json.loads(isolated.read_text()) == {
+                "selectedAuthType": "oauth-personal",
+                "allowNonWorkspaceAccess": False,
+            }
+            assert (
+                lab_home / ".gemini/antigravity-cli/antigravity-oauth-token"
+            ).read_text() == "tok"
+            assert json.loads(real_settings.read_text())["allowNonWorkspaceAccess"] is True
+            copy_settings = logins.folder("antigravity") / ".gemini/antigravity-cli/settings.json"
+            assert json.loads(copy_settings.read_text())["allowNonWorkspaceAccess"] is True
+
+    asyncio.run(run())
+
+
+def test_room_shell_path_keeps_permitted_harness_path_entries_last_and_excludes_unpermitted(
+    tmp_path, monkeypatch
+):
+    """Permitted ``harness.path`` entries (system directories and ``sandbox-reads``-allowed home
+    folders) survive last in the command room's PATH, while unpermitted home folders stay out."""
+    person = tmp_path / "person"
+    allowed_bin = person / "conda/bin"
+    denied_bin = person / "secret/bin"
+    for folder in (allowed_bin, denied_bin):
+        folder.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(person))
+    harness = harnesses.Harness(
+        "claude",
+        "claude",
+        "1",
+        "claude-acp",
+        ("/x",),
+        os.pathsep.join(("/opt/custom/bin", str(allowed_bin), str(denied_bin))),
+    )
+    # Unfenced: all of harness.path survives.
+    assert harnesses.permitted_path(harness, None) == [
+        "/opt/custom/bin",
+        str(allowed_bin),
+        str(denied_bin),
+    ]
+    # Fenced: system dir and readable home dir survive; unpermitted home dir does not.
+    work, scratch = tmp_path / "work", tmp_path / "scratch"
+    work.mkdir()
+    scratch.mkdir()
+    room = isolation.Fence(person, (allowed_bin,), (work, scratch), scratch=scratch)
+    kept = harnesses.permitted_path(harness, room)
+    assert "/opt/custom/bin" in kept and str(allowed_bin) in kept
+    assert str(denied_bin) not in kept
+    # End-to-end through harnesses.tools + shell.prefix: room command sees reconciled PATH last.
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path / "own"), "PATH": os.defpath}
+    (tmp_path / "own").mkdir()
+    lab_bin = tmp_path / "lab-bin"
+    lab_bin.mkdir()
+    base_shell = {"PATH": f"{lab_bin}{os.pathsep}{os.defpath}"}
+
+    async def run():
+        async with harnesses.tools(harness, env, work, tmp_path, room, base_shell, shell.prefix):
+            proc = await asyncio.create_subprocess_exec(
+                *shlex.split(env["CLAUDE_CODE_SHELL_PREFIX"]),
+                'printf "%s" "$PATH"',
+                env=env,
+                cwd=work,
+                stdout=-1,
+            )
+            out, _ = await asyncio.wait_for(proc.communicate(), 15)
+            assert proc.returncode == 0
+            entries = out.decode().split(os.pathsep)
+            assert entries[0] == str(lab_bin)
+            assert str(allowed_bin) in entries and "/opt/custom/bin" in entries
+            assert str(denied_bin) not in entries
+            assert entries.index(str(lab_bin)) < entries.index(str(allowed_bin))
+
+    asyncio.run(run())
 
 
 @pytest.mark.skipif(isolation.unsandboxed() is not None, reason="no room here")
@@ -268,24 +486,39 @@ def test_a_turns_commands_share_a_room_that_holds_what_it_is_handed(tmp_path):
     outer = isolation.Fence(home, session_program.installed(), (own, work), scratch=scratch)
 
     async def run():
-        async with shell.prefix(tmp_path, own, room, {"PATH": os.defpath}, ()) as prefix:
+        async with shell.prefix(tmp_path, room, {"PATH": os.defpath}, ()) as caller_cfg:
+            assert not caller_cfg.folder.is_relative_to(tmp_path)
+            outer_with_caller = isolation.Fence(
+                home,
+                (*outer.readable, caller_cfg.folder),
+                outer.writable,
+                scratch=outer.scratch,
+            )
 
             async def said(line):
-                caller = isolation.fenced([*shlex.split(prefix), "/bin/bash", "-c", line], outer)
+                caller = isolation.fenced(
+                    [*caller_cfg.argv, "/bin/bash", "-c", line], outer_with_caller
+                )
                 running = await isolation.launch_async(caller, cwd=work, tied=True)
                 out, err = await asyncio.wait_for(running.communicate(), 20)
                 assert running.returncode == 0, err
                 return out.decode().split()
 
-            subprocess.run(isolation.fenced(["touch", "/tmp/script"], outer), check=True)
+            subprocess.run(
+                isolation.fenced(["touch", "/tmp/script"], outer_with_caller), check=True
+            )
             assert await said("ls /tmp") == ["script"]
-            await said(f"! test -e {home} && ! test -e {own} && test -e {work}")
+            await said(
+                f"! test -e {home} && ! test -e {own} && ! test -e {caller_cfg.folder} "
+                f"&& test -e {work}"
+            )
             assert await said("find /run -type s") == []
             # The kernel keeps a person's keys by user, whatever room they are in.
             assert await said(shlex.join([sys.executable, "-c", KEYCTL])) == [str(errno.EPERM)]
             pid, daemon = await said(
                 "sleep 600 > /dev/null 2>&1 & echo $!; "
-                "setsid -f sleep 601 > /dev/null 2>&1; pgrep -x -f 'sleep 601'"
+                "setsid -f sleep 601 > /dev/null 2>&1; "
+                "until pgrep -x -f 'sleep 601'; do sleep 0.02; done"
             )
             assert await said("pgrep -x sleep") == [pid, daemon]
             assert set(await said("ps -A -o comm=")) == {"cat", "sleep", "ps"}

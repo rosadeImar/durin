@@ -83,6 +83,9 @@ from durin.session.isolation import (
     launch_process,
     wait4_async,
 )
+from durin.session.isolation import (
+    groups as descendant_groups,
+)
 from durin.session.session_program import GRADER, Grader, Session, below
 
 KIND = "job"
@@ -544,7 +547,8 @@ class Runs:
     def abandon(self) -> None:
         """The session ended here by a failure: each job's process group ends, and nothing goes."""
         for name in list(self.groups):
-            _signal(self.groups[name], signal.SIGKILL)
+            for each in descendant_groups(self.groups[name]):
+                _signal(each, signal.SIGKILL)
         for task in self.tasks.values():
             task.cancel()
 
@@ -555,8 +559,15 @@ class Runs:
         group = self.groups.get(name)
         if group is None:
             return
-        _signal(group, signal.SIGTERM)
-        asyncio.get_running_loop().call_later(STOP_SECONDS, _signal, group, signal.SIGKILL)
+        held = descendant_groups(group)
+        for each in held:
+            _signal(each, signal.SIGTERM)
+
+        def finish() -> None:
+            for each in held | descendant_groups(group):
+                _signal(each, signal.SIGKILL)
+
+        asyncio.get_running_loop().call_later(STOP_SECONDS, finish)
 
     async def _held(self, work: Awaitable[None]) -> None:
         global _HELD
@@ -659,7 +670,8 @@ class Runs:
             live.cancel()
             self.groups.pop(name, None)
         process.returncode = code = os.waitstatus_to_exitcode(waited)
-        _signal(process.pid, signal.SIGKILL)
+        for each in descendant_groups(process.pid):
+            _signal(each, signal.SIGKILL)
         finished = time.time()
         peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
         state = self.stopping.get(name) or ("succeeded" if code == 0 else "failed")

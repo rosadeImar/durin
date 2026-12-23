@@ -1857,6 +1857,8 @@ async def _serve(
     session = _seated(session, row)
     if session.lab is not None:
         lab = session.lab
+        if opened.get("sandbox_required") and not lab.sandbox_required:
+            lab = replace(lab, sandbox_required=True)
         if bridge is not None:
             lab = replace(
                 lab,
@@ -1884,12 +1886,27 @@ async def _serve(
     # A lab's work that runs here (`durin.session.jobs`): its jobs, whose large files' bytes are
     # found in its cache too, and fetched into it where its run sends them, and what it kept of
     # them when this computer last stopped, which goes up again.
+    def _checked_fence(*, agent: bool = False) -> isolation.Fence | None:
+        current = _seated(session, row)
+        active = _fence(current, root, store, agent=agent)
+        if session.lab is not None and not session.lab.walled and session.lab.sandbox_required:
+            harness = None if current.harness is None else harnesses.named(current.harness)
+            why = (
+                f"no harness {current.harness} is added here"
+                if harness is None
+                else sandbox.unsandboxed(harness)
+                or (sandbox.said(harness) if active is None else None)
+            )
+            if why is not None:
+                raise harnesses.Refused(f"this run requires a sandbox: {why}")
+        return active
+
     def fence() -> isolation.Fence | None:
         # On the login of the row it runs on now, which a failover moves.
-        return _fence(_seated(session, row), root, store)
+        return _checked_fence(agent=False)
 
     def room() -> isolation.Fence | None:
-        return _fence(_seated(session, row), root, store, agent=True)
+        return _checked_fence(agent=True)
 
     def tools(now: Session, environment: dict[str, str]):
         bound = room()
@@ -1906,6 +1923,7 @@ async def _serve(
             bound,
             session_program.shell(now.lab, now.directory),
             shell.prefix,
+            harnesses.account(harness, now.account),
         )
 
     def failover(now: Session, failed: str) -> Session | None:
@@ -2042,7 +2060,12 @@ async def _serve(
         if runs is not None:
             await runs.close()
         if session.lab is not None and session.lab.socket is not None and not stopped:
-            await _push_end(session, room())
+            try:
+                push_room = room()
+            except harnesses.Refused:
+                pass
+            else:
+                await _push_end(session, push_room)
         frame = {"kind": "ended", **ended}
         if isinstance(frame.get("error"), str):
             frame["error"] = sender.mask.text(frame["error"], "ended")
@@ -2387,8 +2410,9 @@ class _Control:
                 work,
                 directory,
                 room,
-                {"PATH": environment["PATH"], "GIT_CONFIG_GLOBAL": os.devnull},
+                {"PATH": system_path(None), "GIT_CONFIG_GLOBAL": os.devnull},
                 shell.prefix,
+                login,
             )
 
         async def turned() -> None:

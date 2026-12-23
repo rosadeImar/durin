@@ -109,8 +109,8 @@ MAC_ROOM = """\
   (allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))
   (allow network-bind network-inbound (local ip))
   (allow mach-lookup
-    (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.trustd.agent")))
-  (allow process-info-listpids))  ; a grade's driver lists its children, to end them
+    (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.trustd.agent"))))
+(allow process-info-listpids)  ; a grade's driver lists its children, to end them
 """
 # Linux's fence: this file as a program, its word, and what a fenced process writes beside its
 # fence's own there: the system's devices, its processes' files (a shell marks itself what Linux
@@ -607,23 +607,29 @@ def _tie() -> int:
 
 def _tethered(tie: int, command: Sequence[str]) -> NoReturn:
     """Run ``command`` and end as it ends; but once ``tie`` ends, its starter gone, stop it and
-    kill this session: what is left of it then has no one to stop it."""
+    kill this session and any descendant groups: what is left of it then has no one to stop it."""
     program = subprocess.Popen(command)
 
     def untied() -> bool:
         # The starter never writes: the tie is readable only once it has ended.
         return bool(select.select([tie], [], [], 0)[0])
 
+    def sweep(held: set[int]) -> None:
+        own = os.getpgid(0)
+        _kill(held - {own})
+        os.killpg(0, signal.SIGKILL)
+
     def watch() -> None:
         select.select([tie], [], [])
+        held = groups(os.getpgid(0))
         program.terminate()
         time.sleep(GRACE_SECONDS)
-        os.killpg(0, signal.SIGKILL)
+        sweep(held | groups(os.getpgid(0)))
 
     threading.Thread(target=watch, daemon=True).start()
     code = _relayed(program)
     if untied():
-        os.killpg(0, signal.SIGKILL)
+        sweep(groups(os.getpgid(0)))
     _end(code)
 
 
@@ -672,16 +678,33 @@ def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int, int
     return [(holder[pid], group, pid, kib) for pid, _, group, kib in rows if pid in holder]
 
 
-def groups(group: int) -> set[int]:
-    """The session's group and those its commands started, before the first signal can orphan
-    them. Where ps fails we can still end the group we started."""
+def _descendant_groups(roots: Collection[int]) -> set[int]:
+    """``roots`` and every process group started by a process in them. Where ``ps`` fails, returns
+    ``roots`` so the caller can still stop the groups it already knows."""
+    base = set(roots)
+    if not base:
+        return base
     try:
         ps = subprocess.check_output(
             PS, stderr=subprocess.DEVNULL, text=True, timeout=GRACE_SECONDS
         )
     except (OSError, subprocess.SubprocessError):
-        return {group}
-    return {group} | {own for _, own, _, _ in processes(ps, {group}) or ()}
+        return base
+    return base | {own for _, own, _, _ in processes(ps, base) or ()}
+
+
+def groups(group: int) -> set[int]:
+    """The session's group and those its commands started, before the first signal can orphan
+    them. Where ps fails we can still end the group we started."""
+    return _descendant_groups({group})
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except _GONE:
+        return False
+    return True
 
 
 def _kill(held: set[int]) -> None:
@@ -692,17 +715,18 @@ def _kill(held: set[int]) -> None:
 
 def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> None:
     """Stop a process: SIGTERM, ``grace`` seconds to end by itself, then SIGKILL of its groups."""
-    held = set() if running.process_group is None else {running.process_group}
+    group = running.process_group
+    held = set() if group is None else groups(group)
     try:
         if running.process.poll() is None:
-            if running.process_group is not None:
-                held = groups(running.process_group)
             running.process.terminate()
             try:
                 running.process.wait(timeout=grace)
             except subprocess.TimeoutExpired:
                 running.process.kill()
                 running.process.wait(timeout=GRACE_SECONDS)
+            if group is not None:
+                held |= groups(group)
     finally:
         try:
             running.process_group = None
@@ -731,11 +755,9 @@ async def stop_async(
     seconds to end by itself, then SIGKILL, and SIGKILL of its groups."""
     import asyncio
 
-    held = set() if process_group is None else {process_group}
+    held = set() if process_group is None else await run_unpooled(groups, process_group)
     try:
         if process.returncode is None:
-            if process_group is not None:
-                held = await run_unpooled(groups, process_group)
             with contextlib.suppress(ProcessLookupError):
                 process.terminate()
             try:
@@ -745,18 +767,34 @@ async def stop_async(
                     process.kill()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(process.wait(), GRACE_SECONDS)
+            if process_group is not None:
+                held |= await run_unpooled(groups, process_group)
     finally:
         _kill(held)
 
 
-async def emptied(group: int) -> None:
-    """Returns once nothing of ``group`` runs. Until then its number is no other's."""
+async def emptied(
+    group: int,
+    *,
+    tracked: set[int] | None = None,
+    on_found: Callable[[int], None] | None = None,
+) -> None:
+    """Returns once nothing of ``group`` or any descendant group it started runs. Until then their
+    numbers are no others'."""
     import asyncio
 
-    with contextlib.suppress(*_GONE):
-        while True:
-            os.killpg(group, 0)
-            await asyncio.sleep(1)
+    seen = tracked if tracked is not None else {group}
+    seen.add(group)
+    while True:
+        alive = {each for each in list(seen) if _group_alive(each)}
+        if not alive:
+            return
+        found = await run_unpooled(_descendant_groups, alive)
+        for extra in found - seen:
+            seen.add(extra)
+            if on_found is not None:
+                on_found(extra)
+        await asyncio.sleep(1)
 
 
 async def wait4_async(pid: int) -> tuple[int, int, resource.struct_rusage]:
@@ -820,21 +858,26 @@ async def run_unpooled(fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
 
 
 def end_group(group: int, grace: float = GRACE_SECONDS) -> None:
-    """Every process of ``group``, a session its starter began, gone once this returns: told to
-    stop, killed after ``grace`` seconds, and waited for, so that none writes after it. What a
-    process starts outlives it in its session: Claude Code's own program, its ACP adapter's child,
-    wrote for seconds in the folder of a doctor's check whose adapter had ended (8 December
-    2026)."""
+    """Every process of ``group``, a session its starter began, and any descendant groups it
+    started, gone once this returns: told to stop, killed after ``grace`` seconds, and waited for,
+    so that none writes after it. What a process starts outlives it in its session: Claude Code's
+    own program, its ACP adapter's child, wrote for seconds in the folder of a doctor's check whose
+    adapter had ended (8 December 2026)."""
+    held = groups(group)
     for number, within in ((signal.SIGTERM, grace), (signal.SIGKILL, GRACE_SECONDS)):
-        try:
-            os.killpg(group, number)
-        except _GONE:
+        held |= groups(group)
+        alive = False
+        for each in held:
+            try:
+                os.killpg(each, number)
+            except _GONE:
+                continue
+            alive = True
+        if not alive:
             return
         deadline = time.monotonic() + within
         while time.monotonic() < deadline:
-            try:
-                os.killpg(group, 0)
-            except _GONE:
+            if not any(_group_alive(each) for each in held):
                 return
             time.sleep(0.05)
 

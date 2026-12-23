@@ -45,5 +45,8 @@ login = [
 # setting against the servers and hooks that these folders of a checkout and of its home name, which it starts by itself, again
 # as they change.
 [room]
+sandbox = "--sandbox"
+add_dir = "--add-dir"
+settings = ".gemini/antigravity-cli/settings.json"
 empty = [".agents", ".agent", "_agents", "_agent", "~/.gemini/config"]
 keys = ["GEMINI_API_KEY", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS"]

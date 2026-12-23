@@ -286,6 +286,16 @@ def _terminal(call: dict[str, Any], given: Mapping[str, Any]) -> None:
         call["exit"] = ended.get("exit_code")
 
 
+def _has_output(given: Mapping[str, Any]) -> bool:
+    if given.get("rawOutput") is not None:
+        return True
+    meta = given.get("_meta")
+    return isinstance(meta, Mapping) and any(
+        meta.get(key) is not None
+        for key in ("terminal_output", "terminal_output_delta", "terminal_exit")
+    )
+
+
 def _milliseconds(timestamp: str | None) -> float | None:
     if not timestamp:
         return None
@@ -322,7 +332,9 @@ def decode(records, *, source, state=None):
     response's first item came, a command's process, how many requests a turn made).
 
     An agent's text and thinking come in chunks, which are one message until a record of another
-    kind, or of another message, comes. A tool call is one call once it has ended, its reply beside
+    kind, or of another message, comes. An agent's ``user_message_chunk`` carries ``"chunk": True``
+    so a reader can tell mid-turn or replayed user chunks apart from a new prompt turn
+    (``session/prompt``). A tool call is one call once it has ended, its reply beside
     it, and a shell's command, an edit's patch and each lab verb a command ran beside that; one
     still running when its turn's answer comes is a call with no reply. A turn's usage is its
     prompt's answer's, summed over its requests (``summed``); what its context holds, as each
@@ -345,9 +357,10 @@ def decode(records, *, source, state=None):
         text = "".join(texts)
         if kind == "agent_thought_chunk":
             yield {**base, "kind": "summary", "text": text}
+        elif kind == "user_message_chunk":
+            yield {**base, "kind": "message", "role": "user", "text": text, "chunk": True}
         else:
-            role = "user" if kind == "user_message_chunk" else "assistant"
-            yield {**base, "kind": "message", "role": role, "text": text}
+            yield {**base, "kind": "message", "role": "assistant", "text": text}
 
     def ended(call: Mapping[str, Any], base: Mapping[str, Any]):
         identity = call["toolCallId"]
@@ -493,6 +506,10 @@ def decode(records, *, source, state=None):
                 "text": "".join(_texts(params.get("prompt"))),
             }
         elif chunked:
+            if kind in ("agent_thought_chunk", "agent_message_chunk"):
+                for other in calls.values():
+                    if not other["started"]:
+                        other["base"] = base
             texts = _texts(update.get("content"))
             if state.get("chunk") is None:
                 state["chunk"] = (kind, base, [])
@@ -512,7 +529,29 @@ def decode(records, *, source, state=None):
             identity = given.get("toolCallId")
             if identity is None:
                 continue
-            call = calls.setdefault(identity, {"toolCallId": identity, "base": base})
+            status = given.get("status")
+            terminal = status in ("completed", "failed")
+            output = _has_output(given)
+            starts = status == "in_progress" or method == "session/request_permission"
+            if method == "session/update" and not starts and not output and not terminal:
+                for other in calls.values():
+                    if not other["started"]:
+                        other["base"] = base
+            if identity not in calls:
+                call = calls[identity] = {
+                    "toolCallId": identity,
+                    "base": base,
+                    "started": starts or output or terminal,
+                }
+            else:
+                call = calls[identity]
+                if not call["started"]:
+                    if output or terminal:
+                        call["started"] = True
+                    else:
+                        call["base"] = base
+                        if starts:
+                            call["started"] = True
             _terminal(call, given)
             call.update({key: value for key, value in given.items() if value is not None})
             if call.get("status") in ("completed", "failed"):

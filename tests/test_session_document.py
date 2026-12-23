@@ -77,3 +77,23 @@ def test_a_computer_refuses_a_session_folder_outside_its_root(tmp_path, director
     document["directory"] = directory
     with pytest.raises(ValueError, match="no path below"):
         Session.of(document, tmp_path / "computer")
+
+
+def test_sandbox_required_round_trips_and_defaults_false_when_omitted(tmp_path):
+    """``sandbox_required`` keeps wire 4 backward-compatible: omitted when false, defaulting to
+    False when absent on older wire payloads, and preserved when true."""
+    base = _session(tmp_path)
+    doc_default = json.loads(json.dumps(base.document(tmp_path / "codex-sessions")))
+    assert "sandbox_required" not in doc_default["lab"]
+    assert Session.of(doc_default, tmp_path / "computer").lab.sandbox_required is False
+
+    required = replace(base, lab=replace(base.lab, sandbox_required=True))
+    doc_req = json.loads(json.dumps(required.document(tmp_path / "codex-sessions")))
+    assert doc_req["lab"]["sandbox_required"] is True
+    assert Session.of(doc_req, tmp_path / "computer").lab.sandbox_required is True
+
+
+def test_dead_peer_reads_is_absent_from_frames_up():
+    from durin.session import frames
+
+    assert "tmp/peer-reads.jsonl" not in frames.UP

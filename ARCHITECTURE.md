@@ -61,10 +61,12 @@ folder, its session and its turns.
    without it.
 5. **The harness starts it.** The session runs its turns (`durin.session.session_program.turns`).
    Each turn is one process of our ACP client (`durin.harness.acp_client`) around the harness's own
-   command (`durin.harness.harnesses`), in the agent's folder, as the computer's own user, the
-   harness's own sandbox off, tied so that it ends with the host (`durin.session.isolation`). The
-   client grants every permission the harness asks and keeps each message as a line of the
-   session's record.
+   command (`durin.harness.harnesses`), in the agent's folder, as the computer's own user, tied so
+   that it ends with the host (`durin.session.isolation`). When a fence is active, the client checks
+   every `session/request_permission` target path against the turn's `RoomContract` (resolving
+   symlinks) and refuses out-of-fence or protected paths, granting allowed requests once so later
+   paths are checked too; unfenced runs grant as before. The client keeps each message as a line of
+   the session's record.
 6. **The agent works in its shell.** Each of the run's verbs is a command on the shell's PATH
    (`durin.session.lab_cli`): `grade` grades a commit the agent pushed, `work` runs a command as a
    job over a commit, on Rosadelmar's machines or, as the run says, on this computer
@@ -171,16 +173,28 @@ mends it, to the doctor and to the relay.
   `include_local = false`. The server gets the digest of a one-turn token. Only the harness
   gets the file with the token. When the turn ends Durin removes the file and stops the server.
 - Claude Code’s `CLAUDE_CODE_SHELL_PREFIX` calls `computer.shell`, which holds one room for the
-  turn. The host listens on a Unix socket in the harness’s folder, beside the key a caller gives.
+  turn. The host listens on a Unix socket beside the per-turn key in a mode-`0700` temporary folder
+  outside the session folder (readable only by the harness's outer fence, never the command room).
   The caller passes
   the working folder, command, environment without the harness’s keys and three file
   descriptors. The host starts the process in its own group and returns its status. What the
-  command leaves running goes on until the turn ends; a caller that leaves before its command
-  ends stops the group. The ACP session options carry the file permission rules.
+  command leaves running goes on until the turn ends, with descendant groups tracked and swept on
+  timeout or turn end; a caller that leaves before its command ends stops its process tree. Claude
+  Code runs with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, and its ACP session options carry deny
+  rules for all file tools (`Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `NotebookEdit`)
+  over the login, session-home, account, runner and `/proc` folders (including resolved variants).
 - Antigravity finds `bash`, `zsh`, `sh` and `git` on its PATH, where `durin.harness.programs` lies
-  first: each calls `computer.shell` the same way. The folders whose files it would run by itself,
-  which its facts name (`empty`), are empty in its own room (`Fence.empty`), and in its commands' as
-  they are, or empty, and read-only (`Fence.kept`), so that none can be made or moved there.
+  first: each invokes `computer.shell` directly without shell `eval`, using wrapper variables
+  stripped before any child runs. Fenced turns pass `--sandbox`, repeatable `--add-dir` for the
+  fence's allowed directories, and a session-local `settings.json` copy with
+  `allowNonWorkspaceAccess = false` (never mutating `~/.gemini`). The folders whose files it would
+  run by itself, which its facts name (`empty`), are empty in its own room (`Fence.empty`), and in
+  its commands' as they are, or empty, and read-only (`Fence.kept`), so that none can be made or
+  moved there.
+- All three harnesses share one `RoomContract` (`harnesses.tools` / `apply_contract`), which keeps
+  the command room's `PATH` reconciled with permitted system and `sandbox-reads` folders from the
+  harness's `PATH`, enforces `session/request_permission` paths in `acp_client`, and checks
+  `Lab.sandbox_required` on every turn so public boards never run unsandboxed.
 
 The limit on memory (`resources.keep`) counts what both sandboxes hold. Codex's server is spared
 as its harness is, and each command it runs has a group of its own. Each command of Claude Code's

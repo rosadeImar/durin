@@ -27,9 +27,7 @@ once the tool, having shown it, says so on the reply's connection (``READ``), so
 lab's turn ends before then leaves the result to its lab's wake. It exits 0 when the answer is
 done, pending or read, and 1 when it is refused or failed. A reader of its stdout that has gone, as
 ``| head`` goes, ends nothing: what is left to print goes nowhere, and the command lays its files
-and ends with its own status, saying of no result printed after that that it showed it. Nor does
-it of one printed where its program may no longer wait for it (``_left``): its lab hears of that
-result from its wake, and may hear of it twice.
+and ends with its own status, saying of no result printed after that that it showed it.
 
 ``work`` is the one verb the tool builds itself (``work``): ``work [--why WHY] [--cores N] [--memory
 SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job over a commit:
@@ -73,10 +71,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
 import shlex
+import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections import Counter
@@ -102,12 +103,9 @@ GIT_BEFORE = "git-remote-rosa-local"
 ENDS = "refs/ends/"
 # The listing a session's client's configuration keeps, beside its settings.
 LISTING = "tools.json"
-# The variable in which a host that starts a harness's command itself says when it did, in seconds
-# since 1970 (``durin.computer.shell``, ``_left``).
-CALLED = "DURIN_CALLED"
 # What a shell keeps of its own among its variables, which a work command's job's shell sets again,
-# what this tool's Python sets as it starts where the locale is C (PEP 538), and ``CALLED``.
-_SHELLS_OWN = frozenset({"PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE", CALLED})
+# and what this tool's Python sets as it starts where the locale is C (PEP 538).
+_SHELLS_OWN = frozenset({"PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE"})
 # The verbs a reader of a transcript knows by name, each by its positional argument, and those
 # whose request the tool names (``named``).
 POSITIONAL: Mapping[str, str | None] = {
@@ -133,10 +131,6 @@ ENDED = ("output_path", "output_digests")
 # stderr (``_followed``). It is said nowhere else, since a session that asked for nothing may have
 # closed its side already. A result whose client goes without it is left to its lab's wake.
 READ = b'{"read": true}\n'
-# How old, in seconds, a call of Claude Code's shell is at most while its lab still waits for it.
-# After two minutes, where its model names no other wait, Claude Code leaves the command running in
-# the background and goes on (``_left``).
-WAITED = 110
 # Where a work command's client keeps its index and what it knows of its folder's large files, in
 # its lab's clone's Git folder, so that Git's record of each file holds from command to command.
 STAGED = "durin"
@@ -760,16 +754,17 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         **({} if asked.memory is None else {"memory_bytes": asked.memory}),
     }
     started = time.time()
+    reader = None
     try:
         connection = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
         connection.connect(settings["socket"])
         connection.sendall(json.dumps(request).encode() + b"\n")
-        stream = connection.makefile("rb")
-        accepted = json.loads(stream.readline())
+        reader = _Reader(connection)
+        accepted = json.loads(reader.readline())
         # The session asks for the bytes of each large file of the commit the run holds nowhere.
         while isinstance(accepted, dict) and "send" in accepted:
             _sent(connection, folder, commit, tool["staging"]["pointer"], accepted["send"])
-            accepted = json.loads(stream.readline())
+            accepted = json.loads(reader.readline())
     except (OSError, ValueError) as error:
         accepted = {"error": f"{type(error).__name__}: {error}"}
     if not isinstance(accepted, dict) or "request_id" not in accepted:
@@ -785,16 +780,21 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         )
         _printed(accepted)
         return 0
-    sys.stderr.write(_waiting(accepted))
-    sys.stderr.write(
-        f"[work] {identity} runs on {accepted.get('cores')} cores; what it prints and the files it "
-        f"makes follow here. Ending this command leaves it running: result {identity} reads it "
-        f"and lays its files once it has ended (--wait waits for that), cancel {identity} --why "
-        "WHY stops it.\n"
-    )
-    sys.stderr.flush()
-    with connection, stream:
-        return _followed(place, stream, connection, started)
+    try:
+        sys.stderr.write(_waiting(accepted))
+        sys.stderr.write(
+            f"[work] {identity} runs on {accepted.get('cores')} cores; what it prints and the "
+            f"files it makes follow here. Ending this command leaves it running: result {identity} "
+            f"reads it and lays its files once it has ended (--wait waits for that), cancel "
+            f"{identity} --why WHY stops it.\n"
+        )
+        sys.stderr.flush()
+    except BrokenPipeError:
+        connection.close()
+        return 1
+    assert reader is not None
+    with connection:
+        return _followed(place, reader, connection, started)
 
 
 def _variables(place: Mapping[str, Any]) -> dict[str, str]:
@@ -816,65 +816,144 @@ def given(name: str, names: Collection[str]) -> bool:
     return any(name.startswith(each[:-1]) if each.endswith("*") else name == each for each in names)
 
 
-def _followed(place: Mapping[str, Any], stream, connection, started: float) -> int:
+class _Interrupted(BaseException):
+    """Raised when a followed work command is interrupted or its caller detaches."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _pipe_fd(stream) -> int | None:
+    """The file descriptor of ``stream`` when it is a pipe or socket whose reader's exit can be
+    watched by ``poll``; None otherwise (e.g. a tty, file or in-memory test stream)."""
+    try:
+        fd = stream.fileno()
+        mode = os.fstat(fd).st_mode
+    except (AttributeError, OSError, ValueError):
+        return None
+    return fd if stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) else None
+
+
+class _Reader:
+    """Line reader over a work socket that also detects caller stderr pipe closure while waiting."""
+
+    def __init__(self, connection) -> None:
+        self._connection = connection
+        self._buffer = bytearray()
+
+    def detached(self) -> bool:
+        """Whether the caller's stderr pipe has already closed."""
+        stderr_fd = _pipe_fd(sys.stderr)
+        if stderr_fd is None:
+            return False
+        watcher = select.poll()
+        watcher.register(stderr_fd, 0)
+        return any(
+            events & (select.POLLERR | select.POLLHUP | select.POLLNVAL)
+            for _, events in watcher.poll(0)
+        )
+
+    def readline(self, *, watch_caller: bool = False) -> bytes:
+        """Next newline-terminated line from the socket, raising ``_Interrupted(1)`` if
+        ``watch_caller`` is true and the caller's stderr pipe closes."""
+        stderr_fd = _pipe_fd(sys.stderr) if watch_caller else None
+        while True:
+            if stderr_fd is not None and self.detached():
+                raise _Interrupted(1)
+            at = self._buffer.find(b"\n")
+            if at >= 0:
+                line = bytes(self._buffer[: at + 1])
+                del self._buffer[: at + 1]
+                return line
+            if stderr_fd is not None:
+                watcher = select.poll()
+                conn_fd = self._connection.fileno()
+                watcher.register(conn_fd, select.POLLIN)
+                watcher.register(stderr_fd, 0)
+                ready = dict(watcher.poll())
+                if ready.get(stderr_fd, 0) & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+                    raise _Interrupted(1)
+                if not ready.get(conn_fd):
+                    continue
+            chunk = self._connection.recv(65536)
+            if not chunk:
+                line = bytes(self._buffer)
+                self._buffer.clear()
+                return line
+            self._buffer.extend(chunk)
+
+
+def _followed(place: Mapping[str, Any], reader: _Reader, connection, started: float) -> int:
     """What a work command's job printed and made, as each push of it lands and at its result, and
     its end line, after which it says it read the result (``READ``); the command's status, its
-    job's."""
+    job's. If interrupted or detached after submission, any intermediate pushed files are restored
+    and the command exits at once without modifying the workspace asynchronously or sending
+    ``READ``."""
     import tempfile
 
     attempt, said = None, None
-    with tempfile.TemporaryDirectory(prefix="work-") as before:
-        pushes = _Pushed(Path(place["folder"]), Path(before))
-        while True:
-            try:
-                result = json.loads(stream.readline())
-            except (OSError, ValueError):
-                result = None
-            if not isinstance(result, dict):
-                break
-            said = result.get("pushed", result)
-            if attempt is not None and said.get("attempt") not in (None, attempt):
-                sys.stderr.write(_AGAIN.format(attempt=said["attempt"]))
-            attempt = said.get("attempt") or attempt
-            if said is result:
-                break
-            # A file a push holds that does not come back now comes with a later push or at the
-            # end.
-            pushes.lay(_at(place, said[PUSHED[0]]), said[PUSHED[1]])
-            _shown(said)
-        if not isinstance(result, dict):
-            sys.stderr.write("work: the session closed before its job ended\n")
-            return 1
-        # A file a push laid that the job's end does not hold, as it ended, is as it was.
-        pushes.undo(result.get(ENDED[1]) or {})
-    status = _end(place, result, time.time() - started)
-    _said(connection)
-    return status
+    previous: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
 
+        def stopped(number: int, _frame: Any) -> None:
+            raise _Interrupted(128 + number)
 
-def _left() -> bool:
-    """Whether Claude Code may have left the command this tool runs in, its call older than
-    ``WAITED``, so that what it prints goes to a file its lab may never read. The call began when
-    the host that started it says (``CALLED``), else as its session's first process did, the call's
-    shell. One whose age nothing here tells counts as left: a result told twice, never one lost."""
-    if "CLAUDECODE" not in os.environ:
-        return False
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[sig] = signal.signal(sig, stopped)
     try:
-        if CALLED in os.environ:
-            return time.time() - float(os.environ[CALLED]) > WAITED
-        shell = Path(f"/proc/{os.getsid(0)}/stat").read_text().rpartition(")")[2].split()
-        running = float(Path("/proc/uptime").read_text().split()[0])
-        return running - int(shell[19]) / os.sysconf("SC_CLK_TCK") > WAITED
-    except (OSError, ValueError, IndexError):
-        return True
+        with tempfile.TemporaryDirectory(prefix="work-") as before:
+            pushes = _Pushed(Path(place["folder"]), Path(before))
+            try:
+                while True:
+                    try:
+                        raw = reader.readline(watch_caller=True)
+                        result = json.loads(raw) if raw else None
+                    except (OSError, ValueError):
+                        result = None
+                    if not isinstance(result, dict):
+                        break
+                    said = result.get("pushed", result)
+                    if attempt is not None and said.get("attempt") not in (None, attempt):
+                        sys.stderr.write(_AGAIN.format(attempt=said["attempt"]))
+                    attempt = said.get("attempt") or attempt
+                    if said is result:
+                        break
+                    # A file a push holds that does not come back now comes with a later push or
+                    # at the end.
+                    if reader.detached():
+                        raise _Interrupted(1)
+                    pushes.lay(_at(place, said[PUSHED[0]]), said[PUSHED[1]])
+                    _shown(said)
+                if not isinstance(result, dict):
+                    pushes.undo(())
+                    try:
+                        sys.stderr.write("work: the session closed before its job ended\n")
+                        sys.stderr.flush()
+                    except BrokenPipeError:
+                        pass
+                    return 1
+                if reader.detached():
+                    raise _Interrupted(1)
+                # A file a push laid that the job's end does not hold, as it ended, is as it was.
+                pushes.undo(result.get(ENDED[1]) or {})
+            except (_Interrupted, BrokenPipeError) as stop:
+                pushes.undo(())
+                return stop.code if isinstance(stop, _Interrupted) else 1
+        status = _end(place, result, time.time() - started)
+        if not _reader_gone:
+            _said(connection)
+        return status
+    except (_Interrupted, BrokenPipeError) as stop:
+        return stop.code if isinstance(stop, _Interrupted) else 1
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def _said(connection) -> None:
-    """``READ``, on the connection a result was handed on, once it has been shown, unless its lab
-    may not see it (``_left``). A session that has gone hears nothing, and the command ends as it
-    would have."""
-    if _left():
-        return
+    """``READ``, on the connection a result was handed on, once it has been shown. A session that
+    has gone hears nothing, and the command ends as it would have."""
     try:
         connection.sendall(READ)
     except OSError:

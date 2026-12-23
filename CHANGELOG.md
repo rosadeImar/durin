@@ -3,6 +3,44 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.7.3
+
+- **Claude Code ends timed-out commands cleanly instead of leaving them in the background.**
+  Durin sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` at the harness boundary, so a timed-out
+  command terminates and closes its caller pipe as other harnesses do, removing the 110-second
+  unread-result heuristic (`DURIN_CALLED`). Interrupting or detaching a followed `work` command
+  after submission restores any intermediate pushed files and exits at once without overwriting the
+  workspace later.
+- **Descendant process groups end with their command or turn.** Command timeouts and turn teardown
+  sweep descendant process groups across harnesses, and rooms without a Linux PID namespace keep
+  session-leader children tracked for memory accounting and teardown.
+- **Public boards refuse to run unsandboxed on every turn.** A session marked `sandbox_required`
+  checks on each turn that a real OS sandbox and command room are active and refuses the turn if
+  the sandbox was turned off or is unavailable.
+- **Stronger isolation across Codex, Claude Code and Antigravity (`RoomContract`).**
+  - The host-side shell runner keeps its secret key and Unix socket in a mode-`0700` temporary
+    folder outside the session folder, and Antigravity's `bash`/`sh`/`zsh`/`git` wrappers invoke
+    it directly without shell `eval`.
+  - Our ACP client checks each `session/request_permission` target path (resolving symlinks,
+    including macOS `/private/var` and `/private/tmp`) against the active fence and protected
+    login, session-home, account, runner and `/proc` folders instead of granting every request
+    unconditionally.
+  - Claude Code's file-tool deny rules cover `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`
+    and `NotebookEdit` across the session home, login copies, account folders, runner folder and
+    `/proc`, including symlink-resolved variants.
+  - Fenced Antigravity turns launch with `--sandbox`, `--add-dir` for the fence's allowed folders,
+    and a session-local copy of `settings.json` with `allowNonWorkspaceAccess` set to `false`
+    without changing `~/.gemini`.
+- **Permitted `PATH` folders reach the command room.** System folders and folders allowed by
+  `~/.config/durin/sandbox-reads` from the harness's `PATH` survive last on the command room's
+  `PATH`, while unpermitted personal home folders stay out.
+- **On a Mac, `(allow process-info-listpids)` applies with network on as well as off.** Fixed a
+  parenthesis bug in `MAC_ROOM` that placed it only in the offline branch.
+- Removed dead `tmp/peer-reads.jsonl` from session uploads, advanced unstarted (`pending`) ACP
+  tool-call timestamps until execution begins so streamed tool inputs stay in model thinking rather
+  than tool runtime, and tagged decoded `user_message_chunk` records with `"chunk": true` so
+  downstream readers can distinguish them from new user prompt turns.
+
 ## 2.7.2
 
 - A shell command that never ends no longer silences a Claude Code agent. Claude Code goes on after two

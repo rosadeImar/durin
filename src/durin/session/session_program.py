@@ -231,6 +231,9 @@ class Lab:
     # person's computer, whose program runs there as the person's own process
     # (``durin.computer.host``).
     walled: bool = True
+    # Whether every turn on a person's computer requires an active OS sandbox and command room
+    # (e.g. a public board): refused on any turn where no real sandbox is active.
+    sandbox_required: bool = False
 
     def __post_init__(self) -> None:
         if type(self.network) is not Network:
@@ -408,6 +411,7 @@ class Session:
                 },
                 "cores": lab.cores,
                 "walled": lab.walled,
+                **({"sandbox_required": True} if lab.sandbox_required else {}),
             },
         }
 
@@ -467,6 +471,7 @@ class Session:
                 libraries=Libraries.of(lab.get("libraries")),
                 cores=lab.get("cores"),
                 walled=lab["walled"],
+                sandbox_required=bool(lab.get("sandbox_required", False)),
             ),
         )
 
@@ -881,9 +886,20 @@ async def turns(
         else:
             prompt = session.prompt
         try:
-            async with tools(session, environment) if tools else contextlib.nullcontext():
+            async with (
+                tools(session, environment) if tools else contextlib.nullcontext()
+            ) as contract:
                 ended, outcome, unstarted = await _turn(
-                    session, program, command, environment, prompt, report, cut, wall, fence
+                    session,
+                    program,
+                    command,
+                    environment,
+                    prompt,
+                    report,
+                    cut,
+                    wall,
+                    fence,
+                    contract,
                 )
         finally:
             if session.lab is not None:
@@ -1083,6 +1099,7 @@ async def _turn(
     cut: Callable[[], Awaitable[object]] | None,
     wall: Sequence[str] | None,
     fence: Callable[[], Fence | None] | None = None,
+    contract: harnesses.RoomContract | None = None,
 ) -> tuple[str, int, str | None]:
     """One process of the session's program from its launch to its end: how it ended, its exit
     code, and for a lab's wall that never started its program, what it said of why (``UNSTARTED``)
@@ -1104,7 +1121,17 @@ async def _turn(
         walled(session, program, command, report)
         command = [*wall, str(directory), "--", *command]
     else:
-        command = fenced(command, None if fence is None else fence())
+        from durin.harness import harnesses
+
+        active = None if fence is None else fence()
+        if session.lab is not None and session.lab.sandbox_required and active is None:
+            raise harnesses.Refused("this run requires a sandbox, and none is active")
+        if contract is None and active is not None:
+            harness = None if session.harness is None else harnesses.named(session.harness)
+            account = None if harness is None else harnesses.account(harness, session.account)
+            contract = harnesses.contract(harness, directory, active, account)
+        command, active = harnesses.apply_contract(command, active, contract)
+        command = fenced(command, active)
     # In its own folder, which a program that names where it runs (Claude Code) names, as who it
     # runs as, as a lab's program is: on a Mac Claude Code finds its person's login in the Keychain
     # by their user name, and with none it answers "Not logged in". What it prints it writes to the

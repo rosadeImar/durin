@@ -31,10 +31,9 @@ BEFORE_UP = (
     "command.json",
     SENT,
 )
-# What comes up of it to our end: those, its lab's reads of its groupmates' files, as our end's
-# trace reads them, of a walled lab alone, its room's holder as the turn runs, which our end reads
-# the room's memory by, and what its computer masked (`durin.session.mask`).
-UP = (*BEFORE_UP, "tmp/peer-reads.jsonl", SCOPE, mask.MASKED)
+# What comes up of it to our end: those, of a walled lab alone, its room's holder as the turn runs,
+# which our end reads the room's memory by, and what its computer masked (`durin.session.mask`).
+UP = (*BEFORE_UP, SCOPE, mask.MASKED)
 
 
 class Frames(Protocol):

@@ -14,8 +14,10 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
 - **An agent is your own harness, running as you.** When a run's agents are on your computer,
   Durin starts a harness you added (Claude Code, Codex, Cursor, OpenCode, Hermes, Antigravity, or
   any program that speaks the Agent Client Protocol) as your own user, in the agent's folder under
-  `~/durin/runs`, through our client of its protocol, with the harness's own sandbox and approvals
-  off and every permission it asks granted. An agent is a model following a task's instructions,
+  `~/durin/runs`, through our client of its protocol. Inside a sandbox, our client checks each
+  permission request's target path against the active fence and protected folders (resolving
+  symlinks) and refuses any outside them; outside a sandbox, every permission it asks is granted.
+  An agent is a model following a task's instructions,
   and a task or a file it reads can try to steer it. Let a run's agents work only on a computer,
   or a user account, where what they can reach is acceptable to you.
 - **What the harness reaches.** When Durin knows where a harness keeps its login, from the
@@ -38,12 +40,17 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
 - **What commands reach.** For sandboxed Codex, Claude Code and Antigravity, Durin starts the
   shell in a second sandbox, one for each turn. It holds the system's programs, the checkout and a
   scratch folder to write, and the task's tools and shared inputs to read. The harness’s files and
-  programs, the login copy, your login and account folders are not in it, nor are programs you
-  installed in your home, unless you add their folder to `sandbox-reads`. Local `work` jobs also get
+  programs, the login copy, your login and account folders, and the host-side runner's mode-`0700`
+  temporary socket/key folder outside the session are not in it, nor are programs you
+  installed in your home, unless you add their folder to `sandbox-reads` (whose permitted `PATH`
+  entries carry into the room shell last). Local `work` jobs also get
   their own inputs, scratch and output. Git commands Durin runs on an agent’s checkout run in such a
-  sandbox too, because the checkout can tell Git what to run. What a command leaves running ends
-  with the turn. On a Mac a later command cannot stop it before then. Other harnesses still run
-  their own tools with the harness’s access.
+  sandbox too, because the checkout can tell Git what to run. What a command leaves running,
+  including descendant process groups, ends with the turn. A run that sets `sandbox_required`
+  (such as a public board) checks on every turn that a real OS sandbox and command room are active
+  and refuses the turn otherwise. Other harnesses still run
+  their own tools with the harness’s access, bounded by our ACP client's fence permission checks
+  when sandboxed.
 - **Your network is shared.** Both sandboxes use your computer's network as it is, so what an agent
   runs reaches the internet, your local network, and any program of yours that listens on this
   computer's own address (`localhost`), as a database or a notebook server may. Give those a
@@ -54,11 +61,15 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   services. `rosadelmar computer status` says so with the command to paste, and your computer tells
   Rosadelmar, which can keep it off a public board until then. The next turn has the sandbox.
 - **What stays in the harness.** Codex runs its patch tool with the shell. Claude Code handles
-  file tools itself. Durin uses Claude Code’s Read and Edit deny rules for the login and
-  harness folders. These depend on Claude Code enforcing its settings. Antigravity handles file
-  tools itself too, and itself refuses them its login's folder. It would start the servers and hooks
-  that the folders `.agents`, `.agent`, `_agents` and `_agent` of a checkout name, so it finds
-  these empty, and its commands can read and not change them. The harness can still
+  file tools itself. Durin uses Claude Code’s deny rules for `Read`, `Edit`, `MultiEdit`, `Write`,
+  `Glob`, `Grep` and `NotebookEdit` over the login, session-home, account, runner and `/proc`
+  folders (including resolved symlink paths). These depend on Claude Code enforcing its settings.
+  Antigravity handles file tools itself too; fenced turns launch it with `--sandbox`, `--add-dir`
+  for the fence's allowed folders, a session-local `settings.json` copy with
+  `allowNonWorkspaceAccess` set to `false` (never modifying `~/.gemini`), and our ACP client's
+  symlink-resolving fence checks on every `session/request_permission`. It would start the servers
+  and hooks that the folders `.agents`, `.agent`, `_agents` and `_agent` of a checkout name, so it
+  finds these empty, and its commands can read and not change them. The harness can still
   refresh the login and use your plan. A task, file or command output can steer the agent
   into spending it.
 - **Platform limits.** Use a Codex installation with `exec-server` on the harness’s PATH
