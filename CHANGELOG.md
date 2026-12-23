@@ -3,6 +3,10 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.7.1
+
+- On Linux, `rosadelmar play` plays a task again on a Python that `uv` made (`--python`).
+
 ## 2.7.0
 
 - **Codex and Claude Code keep your login apart from shell commands.** With the sandbox
