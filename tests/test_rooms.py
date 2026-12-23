@@ -5,6 +5,7 @@ import hashlib
 import os
 import shlex
 import signal
+import subprocess
 import sys
 import tomllib
 
@@ -146,9 +147,45 @@ time.sleep(600)
     assert not isolation.GROUPS and not isolation.JOBS
 
 
-def test_the_harness_can_renew_its_login_while_the_agent_cannot_truncate_it(tmp_path, monkeypatch):
-    import subprocess
+def test_what_a_command_leaves_running_goes_on_until_the_turn_ends(tmp_path):
+    """An agent starts a script with `&`, reads its log in its next command and may start one that
+    takes too much memory: each goes on once its shell has returned, is counted, and ends with the
+    turn at the latest."""
 
+    async def run():
+        async with shell.prefix(tmp_path, tmp_path, None, {"PATH": os.defpath}, ()) as prefix:
+
+            async def left(code):
+                line = f"{shlex.join([sys.executable, '-c', code])} > /dev/null & echo $!"
+                caller = await asyncio.create_subprocess_exec(
+                    *shlex.split(prefix), line, stdout=asyncio.subprocess.PIPE
+                )
+                said, _ = await asyncio.wait_for(caller.communicate(), 10)
+                assert caller.returncode == 0
+                return int(said)
+
+            async def ends(pid):
+                while _state(pid) not in ("", "Z"):
+                    await asyncio.sleep(0.05)
+
+            waits, hog = await left("import time; time.sleep(600)"), await left(HOG)
+            while resources.keep(200 * 2**20) is None:
+                await asyncio.sleep(0.05)
+            await asyncio.wait_for(ends(hog), 10)
+            assert _state(waits) not in ("", "Z")
+        await asyncio.wait_for(ends(waits), 10)
+
+    asyncio.run(asyncio.wait_for(run(), 60))
+    assert not isolation.GROUPS and not isolation.JOBS
+
+
+def _state(pid):
+    """A process's state, as `ps` says it, in one letter: nothing where it has gone."""
+    said = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return said.stdout.strip()[:1]
+
+
+def test_the_harness_can_renew_its_login_while_the_agent_cannot_truncate_it(tmp_path, monkeypatch):
     from durin.computer import sandbox
     from durin.harness import logins
 

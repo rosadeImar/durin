@@ -587,6 +587,16 @@ async def stop_async(
         _kill(held)
 
 
+async def emptied(group: int) -> None:
+    """Returns once nothing of ``group`` runs. Until then its number is no other's."""
+    import asyncio
+
+    with contextlib.suppress(*_GONE):
+        while True:
+            os.killpg(group, 0)
+            await asyncio.sleep(1)
+
+
 async def wait4_async(pid: int) -> tuple[int, int, resource.struct_rusage]:
     """``os.wait4(pid, 0)`` on the running loop: a child that has ended is reaped at once, and one
     that runs is waited on by its pidfd, which the loop watches, or, where there is none (a Mac),

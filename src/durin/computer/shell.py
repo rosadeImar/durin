@@ -46,7 +46,12 @@ async def prefix(directory, own, room, shell, exclude):
     tasks = set()
 
     async def serve(peer):
-        with peer, contextlib.ExitStack() as close, contextlib.suppress(EOFError, ConnectionError):
+        with (
+            peer,
+            contextlib.suppress(EOFError, ConnectionError),
+            contextlib.ExitStack() as close,
+            contextlib.ExitStack() as given,
+        ):
             nonce = b""
             while len(nonce) < 32:
                 if not (part := await loop.sock_recv(peer, 32 - len(nonce))):
@@ -61,7 +66,7 @@ async def prefix(directory, own, room, shell, exclude):
                 loop.remove_reader(peer)
             _, files, _, _ = socket.recv_fds(peer, 1, 3)
             for fd in files:
-                close.callback(os.close, fd)
+                given.callback(os.close, fd)
             if len(files) != 3:
                 return
             reader, writer = await asyncio.open_unix_connection(sock=peer)
@@ -81,6 +86,7 @@ async def prefix(directory, own, room, shell, exclude):
                 stdout=files[1],
                 stderr=files[2],
             )
+            given.close()  # whoever reads the command's output waits until all who write it end
             isolation.first(process.pid)
             isolation.JOBS[process.pid] = True
             isolation.GROUPS[process.pid] = directory
@@ -92,6 +98,8 @@ async def prefix(directory, own, room, shell, exclude):
                     code = done.result()
                     writer.write(str(code if code >= 0 else 128 - code).encode())
                     await writer.drain()
+                    # What it left running goes on, counted still, until the turn ends.
+                    await isolation.emptied(process.pid)
             finally:
                 isolation.GROUPS.pop(process.pid, None)
                 isolation.JOBS.pop(process.pid, None)
