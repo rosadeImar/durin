@@ -63,8 +63,8 @@ def keep(total: int) -> str | None:
     program that left the command that started it, as a daemon does, is not seen here. A grade is
     no agent's, and is left. No system does this for us: a Mac has no such limit, and a Linux at
     its limit can stall for good without ending anything."""
-    jobs = isolation.JOBS.copy()
-    groups = {group for group in isolation.GROUPS.copy() if jobs.get(group, True)}
+    groups, jobs = isolation.GROUPS.copy(), isolation.JOBS.copy()
+    groups = {group for group in groups if jobs.get(group, True)}
     rows = (isolation.processes(_said(*isolation.PS), groups) if groups else None) or ()
     # What each command holds, and what ends it, as `os.kill` names it: a group below zero.
     size, held, ends, programs = 0, Counter(), defaultdict(set), set()
@@ -103,17 +103,22 @@ def _held(pid: int, kib: int) -> int:
         if system.proc_pid_rusage(pid, 0, ctypes.byref(said)) == 0:
             return said[9]
         return 0 if ctypes.get_errno() == errno.ESRCH else kib * 2**10
-    # Its share, less what it gave back and Linux has yet to take; else, where that cannot be read,
+    # Its share, less what it gave back and Linux has yet to take (`LazyFree`, which counts whole in
+    # each process that shares it, so what is dirty may say more); else, where that cannot be read,
     # the whole of what it holds with others.
-    for name, counts in (
-        ("smaps_rollup", ("Pss_Anon", "Pss_Shmem", "SwapPss")),
-        ("status", ("RssAnon", "RssShmem", "VmSwap")),
-    ):
-        with contextlib.suppress(OSError, KeyError):
-            said = _numbers(Path(f"/proc/{pid}/{name}").read_text(encoding="utf-8"))
-            held = sum(said[count] for count in counts) - said.get("LazyFree", 0)
-            return max(0, int(held)) * 2**10
+    with contextlib.suppress(OSError, KeyError):
+        said = _proc(pid, "smaps_rollup")
+        kept = said["Pss_Anon"] + said["Pss_Shmem"] - said.get("LazyFree", 0)
+        dirty = said.get("Pss_Dirty", 0) - said.get("Pss_File", 0)
+        return int(max(0, kept, dirty) + said["SwapPss"]) * 2**10
+    with contextlib.suppress(OSError, KeyError):
+        said = _proc(pid, "status")
+        return int(said["RssAnon"] + said["RssShmem"] + said["VmSwap"]) * 2**10
     return 0
+
+
+def _proc(pid: int, name: str) -> dict[str, float]:
+    return _numbers(Path(f"/proc/{pid}/{name}").read_text(encoding="utf-8", errors="replace"))
 
 
 def published(

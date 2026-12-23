@@ -2819,22 +2819,18 @@ async def _listing(arguments: argparse.Namespace, publish: asyncio.Event | None 
 
 async def _sharing() -> None:
     """Every ``resources.KEEP_SECONDS``, the person's half of the memory kept (``resources.keep``),
-    each program ended for it said. What goes wrong is said once, as it changes, and looked at
-    again: a computer short of threads or of memory needs this most."""
+    and what it ended said, or once why it could not look: a computer short of threads or of
+    memory needs the next look most."""
     total, said = setups.size()["memory_bytes"], None
     while True:
         try:
-            ended = await isolation.run_unpooled(resources.keep, total)
+            now = await isolation.run_unpooled(resources.keep, total)
         except Exception as error:  # noqa: BLE001 - whatever it is, the next look may do
-            ended = f"cannot see what its agents hold: {type(error).__name__}: {error}"
-            if ended == said:
-                ended = None
-            else:
-                said = ended
-        else:
-            said = None
-        if ended is not None:
-            print(f"durin {ended}", file=sys.stderr, flush=True)
+            now = f"cannot see what its agents hold: {type(error).__name__}: {error}"
+        if now is not None and now != said:
+            with contextlib.suppress(OSError):  # nothing reads what it says
+                print(f"durin {now}", file=sys.stderr, flush=True)
+        said = now
         await asyncio.sleep(resources.KEEP_SECONDS)
 
 
