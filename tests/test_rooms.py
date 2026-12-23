@@ -245,7 +245,9 @@ print(ctypes.get_errno())
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux" or isolation.unsandboxed(), reason="no room here")
+@pytest.mark.skipif(
+    sys.platform != "linux" or isolation.unsandboxed() is not None, reason="no room here"
+)
 def test_a_turns_commands_share_a_room_that_holds_what_it_is_handed(tmp_path):
     """Of the computer there is only what the fence names: none of its person's home, processes or
     services. What a command leaves running, a daemon too, the next one finds, and it ends with the
