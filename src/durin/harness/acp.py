@@ -286,6 +286,16 @@ def _terminal(call: dict[str, Any], given: Mapping[str, Any]) -> None:
         call["exit"] = ended.get("exit_code")
 
 
+def _has_output(given: Mapping[str, Any]) -> bool:
+    if given.get("rawOutput") is not None:
+        return True
+    meta = given.get("_meta")
+    return isinstance(meta, Mapping) and any(
+        meta.get(key) is not None
+        for key in ("terminal_output", "terminal_output_delta", "terminal_exit")
+    )
+
+
 def _milliseconds(timestamp: str | None) -> float | None:
     if not timestamp:
         return None
@@ -496,6 +506,10 @@ def decode(records, *, source, state=None):
                 "text": "".join(_texts(params.get("prompt"))),
             }
         elif chunked:
+            if kind in ("agent_thought_chunk", "agent_message_chunk"):
+                for other in calls.values():
+                    if not other["started"]:
+                        other["base"] = base
             texts = _texts(update.get("content"))
             if state.get("chunk") is None:
                 state["chunk"] = (kind, base, [])
@@ -515,7 +529,29 @@ def decode(records, *, source, state=None):
             identity = given.get("toolCallId")
             if identity is None:
                 continue
-            call = calls.setdefault(identity, {"toolCallId": identity, "base": base})
+            status = given.get("status")
+            terminal = status in ("completed", "failed")
+            output = _has_output(given)
+            starts = status == "in_progress" or method == "session/request_permission"
+            if method == "session/update" and not starts and not output and not terminal:
+                for other in calls.values():
+                    if not other["started"]:
+                        other["base"] = base
+            if identity not in calls:
+                call = calls[identity] = {
+                    "toolCallId": identity,
+                    "base": base,
+                    "started": starts or output or terminal,
+                }
+            else:
+                call = calls[identity]
+                if not call["started"]:
+                    if output or terminal:
+                        call["started"] = True
+                    else:
+                        call["base"] = base
+                        if starts:
+                            call["started"] = True
             _terminal(call, given)
             call.update({key: value for key, value in given.items() if value is not None})
             if call.get("status") in ("completed", "failed"):

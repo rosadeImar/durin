@@ -1481,6 +1481,181 @@ def test_acp_decode_distinguishes_user_message_chunk_from_prompt_turns():
     ]
 
 
+def test_acp_decode_advances_pending_tool_call_timestamps_until_execution_starts():
+    """Unstarted (``pending``) ACP tool calls advance their start timestamp across streamed input
+    refinements, parallel tool calls, and model output chunks until execution actually begins
+    (``in_progress``, ``session/request_permission``, or execution output), while preserving the
+    full interval on a direct ``pending`` -> ``completed`` adapter."""
+
+    def row_update(at: str, update: dict) -> dict:
+        return {
+            "at": at,
+            "from": "agent",
+            "message": {"method": "session/update", "params": {"update": update}},
+        }
+
+    # 1. Streamed pending -> partialRefinement -> refinement -> terminal_output_delta -> completed.
+    streamed = [
+        row_update(
+            "2026-12-23T10:00:00Z",
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "c1",
+                "kind": "execute",
+                "status": "pending",
+                "rawInput": {},
+            },
+        ),
+        row_update(
+            "2026-12-23T10:00:15Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "title": "work --cores 16"},
+        ),
+        row_update(
+            "2026-12-23T10:00:45Z",
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "c1",
+                "rawInput": {"command": "work --cores 16 -- python run.py"},
+            },
+        ),
+        row_update(
+            "2026-12-23T10:01:00Z",
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "c1",
+                "_meta": {"terminal_output_delta": {"data": "running\n"}},
+            },
+        ),
+        row_update(
+            "2026-12-23T10:01:40Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"},
+        ),
+    ]
+    events_1 = list(
+        acp.decode(
+            [{"document": r, "start": i, "end": i + 1} for i, r in enumerate(streamed)],
+            source="s",
+        )
+    )
+    (call_1,) = [e for e in events_1 if e["kind"] == "call"]
+    (cmd_1,) = [e for e in events_1 if e["kind"] == "command"]
+    assert call_1["timestamp"] == "2026-12-23T10:00:45Z"
+    assert cmd_1["completed_at_ms"] - cmd_1["started_at_ms"] == 55_000
+
+    # 2. pending -> in_progress -> completed.
+    progressed = [
+        row_update(
+            "2026-12-23T10:00:00Z",
+            {"sessionUpdate": "tool_call", "toolCallId": "c2", "kind": "edit", "status": "pending"},
+        ),
+        row_update(
+            "2026-12-23T10:00:30Z",
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "c2",
+                "status": "in_progress",
+                "rawInput": {"path": "a.py"},
+            },
+        ),
+        row_update(
+            "2026-12-23T10:00:35Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "c2", "title": "editing a.py"},
+        ),
+        row_update(
+            "2026-12-23T10:00:50Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "completed"},
+        ),
+    ]
+    events_2 = list(
+        acp.decode(
+            [{"document": r, "start": i, "end": i + 1} for i, r in enumerate(progressed)],
+            source="s",
+        )
+    )
+    (call_2,) = [e for e in events_2 if e["kind"] == "call"]
+    (patch_2,) = [e for e in events_2 if e["kind"] == "patch"]
+    assert call_2["timestamp"] == "2026-12-23T10:00:30Z"
+    assert patch_2["completed_at_ms"] - patch_2["started_at_ms"] == 20_000
+
+    # 3. Parallel tool calls + trailing agent_message_chunk before execution + permission request.
+    parallel = [
+        row_update(
+            "2026-12-23T10:00:00Z",
+            {"sessionUpdate": "tool_call", "toolCallId": "p1", "kind": "read", "status": "pending"},
+        ),
+        row_update(
+            "2026-12-23T10:00:10Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "p1", "rawInput": {"path": "x"}},
+        ),
+        row_update(
+            "2026-12-23T10:00:12Z",
+            {"sessionUpdate": "tool_call", "toolCallId": "p2", "kind": "read", "status": "pending"},
+        ),
+        row_update(
+            "2026-12-23T10:00:25Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "p2", "rawInput": {"path": "y"}},
+        ),
+        row_update(
+            "2026-12-23T10:00:28Z",
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "Reading both."},
+            },
+        ),
+        {
+            "at": "2026-12-23T10:00:29Z",
+            "from": "agent",
+            "message": {
+                "method": "session/request_permission",
+                "params": {"toolCall": {"toolCallId": "p1"}},
+            },
+        },
+        row_update(
+            "2026-12-23T10:00:31Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "p1", "status": "completed"},
+        ),
+        row_update(
+            "2026-12-23T10:00:33Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "p2", "status": "completed"},
+        ),
+    ]
+    calls_3 = {
+        e["call_id"]: e["timestamp"]
+        for e in acp.decode(
+            [{"document": r, "start": i, "end": i + 1} for i, r in enumerate(parallel)],
+            source="s",
+        )
+        if e["kind"] == "call"
+    }
+    assert calls_3 == {"p1": "2026-12-23T10:00:29Z", "p2": "2026-12-23T10:00:28Z"}
+
+    # 4. Direct pending -> completed fallback retains its interval.
+    direct = [
+        row_update(
+            "2026-12-23T10:00:05Z",
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "d1",
+                "kind": "execute",
+                "status": "pending",
+                "rawInput": {"command": "true"},
+            },
+        ),
+        row_update(
+            "2026-12-23T10:00:08Z",
+            {"sessionUpdate": "tool_call_update", "toolCallId": "d1", "status": "completed"},
+        ),
+    ]
+    events_4 = list(
+        acp.decode(
+            [{"document": r, "start": i, "end": i + 1} for i, r in enumerate(direct)],
+            source="s",
+        )
+    )
+    (cmd_4,) = [e for e in events_4 if e["kind"] == "command"]
+    assert cmd_4["completed_at_ms"] - cmd_4["started_at_ms"] == 3_000
+
+
 def test_a_probe_names_a_timeout_only_when_its_timer_ended_the_program(monkeypatch):
     harness = harnesses.Harness("mine", "mine", "1", None, (sys.executable, "-c", "pass"), "")
     assert harnesses.check(harness).why == "it ended before it opened a session"

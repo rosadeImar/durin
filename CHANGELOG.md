@@ -36,9 +36,10 @@ release's notes.
   `PATH`, while unpermitted personal home folders stay out.
 - **On a Mac, `(allow process-info-listpids)` applies with network on as well as off.** Fixed a
   parenthesis bug in `MAC_ROOM` that placed it only in the offline branch.
-- Removed dead `tmp/peer-reads.jsonl` from session uploads and tagged decoded
-  `user_message_chunk` records with `"chunk": true` so downstream readers can distinguish them from
-  new user prompt turns.
+- Removed dead `tmp/peer-reads.jsonl` from session uploads, advanced unstarted (`pending`) ACP
+  tool-call timestamps until execution begins so streamed tool inputs stay in model thinking rather
+  than tool runtime, and tagged decoded `user_message_chunk` records with `"chunk": true` so
+  downstream readers can distinguish them from new user prompt turns.
 
 ## 2.7.2
 
