@@ -13,6 +13,7 @@ release's notes.
   restricted access. See [Security](SECURITY.md) for the limits and platform requirements.
 - The limit on memory counts what runs in the second sandbox, with what a command of Claude Code's
   leaves running in the background.
+- Antigravity 1.6 finds its login in the sandbox again: it keeps it in a new file.
 
 ## 2.6.18
 
