@@ -6,7 +6,9 @@ commands with it."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -93,17 +95,22 @@ def test_a_session_holds_what_its_turn_and_its_jobs_started_in_any_group():
     assert resources.sessions(ps, groups) == {"one": {"ada": 1.51}, "two": {"bo": 0.12}}
 
 
-@pytest.mark.parametrize("apart", [True, False], ids=["in-its-own-group", "in-its-turns-group"])
-def test_what_an_agent_runs_ends_once_it_holds_over_half_the_memory(monkeypatch, apart):
-    """A script that filled a computer's memory stalled it, and every agent there, for as long as
-    it ran. It is ended, and the turn that ran it goes on and sees it killed."""
-    hog = "import time; held = bytearray(300 * 2**20); print('full', flush=True); time.sleep(60)"
-    turn = (
-        "import subprocess, sys\n"
-        f"hog = subprocess.Popen([sys.executable, '-c', {hog!r}], start_new_session={apart})\n"
-        "print(hog.wait(), flush=True)\n"
-        "sys.stdin.read()\n"
-    )
+MIB = 2**20
+
+
+@pytest.fixture
+def agent(monkeypatch):
+    """A turn whose harness holds 150 MiB and started two commands, of 100 and 120 MiB, each in a
+    group of its own: it says how each of them ends."""
+    holds = "import time; held = b'x' * ({} * 2**20); print('full', flush=True); time.sleep(60)"
+    turn = f"""if True:
+        import subprocess, sys
+        held = b"x" * (150 * 2**20)
+        start = lambda code: subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+        small, large = start({holds.format(100)!r}), start({holds.format(120)!r})
+        print(large.wait(), small.poll(), flush=True)
+        sys.stdin.read()
+    """
     with subprocess.Popen(
         [sys.executable, "-c", turn],
         stdin=subprocess.PIPE,
@@ -111,13 +118,55 @@ def test_what_an_agent_runs_ends_once_it_holds_over_half_the_memory(monkeypatch,
         text=True,
         start_new_session=True,
     ) as process:
-        monkeypatch.setattr(isolation, "GROUPS", {process.pid: None})
         assert process.stdin is not None and process.stdout is not None
-        assert process.stdout.readline() == "full\n"
-        assert resources.keep(2**40) is None
-        assert "over half" in str(resources.keep(400 * 2**20))
-        assert process.stdout.readline() == f"-{signal.SIGKILL:d}\n"
-        assert resources.keep(400 * 2**20) is None and process.poll() is None
+        monkeypatch.setattr(isolation, "GROUPS", {process.pid: None})
+        assert [process.stdout.readline() for _ in range(2)] == ["full\n"] * 2
+        yield process
+        monkeypatch.undo()
+        for group in isolation.groups(process.pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, signal.SIGKILL)
+
+
+def test_the_largest_command_ends_once_the_agents_hold_over_half_the_memory(agent):
+    """A script that filled a computer's memory stalled it, and every agent there, for as long as
+    it ran. It is ended, and its agent, though it holds more, goes on and sees it killed."""
+    assert resources.keep(2**40) is None
+    assert "over half" in str(resources.keep(600 * MIB))
+    assert agent.stdout.readline() == f"-{signal.SIGKILL:d} None\n"
+    assert resources.keep(600 * MIB) is None and agent.poll() is None
+
+
+def test_a_job_over_half_the_memory_ends_whole(agent, monkeypatch):
+    """What `work` runs is a command too, though it is the first of its group."""
+    monkeypatch.setattr(isolation, "JOBS", {agent.pid})
+    assert f"process {agent.pid}," in str(resources.keep(600 * MIB))
+    assert agent.wait(10) == -signal.SIGKILL
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="Python starts no worker by a fork there")
+def test_what_several_processes_share_counts_once(monkeypatch):
+    """A pool of workers forked from a program that holds a large table holds that table once: read
+    as each worker's own, eight workers would look like nine tables, and end for nothing."""
+    pool = """if True:
+        import os, time
+        held = b"x" * (100 * 2**20)
+        for _ in range(8):
+            if os.fork() == 0:
+                break
+        else:
+            print("full", flush=True)
+        time.sleep(60)
+    """
+    with subprocess.Popen(
+        [sys.executable, "-c", pool], stdout=subprocess.PIPE, text=True, start_new_session=True
+    ) as process:
+        monkeypatch.setattr(isolation, "GROUPS", {process.pid: None})
+        monkeypatch.setattr(isolation, "JOBS", {process.pid})
+        assert process.stdout is not None and process.stdout.readline() == "full\n"
+        kept = resources.keep(600 * MIB)
+        os.killpg(process.pid, signal.SIGKILL)
+    assert kept is None
 
 
 def test_a_host_keeps_session_memory_local_and_sends_only_totals(tmp_path, monkeypatch):

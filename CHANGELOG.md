@@ -5,9 +5,10 @@ release's notes.
 
 ## 2.6.17
 
-- **Agents never hold more than half of your computer's memory for long.** A script that takes
-  more is ended within seconds, and its agent goes on. Before, one could freeze a Mac, or stall
-  every agent on a Linux computer.
+- **Half of your computer's memory stays yours.** Once your agents and what they run hold more
+  than the other half, Durin ends the largest command they run, usually within seconds, and its
+  agent goes on. Before, one script could freeze a computer. A program that an agent leaves
+  running in the background, apart from its command, is not counted.
 
 ## 2.6.16
 

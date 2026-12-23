@@ -53,6 +53,8 @@ T = TypeVar("T")
 GRACE_SECONDS = 5
 # The process group of each turn and each job that runs here now, and its session's folder.
 GROUPS: dict[int, Path] = {}
+# Those of them that are jobs, each an agent's command, whose group holds nothing else.
+JOBS: set[int] = set()
 # Each column an option of its own: a Mac's `ps` takes all that follows a first `=` as a heading.
 PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
 # What Linux reads of a process to choose which it kills as memory runs out, and the score of one it

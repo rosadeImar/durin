@@ -10,7 +10,7 @@ and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its process
 
 from __future__ import annotations
 
-import contextlib
+import ctypes
 import os
 import re
 import signal
@@ -53,30 +53,58 @@ def sample(root: Path) -> dict[str, Any]:
 
 
 def keep(total: int) -> str | None:
-    """Where the agents here and all they run hold more than ``SHARE`` of this computer's ``total``
-    bytes, end the largest thing they run and say so; else None. A command in a process group of
-    its own ends whole; of a turn's or a job's own group, one program ends and never the group's
-    first, so its agent goes on and sees what it ran killed. No system does this for us: a Mac has
-    no such limit, and a Linux at its limit can stall for good without ending anything."""
+    """Where the agents here and what they run hold more than ``SHARE`` of this computer's
+    ``total`` bytes, end the largest command they run and say so; else None. A command is a job, or
+    a process group a turn started, and ends whole. Of a turn's own group, which holds its harness,
+    only a program that holds more than the share by itself ends: so its agent goes on and sees its
+    command killed. A program that left the command that started it, as a daemon does, is not seen
+    here. No system does this for us: a Mac has no such limit, and a Linux at its limit can stall
+    for good without ending anything."""
     groups = isolation.GROUPS.copy()
+    turns = groups.keys() - isolation.JOBS.copy()
     rows = (isolation.processes(_said(*isolation.PS), groups) if groups else None) or ()
-    size = sum(kib for *_, kib in rows) * 2**10
-    # What a signal can end, by the name `os.kill` gives it: a group by its number below zero.
-    held = Counter()
+    size, commands, programs = 0, Counter(), Counter()
     for _, group, pid, kib in rows:
-        if group not in groups:
-            held[-group] += kib
-        elif pid != group:
-            held[pid] += kib
-    if size <= SHARE * total or not held:
+        size += (held := _held(pid, kib))
+        if group in turns:
+            programs[pid] = held
+        else:
+            commands[group] += held
+    if size <= SHARE * total:
         return None
-    ((largest, kib),) = held.most_common(1)
-    with contextlib.suppress(ProcessLookupError):  # it ended by itself
-        os.kill(largest, signal.SIGKILL)
+    ((pid, held),) = programs.most_common(1) or ((0, 0),)
+    end = os.kill
+    if held <= SHARE * total:
+        if not commands:
+            return None
+        ((pid, held),) = commands.most_common(1)
+        end = os.killpg
+    try:
+        end(pid, signal.SIGKILL)
+    except OSError:
+        return None  # it ended by itself, or is another user's, as `sudo` makes it
     return (
-        f"ended what an agent ran, process {abs(largest)}, which held {_gib(kib * 2**10)} GiB: "
-        f"the agents here held {_gib(size)} of this computer's {_gib(total)} GiB, over half"
+        f"ended what an agent ran, process {pid}, which held {_gib(held)} GiB: the agents here "
+        f"held {_gib(size)} of this computer's {_gib(total)} GiB, over half"
     )
+
+
+def _held(pid: int, kib: int) -> int:
+    """The bytes a process holds that its system cannot take back: its share of what it wrote, in
+    memory, compressed or on disk, and no file it only reads. Where the system does not say, its
+    resident ``kib``, which counts in each process the pages several share."""
+    if sys.platform == "darwin":
+        # `struct rusage_info_v0`: 16 bytes of an id, then numbers of 8 bytes, the eighth its
+        # `ri_phys_footprint`, which Activity Monitor calls its memory.
+        said = (ctypes.c_uint64 * 12)()
+        if ctypes.CDLL(None).proc_pid_rusage(pid, 0, ctypes.byref(said)) == 0:
+            return said[9]
+        return kib * 2**10
+    try:
+        said = _numbers(Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8"))
+        return int(said["Pss_Anon"] + said["Pss_Shmem"] + said["SwapPss"]) * 2**10
+    except (OSError, KeyError):
+        return kib * 2**10
 
 
 def published(
