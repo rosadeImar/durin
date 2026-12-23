@@ -2819,10 +2819,21 @@ async def _listing(arguments: argparse.Namespace, publish: asyncio.Event | None 
 
 async def _sharing() -> None:
     """Every ``resources.KEEP_SECONDS``, the person's half of the memory kept (``resources.keep``),
-    each program ended for it said."""
-    total = setups.size()["memory_bytes"]
+    each program ended for it said. What goes wrong is said once, as it changes, and looked at
+    again: a computer short of threads or of memory needs this most."""
+    total, said = setups.size()["memory_bytes"], None
     while True:
-        if (ended := await isolation.run_unpooled(resources.keep, total)) is not None:
+        try:
+            ended = await isolation.run_unpooled(resources.keep, total)
+        except Exception as error:  # noqa: BLE001 - whatever it is, the next look may do
+            ended = f"cannot see what its agents hold: {type(error).__name__}: {error}"
+            if ended == said:
+                ended = None
+            else:
+                said = ended
+        else:
+            said = None
+        if ended is not None:
             print(f"durin {ended}", file=sys.stderr, flush=True)
         await asyncio.sleep(resources.KEEP_SECONDS)
 

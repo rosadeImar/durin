@@ -60,10 +60,11 @@ def keep(total: int) -> str | None:
     all it started, or a process group a turn started, and ends whole. Of a turn's own group, which
     holds its harness, a program counts as one only where it holds more than the share by itself:
     so an agent goes on and sees its command killed. Several smaller ones there are left, and a
-    program that left the command that started it, as a daemon does, is not seen here. No system
-    does this for us: a Mac has no such limit, and a Linux at its limit can stall for good without
-    ending anything."""
-    groups, jobs = isolation.GROUPS.copy(), isolation.JOBS.copy()
+    program that left the command that started it, as a daemon does, is not seen here. A grade is
+    no agent's, and is left. No system does this for us: a Mac has no such limit, and a Linux at
+    its limit can stall for good without ending anything."""
+    jobs = isolation.JOBS.copy()
+    groups = {group for group in isolation.GROUPS.copy() if jobs.get(group, True)}
     rows = (isolation.processes(_said(*isolation.PS), groups) if groups else None) or ()
     # What each command holds, and what ends it, as `os.kill` names it: a group below zero.
     size, held, ends, programs = 0, Counter(), defaultdict(set), set()
@@ -93,7 +94,7 @@ def keep(total: int) -> str | None:
 def _held(pid: int, kib: int) -> int:
     """The bytes a process holds that its system cannot take back: what it wrote, in memory,
     compressed or on disk, and no file it only reads; on Linux its share of what several hold. 0 for
-    one that has ended. Where the system does not say, its resident ``kib``."""
+    one that has ended. Where a Mac does not say, its resident ``kib``."""
     if sys.platform == "darwin":
         # `struct rusage_info_v0`: 16 bytes of an id, then numbers of 8 bytes, the eighth its
         # `ri_phys_footprint`, which Activity Monitor calls its memory.
@@ -102,13 +103,17 @@ def _held(pid: int, kib: int) -> int:
         if system.proc_pid_rusage(pid, 0, ctypes.byref(said)) == 0:
             return said[9]
         return 0 if ctypes.get_errno() == errno.ESRCH else kib * 2**10
-    try:
-        said = _numbers(Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8"))
-        return int(said["Pss_Anon"] + said["Pss_Shmem"] + said["SwapPss"]) * 2**10
-    except (FileNotFoundError, ProcessLookupError):
-        return 0
-    except (OSError, KeyError):
-        return kib * 2**10
+    # Its share, less what it gave back and Linux has yet to take; else, where that cannot be read,
+    # the whole of what it holds with others.
+    for name, counts in (
+        ("smaps_rollup", ("Pss_Anon", "Pss_Shmem", "SwapPss")),
+        ("status", ("RssAnon", "RssShmem", "VmSwap")),
+    ):
+        with contextlib.suppress(OSError, KeyError):
+            said = _numbers(Path(f"/proc/{pid}/{name}").read_text(encoding="utf-8"))
+            held = sum(said[count] for count in counts) - said.get("LazyFree", 0)
+            return max(0, int(held)) * 2**10
+    return 0
 
 
 def published(
