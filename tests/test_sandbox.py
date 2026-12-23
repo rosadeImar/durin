@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -506,6 +507,44 @@ for act in (cached.read_bytes, (other / "lab/theirs").read_bytes, (other / "lab/
 """
     command = [sys.executable, "-I", "-c", program, str(own), str(other), str(cached)]
     done = subprocess.run(isolation.fenced(command, fence), capture_output=True)
+    assert done.returncode == 0, done.stderr
+
+
+DRIVER = """
+import subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import scenario_process
+scenario_process.confine(Path(sys.argv[2]))
+quiet = dict.fromkeys(("stdout", "stderr"), subprocess.DEVNULL)
+left = [subprocess.Popen(["sleep", "600"], start_new_session=own, **quiet) for own in (False, True)]
+if sys.platform == "linux":  # a Mac gives what its parent left behind to no one here
+    subprocess.run(["/bin/sh", "-c", "sleep 600 &"], check=True, **quiet)
+scenario_process.sweep()
+assert not scenario_process._children() and all(each.poll() is not None for each in left)
+"""
+
+
+@pytest.mark.skipif(not isolation.can_grade(), reason="no room sandbox")
+@pytest.mark.parametrize("made", [True, False], ids=["room", "rules alone"])
+def test_a_grades_driver_finds_and_ends_what_a_program_left(tmp_path, made):
+    """Between two scenarios a grade's driver ends every process the first one's program left. It
+    sees its own children in its room, and on a Linux that makes no room too."""
+    room, scratch = tmp_path / "room", tmp_path / "scratch"
+    for folder in (room, scratch):
+        folder.mkdir()
+    shutil.copy(Path(isolation.__file__).parents[1] / "scenario_process.py", room)
+    fence = Fence(tmp_path, (*python_roots(), room), (scratch,), deny_network=True)
+    command = [sys.executable, "-I", "-c", DRIVER, str(room), str(scratch)]
+    fenced = isolation.fenced(command, fence)
+    if sys.platform == "linux" and not made:
+        program = "import sys; from durin.session import isolation; isolation.BWRAP_PATH = '/none'"
+        fenced = [
+            *(sys.executable, "-c", f"{program}; isolation._fence(sys.argv[1:])"),
+            *fenced[fenced.index(isolation.FENCE) + 1 :],
+        ]
+    environment = {**os.environ, "RESEARCH_ROOM_ROOT": str(room)}
+    done = subprocess.run(fenced, env=environment, cwd=room, capture_output=True, timeout=60)
     assert done.returncode == 0, done.stderr
 
 

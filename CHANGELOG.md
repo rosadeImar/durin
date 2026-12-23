@@ -6,6 +6,8 @@ release's notes.
 ## 2.7.1
 
 - On Linux, `rosadelmar play` plays a task again on a Python that `uv` made (`--python`).
+- Grading on your computer ends again what a task's programs leave running between two scenarios.
+  On Linux such a grade failed, and on a Mac they went on.
 
 ## 2.7.0
 
