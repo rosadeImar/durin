@@ -1117,7 +1117,6 @@ async def _turn(
             tied=True,
         )
     group = process.pid
-    GROUPS[group] = directory
 
     async def communicate() -> int:
         assert process.stdin is not None
@@ -1132,6 +1131,7 @@ async def _turn(
 
     communication = asyncio.create_task(communicate())
     cutting = asyncio.create_task(_never() if cut is None else cut())
+    GROUPS[group] = directory
     try:
         done, _ = await asyncio.wait(
             (communication, cutting),
