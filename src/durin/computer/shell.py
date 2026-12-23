@@ -13,6 +13,7 @@ import shlex
 import socket
 import sys
 import tempfile
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -41,7 +42,7 @@ def _call(path: Path, command: list[str]) -> int:
 @contextlib.asynccontextmanager
 async def prefix(directory, own, room, shell, exclude):
     """The words that run in ``room`` the command that follows them."""
-    from durin.session import isolation
+    from durin.session import isolation, lab_cli
 
     loop = asyncio.get_running_loop()
     key = secrets.token_bytes(32)
@@ -49,6 +50,7 @@ async def prefix(directory, own, room, shell, exclude):
     inside = None
 
     async def serve(peer):
+        called = {lab_cli.CALLED: str(time.time())}
         with (
             peer,
             contextlib.suppress(EOFError, ConnectionError),
@@ -74,7 +76,7 @@ async def prefix(directory, own, room, shell, exclude):
             env = dict(pair.split("=", 1) for pair in pairs)
             process = await isolation.launch_async(
                 isolation.fenced(command, inside),
-                environment={**env, **shell},
+                environment={**env, **shell, **called},
                 cwd=Path(cwd),
                 tied=True,
                 stdin=files[0],

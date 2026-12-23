@@ -27,7 +27,7 @@ from support import scripted_messages_server as messages
 
 from durin import cli
 from durin.computer import resources, setups
-from durin.harness import acp, acp_client, adapter, harnesses, logins
+from durin.harness import acp, acp_client, adapter, claude_code, harnesses, logins
 from durin.session import isolation, session_program
 
 AGENTS = [
@@ -731,6 +731,14 @@ def test_one_signed_out_is_added_saying_how_to_sign_in(monkeypatch):
     monkeypatch.setattr(harnesses, "check", lambda harness, fence=None, account=None: out)
     _, said = harnesses.add("mine", (sys.executable,), yes=True, fence=_bare)
     assert said.sign_in == (("web", "Browser"),) and len(harnesses.added()) == 1
+
+
+def test_a_lab_waits_for_a_command_no_longer_than_its_harness_does():
+    """Durin raises no harness's limit on a command, so that a lab goes on past one that never ends:
+    with Claude Code's raised past any run, five labs of one day (23 December 2026) waited for
+    theirs, up to two hours each."""
+    assert not [name for held in harnesses.known() for name in held.env if "TIMEOUT" in name]
+    assert claude_code.start(None, None, Path())[1] == {} and claude_code.ACP.environment is None
 
 
 def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_path, monkeypatch):

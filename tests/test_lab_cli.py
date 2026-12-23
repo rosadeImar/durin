@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -55,6 +56,12 @@ OPTIONAL_WHY = {
     },
 }
 WITH_WHY = {**WORK, "inputSchema": {**OPTIONAL_WHY["inputSchema"], "required": ["why"]}}
+
+
+@pytest.fixture(autouse=True)
+def no_harness(monkeypatch):
+    """Whatever program's shell runs these tests, no harness waits for the tool's command."""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
 
 
 class Screen(io.StringIO):
@@ -284,6 +291,53 @@ def test_a_command_whose_reader_has_gone_does_not_say_it_showed_its_result(monke
             status = lab_cli.main(["lab_cli.py", str(configuration), "result", "r-1"])
         [(_call, said, _)] = heard
         assert (status, said) == (0, b"")
+
+
+@pytest.mark.parametrize(
+    ("harness", "called", "said"),
+    [
+        ("CLAUDECODE", 5, True),
+        ("CLAUDECODE", 115, False),
+        ("CLAUDECODE", None, False),
+        ("X", 500, True),
+    ],
+    ids=["waited for", "late", "of no known age", "of another harness"],
+)
+def test_a_result_is_said_read_only_while_claude_code_waits_for_its_command(
+    monkeypatch, harness, called, said
+):
+    """Claude Code leaves a command in the background two minutes into it, and what it then prints
+    goes to a file. A result printed there is not said read, so that its lab's wake brings it: a
+    grade that ended during a turn's last words was told to nobody. One whose call's age nothing
+    tells is taken for such a command."""
+    monkeypatch.setenv(harness, "1")
+    monkeypatch.setattr(lab_cli.os, "getsid", lambda _: 0)
+    monkeypatch.delenv(lab_cli.CALLED, raising=False)
+    if called is not None:
+        monkeypatch.setenv(lab_cli.CALLED, str(time.time() - called))
+    with session({**DONE, "read": False}) as (configuration, heard):
+        status = lab_cli.main(["lab_cli.py", str(configuration), "result", "r-1"])
+    [(_call, word, _)] = heard
+    assert (status, word) == (0, lab_cli.READ if said else b"")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a call's shell is read in /proc")
+def test_a_calls_age_is_its_shells_and_not_the_tools():
+    """`sleep 100; grade ...` is as old as its shell, which is what Claude Code waits for."""
+    ask = "from durin.session import lab_cli; lab_cli.WAITED = 1; print(lab_cli._left())"
+    environment = {**os.environ, "CLAUDECODE": "1", "PYTHONPATH": os.pathsep.join(sys.path)}
+    environment.pop(lab_cli.CALLED, None)
+    for wait, left in (("true", "False"), ("sleep 1.5", "True")):
+        line = shlex.join([sys.executable, "-c", ask])
+        ran = subprocess.run(
+            ["/bin/sh", "-c", f"{wait}; {line}; true"],
+            capture_output=True,
+            text=True,
+            input="",
+            env=environment,
+            start_new_session=True,
+        )
+        assert ran.stdout.strip() == left, ran.stderr
 
 
 def test_a_grade_is_named_by_its_line_whatever_ends_it():

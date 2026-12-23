@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import tomllib
 
 import pytest
@@ -73,6 +74,13 @@ exit 42"""
             out, err = await asyncio.wait_for(proc.communicate(data), 15)
             assert proc.returncode == 42, err
             assert out == data and err == f"\033[32m{work.resolve()}\033[0m".encode()
+            # It is told when its call began, by which a verb knows whether it is waited for.
+            before = time.time()
+            proc = await asyncio.create_subprocess_exec(
+                *shlex.split(program), "echo $DURIN_CALLED", env=env, cwd=work, stdout=-1
+            )
+            called, _ = await asyncio.wait_for(proc.communicate(), 15)
+            assert before <= float(called) <= time.time()
 
     asyncio.run(run())
     assert not (own / "caller").exists()
