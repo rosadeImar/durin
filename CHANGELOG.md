@@ -3,6 +3,13 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.17
+
+- **Half of your computer's memory stays yours.** Once your agents and what they run hold more
+  than the other half, Durin ends the largest command they run, and its agent goes on. It looks
+  once a second. Before, one script could freeze a computer. A program that an agent leaves
+  running in the background, apart from its command, is not counted.
+
 ## 2.6.16
 
 - **Agents on your computer can read their task's public data again.** Since 2.6.3 the sandbox

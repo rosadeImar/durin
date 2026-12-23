@@ -53,6 +53,8 @@ T = TypeVar("T")
 GRACE_SECONDS = 5
 # The process group of each turn and each job that runs here now, and its session's folder.
 GROUPS: dict[int, Path] = {}
+# Those of them that are jobs, each an agent's command, whose group holds nothing else.
+JOBS: set[int] = set()
 # Each column an option of its own: a Mac's `ps` takes all that follows a first `=` as a heading.
 PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
 # What Linux reads of a process to choose which it kills as memory runs out, and the score of one it
@@ -479,8 +481,8 @@ def _tethered(tie: int, command: Sequence[str]) -> NoReturn:
 _GONE = (ProcessLookupError, PermissionError)
 
 
-def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int]] | None:
-    """Each process in ``groups`` or started by one: its starting group, its own group and
+def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int, int]] | None:
+    """Each process in ``groups`` or started by one: its starting group, its own group, itself and
     its resident KiB. None where ``ps`` said nothing."""
     rows = [
         tuple(map(int, row))
@@ -498,7 +500,7 @@ def processes(ps: str, groups: Collection[int]) -> list[tuple[int, int, int]] | 
             if child not in holder:
                 holder[child] = holder[pid]
                 found.append(child)
-    return [(holder[pid], group, kib) for pid, _, group, kib in rows if pid in holder]
+    return [(holder[pid], group, pid, kib) for pid, _, group, kib in rows if pid in holder]
 
 
 def groups(group: int) -> set[int]:
@@ -510,7 +512,7 @@ def groups(group: int) -> set[int]:
         )
     except (OSError, subprocess.SubprocessError):
         return {group}
-    return {group} | {own for _, own, _ in processes(ps, {group}) or ()}
+    return {group} | {own for _, own, _, _ in processes(ps, {group}) or ()}
 
 
 def _kill(held: set[int]) -> None:

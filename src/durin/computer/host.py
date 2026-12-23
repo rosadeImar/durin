@@ -2608,6 +2608,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     listing = asyncio.ensure_future(_listing(arguments, publish))
     copying = asyncio.ensure_future(_keeping())
     quoting = asyncio.ensure_future(_quoting(arguments))
+    sharing = asyncio.ensure_future(_sharing())
     clocks = time.time(), time.monotonic()
     published = woke = None
     try:
@@ -2730,6 +2731,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
         listing.cancel()
         copying.cancel()
         quoting.cancel()
+        sharing.cancel()
         for task in served.values():
             task.cancel()
         if standing.control is not None:
@@ -2813,6 +2815,16 @@ async def _listing(arguments: argparse.Namespace, publish: asyncio.Event | None 
         else:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(relist.wait(), HARNESS_SECONDS)
+
+
+async def _sharing() -> None:
+    """Every ``resources.KEEP_SECONDS``, the person's half of the memory kept (``resources.keep``),
+    each program ended for it said."""
+    total = setups.size()["memory_bytes"]
+    while True:
+        if (ended := await isolation.run_unpooled(resources.keep, total)) is not None:
+            print(f"durin {ended}", file=sys.stderr, flush=True)
+        await asyncio.sleep(resources.KEEP_SECONDS)
 
 
 async def _quoting(arguments: argparse.Namespace) -> None:
