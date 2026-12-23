@@ -13,6 +13,9 @@ release's notes.
   restricted access. See [Security](SECURITY.md) for the limits and platform requirements.
 - The limit on memory counts what runs in the second sandbox, with what a command of Claude Code's
   leaves running in the background.
+- **Your agents' commands download at most 10 GB a day,** so that they leave your line to your
+  home. Files the group shares do not count. At the limit a download fails and says so, until
+  midnight. A program that ignores the standard proxy variables is not counted.
 
 ## 2.6.18
 

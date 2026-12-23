@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import durin
 from durin import _json as json
 from durin.harness import adapter
-from durin.session import lab_cli
+from durin.session import downloads, lab_cli
 from durin.session.isolation import (
     FIRST,
     GRACE_SECONDS,
@@ -677,13 +677,17 @@ def profile(lab: Lab, directory: Path) -> None:
     shell marks itself, and so all it starts, as what Linux kills first as memory runs out
     (``isolation.FIRST``), so that a command that takes it all ends and its lab's program goes on:
     the one its ``SHELL`` names, as Claude Code and OpenCode run theirs, as it starts bash, and a
-    login shell, as Codex runs its person's, by the profile."""
+    login shell, as Codex runs its person's, by the profile. A shell learns there too of the proxy
+    its commands download through (``downloads``), which its harness, given none, does not use."""
     environment = shell(lab, directory)
     home = Path(environment["HOME"])
     home.mkdir(parents=True, exist_ok=True)
     first = f"echo {FIRST} >| /proc/self/{SCORE}\n" if _first(lab) else ""
+    if not lab.walled:
+        proxy = proxy_environment(downloads.address)
+        first += "".join(f"export {name}={value}\n" for name, value in proxy.items())
     (home / ".profile").write_text(f"{first}export PATH={shlex.quote(environment['PATH'])}\n")
-    if first:
+    if "SHELL" in environment:
         bash = Path(environment["SHELL"])
         bash.write_text(f'#!/bin/sh\n{first}exec bash "$@"\n')
         bash.chmod(0o755)
@@ -701,10 +705,13 @@ def keychains(home: Path) -> None:
         link.symlink_to(Path.home() / "Library" / "Keychains")
 
 
-def proxy_environment() -> dict[str, str]:
-    """What points a program at its container's proxy: the standard variables, in both spellings,
-    with the container's own loopback left to itself."""
-    url = "http://{}:{}".format(*PROXY)
+def proxy_environment(address: tuple[str, int] | None = PROXY) -> dict[str, str]:
+    """What points a program at the proxy at ``address``, its container's unless given
+    (``downloads.address``): the standard variables, in both spellings, with loopback left to
+    itself; nothing where there is none."""
+    if address is None:
+        return {}
+    url = "http://{}:{}".format(*address)
     return {
         **dict.fromkeys(("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"), url),
         **dict.fromkeys(("NO_PROXY", "no_proxy"), "localhost,127.0.0.1,127.0.0.0/8,0.0.0.0,::1"),

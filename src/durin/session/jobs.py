@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from durin import _json as json
+from durin.session import downloads
 from durin.session import mask as masks
 from durin.session.clone import ENVIRONMENT
 from durin.session.frames import decoded, encoded
@@ -83,7 +84,7 @@ from durin.session.isolation import (
     launch_process,
     wait4_async,
 )
-from durin.session.session_program import GRADER, Grader, Session, below
+from durin.session.session_program import GRADER, Grader, Session, below, proxy_environment
 
 KIND = "job"
 # The SHA-256 a computer names an output it kept by.
@@ -464,6 +465,7 @@ class Runs:
                 )
             )
         else:
+            self.environment.update(proxy_environment(downloads.address))
             self.root = root.resolve()
             self.keep = root / KEEP / session.directory.name
             self.clone = (session.directory / "lab").resolve()

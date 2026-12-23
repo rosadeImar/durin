@@ -185,7 +185,16 @@ from durin.rosadelmar.relay import (
     runs,
     timed,
 )
-from durin.session import isolation, jobs, lab_cli, mask, session_mcp, session_program, threads
+from durin.session import (
+    downloads,
+    isolation,
+    jobs,
+    lab_cli,
+    mask,
+    session_mcp,
+    session_program,
+    threads,
+)
 from durin.session.clone import ENVIRONMENT
 from durin.session.frames import BEFORE_UP, Frames, decoded, encoded, lab_git, up_files
 from durin.session.session_program import (
@@ -237,6 +246,8 @@ HELD = ".held"
 MAKING = ".making"
 # Where a computer keeps how it stands, under its root (``_Standing``).
 SERVING = ".serving.json"
+# Where it keeps how much its agents' commands downloaded today, under its root (``downloads``).
+DOWNLOADED = ".downloaded"
 # The mark, under ROOT, of a host the floor ended that waits for its service to start it again,
 # holding nothing (`_floored`), which goes as a host starts.
 FLOORED = ".floored"
@@ -1892,7 +1903,10 @@ async def _serve(
             (now.directory / "lab").resolve(),
             now.directory,
             bound,
-            session_program.shell(now.lab, now.directory),
+            {
+                **session_program.shell(now.lab, now.directory),
+                **session_program.proxy_environment(downloads.address),
+            },
             shell.prefix,
         )
 
@@ -2363,7 +2377,11 @@ class _Control:
                 work,
                 directory,
                 room,
-                {"PATH": environment["PATH"], "GIT_CONFIG_GLOBAL": os.devnull},
+                {
+                    "PATH": environment["PATH"],
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    **session_program.proxy_environment(downloads.address),
+                },
                 shell.prefix,
             )
 
@@ -2668,6 +2686,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     copying = asyncio.ensure_future(_keeping())
     quoting = asyncio.ensure_future(_quoting(arguments))
     sharing = asyncio.ensure_future(_sharing())
+    downloading = asyncio.ensure_future(downloads.serve(arguments.root / DOWNLOADED))
     clocks = time.time(), time.monotonic()
     published = woke = None
     try:
@@ -2791,6 +2810,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
         copying.cancel()
         quoting.cancel()
         sharing.cancel()
+        downloading.cancel()
         for task in served.values():
             task.cancel()
         if standing.control is not None:

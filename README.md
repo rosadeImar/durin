@@ -72,6 +72,9 @@ using `--yes` to allow an unfamiliar program.
   the harness’s login. Local `work` jobs and Git commands Durin runs on the checkout have the
   same limits. The agent can still spend your plan. See [Security](SECURITY.md) for how
   file tools, other harnesses and older systems differ.
+- What your agents' commands download from outside stops at 10 GB a day, so that they leave your
+  line to your home. It counts programs that follow the standard proxy variables, as `curl`, Git
+  and Python do, through a proxy on your computer that keeps the count and nothing else.
 - A harness you signed in yourself runs on your login: Durin keeps a copy of each of its login's
   files under `~/.local/state/durin/logins`, which its agents use and its service keeps in step
   with yours. One you sign in through Durin (`rosadelmar computer harness add WORD --sign-in WAY`)

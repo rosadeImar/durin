@@ -46,6 +46,8 @@ folder, its session and its turns.
    (`durin.computer.resources`) in `.serving.json` for `durin status` to print. While an agent
    works, it looks every second at what all agents here and their commands hold together, and
    ends the largest command once that is over half of the computer's memory (`resources.keep`).
+   The host also serves the proxy its agents' commands download through (`durin.session.downloads`),
+   which counts bytes, reads none, and refuses more than 10 GB a day.
 3. **A run opens a session.** Rosadelmar's end of the run sends an `open` frame through the relay:
    the agent's model and effort, the harness it runs on, its folders and the files they hold, its
    network and its texts. Frames carry a session's files both ways (`durin.session.frames`).
