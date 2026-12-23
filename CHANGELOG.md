@@ -11,6 +11,8 @@ release's notes.
   of the login folders. Both harnesses can still renew your login and spend your plan.
 - Local `work` jobs and the Git commands Durin runs on an agent’s checkout use the same
   restricted access. See [Security](SECURITY.md) for the limits and platform requirements.
+- The limit on memory counts what runs in the second sandbox, with what a command of Claude Code's
+  leaves running in the background.
 
 ## 2.6.18
 

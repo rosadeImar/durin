@@ -161,8 +161,13 @@ sandbox too. The run machine’s wall is unchanged.
 - Claude Code’s `CLAUDE_CODE_SHELL_PREFIX` calls `computer.shell`. The caller and host
   authenticate over a Unix socket with a secret in the harness’s folder. The caller passes
   the working folder, command, environment without the harness’s keys and three file
-  descriptors. The host starts the process in its own group, returns its status and stops
-  the group when the caller leaves. The ACP session options carry the file permission rules.
+  descriptors. The host starts the process in its own group and returns its status. What the
+  command leaves running goes on until the turn ends; a caller that leaves before its command
+  ends stops the group. The ACP session options carry the file permission rules.
+
+The limit on memory (`resources.keep`) counts what both sandboxes hold. Codex's server is spared
+as its harness is, and each command it runs has a group of its own. Each command of Claude Code's
+is a group of its own too, counted until the last of it ends.
 
 [Security](SECURITY.md) describes what each sandbox allows and the limits of those settings.
 
