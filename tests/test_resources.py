@@ -141,7 +141,9 @@ def test_the_largest_command_ends_once_the_agents_hold_over_half_the_memory(agen
 def test_a_job_over_half_the_memory_ends_whole(agent, monkeypatch):
     """What `work` runs is one command, with all it started in groups of their own: a worker left
     behind would hold its memory where no one looks any more."""
-    monkeypatch.setattr(isolation, "JOBS", {agent.pid})
+    monkeypatch.setattr(isolation, "JOBS", {agent.pid: False})
+    assert resources.keep(600 * MIB) is None, "a grade is no agent's"
+    monkeypatch.setattr(isolation, "JOBS", {agent.pid: True})
     started = isolation.groups(agent.pid) - {agent.pid}
     assert f"process {agent.pid}," in str(resources.keep(600 * MIB))
     assert agent.wait(10) == -signal.SIGKILL
@@ -159,29 +161,63 @@ def _runs(group: int) -> bool:
     return True
 
 
-@pytest.mark.skipif(sys.platform == "darwin", reason="Python starts no worker by a fork there")
-def test_what_several_processes_share_counts_once(monkeypatch):
-    """A pool of workers forked from a program that holds a large table holds that table once: read
-    as each worker's own, eight workers would look like nine tables, and end for nothing."""
-    pool = """if True:
-        import os, time
-        held = b"x" * (100 * 2**20)
-        for _ in range(8):
-            if os.fork() == 0:
-                break
-        else:
-            print("full", flush=True)
-        time.sleep(60)
-    """
+POOL = """if True:
+    import os, time
+    held = b"x" * (100 * 2**20)
+    for _ in range(8):
+        if os.fork() == 0:
+            break
+    else:
+        print("full", flush=True)
+    time.sleep(60)
+"""
+FREED = """if True:
+    import mmap, time
+    held = mmap.mmap(-1, 400 * 2**20, mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+    held.write(b"x" * len(held))
+    held.madvise(8)  # MADV_FREE, which not every Python names
+    print("full", flush=True)
+    time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="these are Linux's counts")
+@pytest.mark.parametrize("program", [POOL, FREED], ids=["shared", "freed"])
+def test_only_what_a_program_really_holds_is_counted(monkeypatch, program):
+    """Eight workers forked from a program that holds a large table hold it once, and memory a
+    program gave back is Linux's to take: counted otherwise, a job would end for nothing."""
     with subprocess.Popen(
-        [sys.executable, "-c", pool], stdout=subprocess.PIPE, text=True, start_new_session=True
+        [sys.executable, "-c", program], stdout=subprocess.PIPE, text=True, start_new_session=True
     ) as process:
         monkeypatch.setattr(isolation, "GROUPS", {process.pid: None})
-        monkeypatch.setattr(isolation, "JOBS", {process.pid})
+        monkeypatch.setattr(isolation, "JOBS", {process.pid: True})
         assert process.stdout is not None and process.stdout.readline() == "full\n"
         kept = resources.keep(600 * MIB)
         os.killpg(process.pid, signal.SIGKILL)
     assert kept is None
+
+
+def test_the_watch_goes_on_after_a_look_that_failed(monkeypatch, capsys):
+    """A computer short of threads or memory is the one that needs it."""
+    looks = []
+
+    def keep(total):
+        looks.append(total)
+        if len(looks) < 3:
+            raise RuntimeError("can't start new thread")
+        return "ends what an agent ran"
+
+    async def watch():
+        watching = asyncio.ensure_future(host._sharing())
+        while len(looks) < 4:
+            await asyncio.sleep(0.01)
+        watching.cancel()
+
+    monkeypatch.setattr(resources, "keep", keep)
+    monkeypatch.setattr(resources, "KEEP_SECONDS", 0.0)
+    asyncio.run(asyncio.wait_for(watch(), 30))
+    said = capsys.readouterr().err
+    assert said.count("can't start new thread") == 1 and "ends what an agent ran" in said
 
 
 def test_a_host_keeps_session_memory_local_and_sends_only_totals(tmp_path, monkeypatch):

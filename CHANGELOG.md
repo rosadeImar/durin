@@ -3,6 +3,11 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.6.18
+
+- The new limit on memory counts only what your agents' programs really hold, leaves a grade that
+  runs on your computer alone, and goes on watching when your computer is short of everything.
+
 ## 2.6.17
 
 - **Half of your computer's memory stays yours.** Once your agents and what they run hold more

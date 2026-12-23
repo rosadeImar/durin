@@ -336,16 +336,16 @@ def _once(
             lines.put(line)
         lines.put(None)
 
-    threading.Thread(target=read, daemon=True).start()
     assert process.stdin is not None
-    try:
-        process.stdin.write(turn.prompt.encode())
-        process.stdin.close()
-    except (BrokenPipeError, ValueError):
-        pass  # it ended at once: its exit and stderr say why
     tail: _Tail | None = None
     ended = False
     try:
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            process.stdin.write(turn.prompt.encode())
+            process.stdin.close()
+        except (BrokenPipeError, ValueError):
+            pass  # it ended at once: its exit and stderr say why
         while True:
             while not ended:
                 try:

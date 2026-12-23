@@ -649,13 +649,13 @@ class Runs:
         if name in self.stopping:
             self._stop(name, self.stopping[name])
         live = asyncio.ensure_future(self._live(frame, folder))
-        JOBS.add(process.pid)
+        JOBS[process.pid] = self.clone is not None
         GROUPS[process.pid] = self.directory
         try:
             _, waited, usage = await wait4_async(process.pid)
         finally:
             GROUPS.pop(process.pid, None)
-            JOBS.discard(process.pid)
+            JOBS.pop(process.pid, None)
             live.cancel()
             self.groups.pop(name, None)
         process.returncode = code = os.waitstatus_to_exitcode(waited)
