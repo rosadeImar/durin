@@ -65,11 +65,11 @@ using `--yes` to allow an unfamiliar program.
 - When a run you take part in asks for an agent, its service starts a harness you added, as your
   own user, in a folder under `~/durin/runs`. An agent of Claude Code, Codex, Cursor, OpenCode,
   Hermes or Antigravity, or of a harness you add saying where its login is (`--login PATH`),
-  runs in a sandbox that lets it read nothing of your home but its run's folders, its harness,
-  the entries it links and its login (`rosadelmar computer sandbox`), on a Mac and on Linux;
-  any other runs with no container around it.
-- In that sandbox, Codex and Claude Code run shell commands in a separate sandbox without
-  the harness’s login. Local `work` jobs and Git commands Durin runs on the checkout have the
+  runs in a sandbox that holds the system's programs, its run's folders, its harness and its
+  login, and nothing else of your computer but its network (`rosadelmar computer sandbox`), on a
+  Mac and on Linux, where it needs `bubblewrap`; any other runs with no container around it.
+- Beside that sandbox, Codex, Claude Code and Antigravity run shell commands in a separate one
+  without the harness’s login. Local `work` jobs and Git commands Durin runs on the checkout have the
   same limits. The agent can still spend your plan. See [Security](SECURITY.md) for how
   file tools, other harnesses and older systems differ.
 - A harness you signed in yourself runs on your login: Durin keeps a copy of each of its login's

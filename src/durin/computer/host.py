@@ -837,7 +837,9 @@ def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | 
     a lab of our own machines', or None: it was given no wall to run its turns in (``--wall``)."""
     if opened["session"].get("kind") == "grader":
         return (
-            None if isolation.can_grade() else "local grading needs the Mac sandbox or Landlock 3"
+            None
+            if isolation.can_grade()
+            else "local grading needs a Mac, or Linux 6.7, or Linux 6.2 with bubblewrap"
         )
     lab = opened["session"]["lab"]
     if wall is None and lab is not None and lab["walled"]:
@@ -849,8 +851,9 @@ def _fence(
     session: Session, root: Path, store: Cache, *, agent: bool = False
 ) -> isolation.Fence | None:
     """The agent's own session and checkout, the folder its checkout lies in, which holds its
-    task's public data and tools, its shared inputs and its task's installations. The run and the
-    cache themselves are never grants, even through a link."""
+    task's public data and tools, its shared inputs, its task's installations and its session's
+    socket. The run and the cache themselves are never grants, even through a link. Its harness and
+    its commands have one scratch folder, so that a file one leaves in /tmp the other finds."""
     lab = session.lab
     if lab is None or lab.walled or session.harness is None:
         return None
@@ -873,10 +876,9 @@ def _fence(
     checkouts = [path.parent for path in lab.writable if path.name == ".git"]
     own = within([checkout.parent for checkout in checkouts])
     written = within((root / "written", *(p for p in lab.readable if p.name == "written")))
-    folder = session.directory
+    scratch = session.directory / "scratch"
+    scratch.mkdir(mode=0o700, exist_ok=True)
     if agent:
-        folder = session.directory / "scratch"
-        folder.mkdir(mode=0o700, exist_ok=True)
         # The task interpreter and the files `result` brings back from a finished job.
         written += within(
             (
@@ -885,7 +887,7 @@ def _fence(
                 *(p for p in lab.readable if p.name == "compute"),
             )
         )
-    writable = within((folder, *checkouts))
+    writable = within((scratch if agent else session.directory, *checkouts))
     # Each installed image, set of libraries or toolchain has its own content-addressed
     # folder. No agent needs the files/ tree from which the host laid them.
     installed = set()
@@ -898,9 +900,15 @@ def _fence(
     return sandbox.fence(
         harness,
         writable=writable,
-        readable=(*own, *written, *sorted(installed)),
+        readable=(
+            *own,
+            *written,
+            *sorted(installed),
+            *(() if lab.socket is None else (lab.socket.parent,)),
+        ),
         account=account,
         private=(run.parent, cache),
+        scratch=scratch,
         agent=agent,
     )
 
@@ -1142,8 +1150,8 @@ class _Bridge:
         self.mask: mask.Mask | None = None
         self.git: Path | None = None
         self.room: Callable[[], isolation.Fence | None] = lambda: None
-        # A socket's path holds 108 characters at most.
-        self.folder = Path(tempfile.mkdtemp(prefix="durin-bridge-", dir="/tmp"))
+        # A socket's path holds 108 characters at most, and an agent's /tmp is its own.
+        self.folder = Path(tempfile.mkdtemp(prefix="durin-bridge-", dir="/var/tmp"))
         self.path = self.folder / "socket"
         # Each call's answers as they come, carried back by a task of its own, so that one
         # waiting on what it lays holds up no other.
@@ -1213,7 +1221,7 @@ class _Bridge:
         if not new:
             return None
         git = isolation.fenced(
-            ["git", "--no-replace-objects", "--git-dir", str(self.git)], self.room()
+            ["git", "-C", "/", "--no-replace-objects", "--git-dir", str(self.git)], self.room()
         )
         try:
             held = _held(git, [*new, *(before for before, _ in updates if before.strip("0"))])
@@ -1512,7 +1520,9 @@ async def _push_end(session: Session, room: isolation.Fence | None = None) -> No
     if git is None or not git.exists():
         return
     ref = f"HEAD:{lab_cli.ENDS}{session.directory.name}"
-    command = ["git", "--git-dir", str(git), "push", "--quiet", "--no-verify", "origin", ref]
+    # From a folder its sandbox holds, which the one the host was started in may not be.
+    command = ["git", "-C", "/", "--git-dir", str(git)]
+    command += ["push", "--quiet", "--no-verify", "origin", ref]
     pushing = await asyncio.create_subprocess_exec(
         *isolation.fenced(command, room),
         env={**ENVIRONMENT, "PATH": f"{configured}:{system_path(session.lab)}"},
@@ -1886,6 +1896,8 @@ async def _serve(
         harness = harnesses.named(now.harness) if bound is not None else None
         if not harness or not harness.facts or not harness.facts.room:
             return contextlib.nullcontext()
+        for path in sandbox.filled(bound):
+            path.unlink()
         return harnesses.tools(
             harness,
             environment,
@@ -2345,18 +2357,30 @@ class _Control:
                 return None
 
         def fence(harness: harnesses.Harness, login: Any, writable: tuple[Path, ...]):
-            return sandbox.fence(harness, writable=writable, account=login)
+            scratch = writable[0] / "scratch"
+            scratch.mkdir(mode=0o700, exist_ok=True)
+            return sandbox.fence(harness, writable=writable, account=login, scratch=scratch)
 
         def tools(harness, login, directory, work, environment):
             scratch = directory / "scratch"
-            scratch.mkdir(mode=0o700, exist_ok=True)
             if directory.is_relative_to(work):
                 raise ValueError("the working folder contains the thread's own files")
             room = sandbox.fence(
-                harness, (work, scratch), account=login, private=(self.root,), agent=True
+                harness,
+                (work, scratch),
+                # A thread is its person's own, whose programs it may use.
+                (harnesses.reach(harness, login) or ((),))[0],
+                account=login,
+                private=(self.root,),
+                scratch=scratch,
+                agent=True,
             )
             if room is None:
                 raise ValueError("the sandbox changed while starting the thread")
+            if filled := sandbox.filled(room):
+                raise ValueError(
+                    f"{filled[0]} is no folder: move it for {harness.name} to work here"
+                )
             return harnesses.tools(
                 harness,
                 environment,
@@ -2683,6 +2707,7 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                 arguments.harnesses,
                 arguments.limits.quota(),
                 published,
+                await asyncio.to_thread(_unsandboxed, arguments.setups),
                 private=computer is not None,
             )
             if now != arguments.word:
@@ -2964,6 +2989,12 @@ def _checked(
             for each in added
         },
     )
+
+
+def _unsandboxed(rows: Sequence[setups.Setup]) -> dict[str, str]:
+    """Each of ``rows`` whose agents' commands have no room of their own here now, and why."""
+    said = {each.program.command: sandbox.unsandboxed(each) for each in harnesses.added()}
+    return {row.name: why for row in rows if (why := said.get(row.harness)) is not None}
 
 
 async def _listed(

@@ -262,7 +262,7 @@ def play(options: argparse.Namespace) -> int:
     if "environment" in task:
         untested.append("the task's [environment]")
     if not confined:
-        untested.append("room limits, which need the Mac sandbox or Landlock 3")
+        untested.append("room limits, which need a Mac, or Linux 6.7, or Linux 6.2 with bubblewrap")
     untested.append("a process of its own for each scenario")
     if not confined or sys.platform == "linux":
         untested.append("full network isolation")

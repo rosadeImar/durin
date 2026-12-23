@@ -10,10 +10,14 @@ login's copies (``durin.harness.logins``) and each folder of its login. A harnes
 not say what its login is, and whose person did not either, runs in none, as does every agent on a
 computer whose sandbox Durin does not make (``MADE``: a Mac's, and Linux's where its kernel takes
 Landlock, ``isolation.LANDLOCK_LEAST`` or later).
+
+Its commands run in a room of their own, without its login, where its facts say how (``room``) and
+this computer makes one: elsewhere ``unsandboxed`` says why not, and it runs all the same.
 """
 
 from __future__ import annotations
 
+import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,8 +27,30 @@ from durin.rosadelmar.pair import KEY
 from durin.session import isolation, session_program
 
 OFF, READS = "sandbox-off", "sandbox-reads"
+ON = "rosadelmar computer sandbox on"
 # The computers whose sandbox Durin makes.
 MADE = ("darwin", "linux")
+# Why a harness's commands have no sandbox of their own, as its person reads it: Durin holds none of
+# this harness's; or this computer makes none yet, and what its person pastes to have it made.
+UNHELD = "No sandbox yet, so it can't join."
+UNMADE = "Its commands do not run in a sandbox of their own yet"
+# The line stands alone, for a button to copy.
+PASTE = "To turn on its sandbox, paste this in Terminal:\n{}"
+# How a Linux gets its bubblewrap, by the program that installs what it runs. Ubuntu lets it make a
+# room only by a profile, which 25.04 and later have and 24.04 keeps beside.
+INSTALLS = {
+    "apt": "sudo apt install bubblewrap",
+    "dnf": "sudo dnf install bubblewrap",
+    "pacman": "sudo pacman -S bubblewrap",
+    "zypper": "sudo zypper install bubblewrap",
+}
+RESTRICTED = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+PROFILE = Path("/etc/apparmor.d/bwrap-userns-restrict")
+ALLOWS = (
+    "sudo apt install bubblewrap apparmor-profiles && "
+    f"sudo cp /usr/share/apparmor/extra-profiles/{PROFILE.name} {PROFILE} && "
+    f"sudo apparmor_parser -r {PROFILE}"
+)
 
 
 def on() -> bool:
@@ -60,15 +86,26 @@ def fence(
     readable: Sequence[Path] = (),
     account: logins.Account | None = None,
     private: tuple[Path, ...] = (),
+    scratch: Path | None = None,
     agent: bool = False,
 ) -> isolation.Fence | None:
     """The fence an agent of ``harness`` runs in here, on its person's login or its ``account``,
     writing ``writable`` and reading ``readable`` beside what every agent of it reaches on that
-    login; None where it runs in none."""
+    login; or, for its ``agent``'s commands, beside what serves them. None where it runs in
+    none."""
     reached = harnesses.reach(harness, account)
     if not on() or reached is None or _unmade() is not None:
         return None
     reaches, login = reached
+    room = harness.facts and harness.facts.room or {}
+    # In each folder it works in; and, for the harness, in the home its session gives it.
+    works = [path for path in writable if path != scratch]
+    lab_home = () if agent or scratch is None else (scratch.parent / "tmp/home",)
+    shut = tuple(
+        path / name.removeprefix("~/")
+        for name in room.get("empty", ())
+        for path in (lab_home if name.startswith("~/") else works)
+    )
     if agent:
         # Even an explicit read grant cannot reopen a login or an account outside the home.
         protected = (
@@ -80,7 +117,7 @@ def fence(
         roots = {path.resolve() for path in protected}
         writable = tuple(p for p in writable if isolation.apart(p, roots))
         private += protected
-        login = ()
+        reaches, login = harnesses.serves(harness), ()
     # An installation, a PATH entry or a personal grant above a run or the cache must not
     # reopen either. Only the host names paths inside them.
     roots = {path.resolve() for path in private}
@@ -92,7 +129,15 @@ def fence(
         ),
         writable=(*writable, *(p for p in login if isolation.apart(p, roots))),
         private=private,
+        scratch=scratch,
+        **{"kept" if agent else "empty": shut},
     )
+
+
+def filled(fence: isolation.Fence) -> list[Path]:
+    """What lies where ``fence`` lays a folder and is none: a file, or a link, which would lead past
+    it."""
+    return [path for path in (*fence.empty, *fence.kept) if path.is_symlink() or path.is_file()]
 
 
 def checked(
@@ -115,19 +160,43 @@ def _unmade() -> str | None:
     return None
 
 
+def unsandboxed(harness: harnesses.Harness) -> str | None:
+    """Why the commands of an agent of ``harness`` have no room of their own here, in one line, or,
+    where a line its person pastes makes one from the next turn on, that line on a second; None
+    where they have one."""
+    if harness.facts is None or harness.facts.room is None:
+        return UNHELD
+    if (unmade := _unmade()) is not None:
+        return f"{UNMADE}: {unmade}."
+    if not on():
+        return PASTE.format(ON)
+    if (why := isolation.unsandboxed()) is None:
+        return None
+    if RESTRICTED.is_file() and RESTRICTED.read_text().strip() != "0" and not PROFILE.exists():
+        return PASTE.format(ALLOWS)
+    if shutil.which("bwrap", path=isolation.BWRAP_PATH) is None:
+        for name, installs in INSTALLS.items():
+            if shutil.which(name):
+                return PASTE.format(installs)
+    return f"{UNMADE}: {why.splitlines()[0]}."
+
+
 def said(harness: harnesses.Harness) -> str:
     """What the doctor says of where an agent of ``harness`` runs here."""
     if (unmade := _unmade()) is not None:
         return f"outside any sandbox: {unmade}"
     if not on():
-        return "outside any sandbox, which is off here: `rosadelmar computer sandbox on`"
+        return f"outside any sandbox, which is off here: `{ON}`"
     if harnesses.reach(harness, harnesses.account(harness, None)) is None:
         return (
             "outside any sandbox: Durin does not know where its login is, which "
             f"`rosadelmar computer harness add {harness.word} --login PATH` says, a file or a "
             "folder ending in / for each"
         )
-    return "in the sandbox: it reads its own session and shared files of the run"
+    said = "in the sandbox: it reads its own session and shared files of the run"
+    if (why := unsandboxed(harness)) in (None, UNHELD):
+        return said
+    return why if "\n" in why else f"{said}\n{why}"
 
 
-__all__ = ["MADE", "OFF", "READS", "checked", "fence", "on", "reads", "said", "turn"]
+__all__ = ["MADE", "OFF", "READS", "checked", "fence", "on", "reads", "said", "turn", "unsandboxed"]

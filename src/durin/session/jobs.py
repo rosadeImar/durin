@@ -714,7 +714,7 @@ class Runs:
         room = self.fence() if self.fence else None
         if room:
             room = replace(room, writable=(*room.writable, objects))
-        git = ["git", "--git-dir", str(self.clone / ".git"), "hash-object", "-t", "tree"]
+        git = ["git", "-C", "/", "--git-dir", str(self.clone / ".git"), "hash-object", "-t", "tree"]
         for tree in frame["trees"]:
             made = subprocess.run(
                 fenced([*git, "-w", "--stdin"], room),
@@ -832,6 +832,7 @@ class Runs:
         }
         program, *words = frame["argv"]
         source = folder / "source"
+        stdout, stderr = frame["logs"]
         fence = None if self.fence is None else self.fence()
         if fence is not None:
             # A turn never needs the job spool. Each job sees its own inputs and helper,
@@ -840,9 +841,12 @@ class Runs:
             fence = replace(
                 fence,
                 readable=(*fence.readable, source, *filter(self._allowed, helpers)),
-                writable=(*fence.writable, folder / "tmp", folder / "output"),
+                # Its logs too: on a Mac a program asks what its own output is, by its path.
+                writable=(
+                    *fence.writable,
+                    *(folder / name for name in ("tmp", "output", stdout, stderr)),
+                ),
             )
-        stdout, stderr = frame["logs"]
         with (folder / stdout).open("wb") as out, (folder / stderr).open("wb") as err:
             process = launch_process(
                 fenced(

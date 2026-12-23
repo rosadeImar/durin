@@ -382,7 +382,9 @@ def sandboxed(arguments: argparse.Namespace) -> int:
             f"rosadelmar: this computer's sandbox: {arguments.switch}, from each agent's next turn"
         )
     for each in harnesses.added():
-        print(f"{each.word}: its agents run {sandbox.said(each)}")
+        said = sandbox.said(each)
+        # What takes a line to paste is no place they run in.
+        print(f"{each.word}: {said}" if "\n" in said else f"{each.word}: its agents run {said}")
     return 0
 
 

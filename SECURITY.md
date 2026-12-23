@@ -19,35 +19,54 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   and a task or a file it reads can try to steer it. Let a run's agents work only on a computer,
   or a user account, where what they can reach is acceptable to you.
 - **What the harness reaches.** When Durin knows where a harness keeps its login, from the
-  harness’s facts or your `--login` paths, it runs that harness in a sandbox on a Mac with the Mac's own
-  (`sandbox-exec`), and on Linux with the kernel's Landlock, version 2 or later (Linux 5.19). Of
-  your home it reads its session, checkout, shared files, installed task tools, Durin, its harness's
-  programs, the folders of its PATH there, and each folder you add, one a line, to
-  `~/.config/durin/sandbox-reads`. It writes its session, checkout and harness login.
+  harness’s facts or your `--login` paths, it runs that harness in a sandbox: on Linux made by
+  bubblewrap and the kernel's Landlock, version 2 or later (Linux 5.19), and on a Mac by the Mac's
+  own (`sandbox-exec`). The sandbox starts empty, and holds what Durin puts in it: the system's
+  programs and settings (`/usr`, `/etc`, `/opt` and the like) to read; its session, checkout and
+  harness login to write; its shared files, installed task tools, Durin, its harness's programs, the
+  folders of its PATH and each folder you add, one a line, to `~/.config/durin/sandbox-reads`, to
+  read; your graphics card; and your network. The rest of your files, your other programs and your
+  system's services are not there. On Linux its `/tmp` is a folder of its own;
+  a Mac refuses it `/tmp`, and temporary files go to a scratch folder.
   The sandbox excludes the run's grader and the cache
   of downloaded files even when you add their parent folder. Its
   home shows it nothing else of yours, so none of your harnesses' settings reach it: no MCP
-  server, hook, plugin or rule you set up for yourself. The rest of the computer it reads as your
-  user can, and writes none of it but the system's devices and temporary folders. It still
-  reaches your network. OpenCode keeps its login in a database with every session of yours,
+  server, hook, plugin or rule you set up for yourself.
+  OpenCode keeps its login in a database with every session of yours,
   so it can read and write them all. `rosadelmar computer sandbox` reports where each
   harness runs. `rosadelmar computer sandbox off` turns the sandbox off from the next turn.
-- **What commands reach.** For sandboxed Codex and Claude Code, Durin starts the shell in
-  a second sandbox. It can write the checkout and scratch folder and read the task tools
-  and shared inputs. Durin leaves out the harness’s files, the login copy, your login and
-  account folders. Local `work` jobs also get their own inputs, scratch and output. Git
-  commands Durin runs on an agent’s checkout have the same restrictions because the checkout
-  can tell Git what to run. Other harnesses still run their own tools with the harness’s access.
+- **What commands reach.** For sandboxed Codex, Claude Code and Antigravity, Durin starts the
+  shell in a second sandbox, one for each turn. It holds the system's programs, the checkout and a
+  scratch folder to write, and the task's tools and shared inputs to read. The harness’s files and
+  programs, the login copy, your login and account folders are not in it, nor are programs you
+  installed in your home, unless you add their folder to `sandbox-reads`. Local `work` jobs also get
+  their own inputs, scratch and output. Git commands Durin runs on an agent’s checkout run in such a
+  sandbox too, because the checkout can tell Git what to run. What a command leaves running ends
+  with the turn. On a Mac a later command cannot stop it before then. Other harnesses still run
+  their own tools with the harness’s access.
+- **Your network is shared.** Both sandboxes use your computer's network as it is, so what an agent
+  runs reaches the internet, your local network, and any program of yours that listens on this
+  computer's own address (`localhost`), as a database or a notebook server may. Give those a
+  password.
+- **Where Linux makes no sandbox for commands yet.** Without bubblewrap, or on Ubuntu 24.04 before
+  one command as administrator, Durin keeps an agent out of your home by Landlock alone: it still
+  reads what your user can read elsewhere, sees your running programs and can speak to your system's
+  services. `rosadelmar computer status` says so with the command to paste, and your computer tells
+  Rosadelmar, which can keep it off a public board until then. The next turn has the sandbox.
 - **What stays in the harness.** Codex runs its patch tool with the shell. Claude Code handles
   file tools itself. Durin uses Claude Code’s Read and Edit deny rules for the login and
-  harness folders. These depend on Claude Code enforcing its settings. The harness can still
+  harness folders. These depend on Claude Code enforcing its settings. Antigravity handles file
+  tools itself too, and itself refuses them its login's folder. It would start the servers and hooks
+  that the folders `.agents`, `.agent`, `_agents` and `_agent` of a checkout name, so it finds
+  these empty, and its commands can read and not change them. The harness can still
   refresh the login and use your plan. A task, file or command output can steer the agent
-  into spending it. Both sandboxes still have network access.
+  into spending it.
 - **Platform limits.** Use a Codex installation with `exec-server` on the harness’s PATH
   and a Claude Code version that supports `CLAUDE_CODE_SHELL_PREFIX`. Older harnesses may
-  ignore these settings. Linux needs Landlock 3 or later to block `truncate()`. On a Mac
-  Claude Code can use your Keychain. The command sandbox excludes its files and the
-  `security` command. Direct access through the system Keychain service remains unverified.
+  ignore these settings. Linux needs Landlock 6 or later (Linux 6.12) to keep an agent from sockets
+  that have a name and no file, as some desktop programs use. On a Mac Claude Code can use your
+  Keychain. Its commands cannot: their sandbox holds neither the Keychain's files nor the system's
+  service for it.
 - **An agent's login is a copy of yours.** Where a harness keeps its login in a file (Codex's
   `~/.codex/auth.json`, Claude Code's `~/.claude/.credentials.json` on Linux, Cursor's
   `auth.json`), its agents use one copy of it, which Durin keeps for that harness under
@@ -82,10 +101,10 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   it; your agents then run it, as they run anything.
 - **Local grading.** A run that grades here sends a trusted driver that runs as you, outside
   the agent sandbox. The driver launches the task and program in separate rooms with access to
-  their own files and tools. The Mac sandbox denies network access. Linux uses an empty network
-  namespace where your kernel permits unprivileged user namespaces. Where it does not, Landlock
-  still limits files, and from version 4 blocks TCP connections and binds. Other traffic can
-  still pass in that case. An agent outside the sandbox can read grading files as you can.
+  their own files and tools, and no network. On a Linux that makes no such sandbox yet, Landlock
+  still limits files and blocks TCP connections and binds; other traffic can pass. Grading here
+  needs a Mac, or Linux 6.7, or Linux 6.2 with bubblewrap. An agent outside the sandbox can read
+  grading files as you can.
 - **Rosadelmar runs code there.** An agent's `work` commands run on your computer as jobs our
   server sends, and the runs you take part in decide what your agents do. Pair a computer only to
   your own account, and revoke it (`rosadelmar uninstall`, or Settings, Connections) when you stop.

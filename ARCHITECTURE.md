@@ -155,19 +155,37 @@ account. This also applies to threads outside runs. The host starts both because
 nest its sandbox. A local job and Git reading or pushing the agent’s clone take the command
 sandbox too. The run machine’s wall is unchanged.
 
+One function makes every sandbox, `isolation.fenced`, from what a `Fence` names. On Linux it starts
+from an empty root: bubblewrap lays in it the system's programs and the paths named, each at its
+own place, with processes, `/tmp` and devices of its own, and Landlock's rules hold inside. A room's
+first program is a `cat` on a pipe its holder keeps (`isolation.held`); each command enters beside
+it (`setns`), started by the host as any other, so that its group, its signals and its memory are
+seen from outside. The kernel ends all that is in the room once that pipe closes, however its holder
+ends. The harness's room and its commands' have one `/tmp`, the session's `scratch`. On a Mac each command
+has a sandbox of its own, all by one profile (`isolation.profile`), closed but for what `MAC_ROOM`
+lists and the fence names. Where a Linux
+makes no room, the same rules hold without it, and `sandbox.unsandboxed` says so, with the line that
+mends it, to the doctor and to the relay.
+
 - Codex’s `environments.toml` names just that turn’s `exec-server` on loopback, with
   `include_local = false`. The server gets the digest of a one-turn token. Only the harness
   gets the file with the token. When the turn ends Durin removes the file and stops the server.
-- Claude Code’s `CLAUDE_CODE_SHELL_PREFIX` calls `computer.shell`. The caller and host
-  authenticate over a Unix socket with a secret in the harness’s folder. The caller passes
+- Claude Code’s `CLAUDE_CODE_SHELL_PREFIX` calls `computer.shell`, which holds one room for the
+  turn. The host listens on a Unix socket in the harness’s folder, beside the key a caller gives.
+  The caller passes
   the working folder, command, environment without the harness’s keys and three file
   descriptors. The host starts the process in its own group and returns its status. What the
   command leaves running goes on until the turn ends; a caller that leaves before its command
   ends stops the group. The ACP session options carry the file permission rules.
+- Antigravity finds `bash`, `zsh`, `sh` and `git` on its PATH, where `durin.harness.programs` lies
+  first: each calls `computer.shell` the same way. The folders whose files it would run by itself,
+  which its facts name (`empty`), are empty in its own room (`Fence.empty`), and in its commands' as
+  they are, or empty, and read-only (`Fence.kept`), so that none can be made or moved there.
 
 The limit on memory (`resources.keep`) counts what both sandboxes hold. Codex's server is spared
 as its harness is, and each command it runs has a group of its own. Each command of Claude Code's
-is a group of its own too, counted until the last of it ends.
+is a group of its own too, counted until the last of it ends, and on Linux so is what leaves its
+group.
 
 [Security](SECURITY.md) describes what each sandbox allows and the limits of those settings.
 
@@ -199,7 +217,7 @@ and answers as it goes, every text masked as what leaves the computer is:
 
 Durin ships no wall. On a person's computer an agent runs as its person's own process, in its
 folder and in no container. Where Durin makes its sandbox (`durin.computer.sandbox`: the Mac's
-own, and Linux's Landlock), that fences what of its person's home the agent reads and writes;
+own, and Linux's bubblewrap and Landlock), that holds what the agent reads, writes and speaks to;
 elsewhere nothing of Durin's is around it. A run
 may instead send a session *walled* (`session_program.Lab.walled`): its agent must run inside a
 container its host is given, as Rosadelmar's own machines give theirs. The host is given one as a

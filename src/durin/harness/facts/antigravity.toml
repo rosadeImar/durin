@@ -39,3 +39,11 @@ login = [
     "~/Library/Keychains/",
     "~/.gemini/antigravity-unified-session",
 ]
+
+# It starts each command by the `bash` it finds on its PATH, on a Mac `zsh`, each hook by `sh`, and `git` to see how a checkout stands
+# (1.6.3, 23 December 2026: `durin.harness.programs`). Its own file tools refuse its login's folder, by any path. It has no
+# setting against the servers and hooks that these folders of a checkout and of its home name, which it starts by itself, again
+# as they change.
+[room]
+empty = [".agents", ".agent", "_agents", "_agent", "~/.gemini/config"]
+keys = ["GEMINI_API_KEY", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS"]

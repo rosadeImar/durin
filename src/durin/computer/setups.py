@@ -217,11 +217,14 @@ def word(
     harnesses: Sequence[Mapping[str, Any]] | None = (),
     quota: Mapping[str, Mapping[str, Any]] | None = None,
     resources: Mapping[str, Any] | None = None,
+    unsandboxed: Mapping[str, str] | None = None,
     *,
     private: bool = False,
 ) -> dict[str, Any]:
     """What a computer says beside its presence, one message: each row it offers, as it says it
     (``setups``); of those, each it cannot run a lab on now, by its name, with why (``unready``);
+    of a person's computer, each whose agents' commands have no room of their own, with why
+    (``unsandboxed``, ``durin.computer.sandbox``), which are run all the same;
     whether it holds its labs in a ``room`` of ours; and, where it holds them in none, as a
     person's does, its logical CPUs and memory (``size``), which its labs share with its person and
     are told of, since no room of ours divides it among them, and what it says of each harness its
@@ -244,6 +247,11 @@ def word(
         "wire": [LABS, WIRE],
         **({"grader": True} if not room and isolation.can_grade() else {}),
         **({} if room else {"size": size(), "harnesses": list(harnesses or ())}),
+        **(
+            {}
+            if room
+            else {"unsandboxed": {n: why for n, why in (unsandboxed or {}).items() if n in names}}
+        ),
         **({"checking": True} if private and harnesses is None else {}),
         **({"sign_in": methods} if methods else {}),
         **({"quota": readings} if readings else {}),

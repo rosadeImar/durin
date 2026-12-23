@@ -108,8 +108,9 @@ def test_a_program_has_a_rooms_rights_and_no_more(repository, capsys, tools):
     status, out, _ = played(capsys, str(repository / "rosadelmar"))
     lines = {line.split(":")[0].strip(): line for line in out.splitlines()}
     assert status == 0, out
-    assert "broke on seed" in lines["examples/writes.py"]
-    assert "PermissionError" in lines["examples/writes.py"]
+    assert (
+        "broke on seed" in lines["examples/writes.py"] and "kept.txt" in lines["examples/writes.py"]
+    )
     if tools:
         assert score(lines["examples/scratch.py"]) == 0, out
     else:
@@ -380,7 +381,7 @@ def check_program(path, built):
     assert (built / 'made').read_text() == 'ready'
     try:
         (built / 'made').write_text('changed')
-    except PermissionError:
+    except OSError:
         return
     raise AssertionError("play can change a finished build")
 

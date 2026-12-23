@@ -373,7 +373,7 @@ from pathlib import Path
 for path in ({str(grader / "private")!r}, {str(login)!r}):
     try:
         Path(path).read_bytes()
-    except PermissionError:
+    except OSError:
         continue
     raise AssertionError(f"work read {{path}}")
 """

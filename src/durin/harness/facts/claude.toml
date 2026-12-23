@@ -6,6 +6,8 @@ ids = ["claude-acp"]
 command = "claude-agent-acp"
 chat = "CLAUDECODE"
 mode = "bypassPermissions"
+# Its person's own Claude Code, where older, refuses the rules a turn gives it (`minimumClaudeCodeVersion` of 0.119.2).
+least = "2.1.327"
 # Its login: the Keychain's on a Mac, which it reads and writes in a sandbox, and elsewhere its file, which its agents hold a
 # copy of (`durin.harness.logins`).
 login = ["~/Library/Keychains/", "~/.claude/.credentials.json"]
@@ -25,7 +27,7 @@ CLAUDE_SECURESTORAGE_CONFIG_DIR = ""
 BASH_DEFAULT_TIMEOUT_MS = "2147483647"
 BASH_MAX_TIMEOUT_MS = "2147483647"
 
-# The harness it runs, where this computer has it; its own copy otherwise.
+# The harness it runs, where this computer has it, new enough for it (`least`); its own copy otherwise.
 [runs]
 CLAUDE_CODE_EXECUTABLE = "claude"
 

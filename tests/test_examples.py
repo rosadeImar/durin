@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from durin import _json as json
-from durin.computer import host, quota, setups
+from durin.computer import host, quota, sandbox, setups
 from durin.rosadelmar.relay import BEAT, Computer, Relay
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/relay"
@@ -115,7 +115,8 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
         "woke": {"at": 1765101600, "slept_s": 90},
     }
     pending = setups.word([setups.Setup("codex", "codex", None)], False, None, private=True)
-    word = setups.word(rows, False, [said], readings, resources, private=True)
+    unsandboxed = dict.fromkeys(("codex", "codex/work"), sandbox.PASTE.format(sandbox.ALLOWS))
+    word = setups.word(rows, False, [said], readings, resources, unsandboxed, private=True)
     assert pending in _examples("computer/up")["word"]
     assert "resources" not in setups.word(rows, True, resources=resources)
 
@@ -222,6 +223,7 @@ def test_our_end_says_its_examples_and_reads_the_relays():
             relay.computers,
             relay.offered,
             relay.unready,
+            relay.unsandboxed,
             relay.room,
             relay.wire,
             relay.size,
@@ -232,7 +234,8 @@ def test_our_end_says_its_examples_and_reads_the_relays():
 
     came, answered, said, unknown = asyncio.run(scripted())
     computers = down["computers"][-1]
-    keys = ("computers", "setups", "unready", "room", "wire", "size", "resources", "grader")
+    keys = ("computers", "setups", "unready", "unsandboxed")
+    keys += ("room", "wire", "size", "resources", "grader")
     assert said == tuple(computers[key] for key in keys) and unknown == 0
     assert answered == down["frame"][-1]["frame"]
     for kind, example in up.items():
