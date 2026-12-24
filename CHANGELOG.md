@@ -3,6 +3,21 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.7.7
+
+- **An agent asks its run from Python as it does from its shell.** `import rmd` works in every
+  session, whatever the agent's `PYTHONPATH`, and has a function for each of the run's commands. The
+  commands themselves now ask through it, so both do the same thing.
+- **A job started in the background brings its files back in Python too.** Reading its result with
+  `rmd.result` lays them in the agent's folder before the run counts the result as read. An agent
+  that worked this way had to find them itself.
+- **Jobs an agent starts together no longer see each other's files.** Each runs over the agent's
+  folder as it stood when they were asked, and what they made comes back once all have ended, in the
+  order they were asked, or into a folder of its own for each. Before, a job that ended early could
+  change what a later one ran.
+- An agent's commands print JSON on one line when no terminal reads them, which takes less of its
+  context. In a terminal it stays indented.
+
 ## 2.7.6
 
 - **A session's record holds each tool answer once.** Claude Code's adapter says an answer three

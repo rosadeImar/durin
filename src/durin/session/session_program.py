@@ -645,7 +645,7 @@ def shell(lab: Lab, directory: Path) -> dict[str, str]:
     home and its temporary folder in the session's own ``tmp``; who it is; on a person's Linux
     computer, the shell its program runs each command in (``profile``); and, where its network
     reaches a host from its container, its proxy. A work command's job takes it as the shell has
-    it, but what is the room's own (``durin.session.lab_cli``), and puts its own interpreter
+    it, but what is the room's own (``durin.session.rmd``), and puts its own interpreter
     first."""
     python = tuple(str(path) for path in lab.python)
     fallback = () if python else (str(Path(sys.executable).parent),)
@@ -658,7 +658,14 @@ def shell(lab: Lab, directory: Path) -> dict[str, str]:
         **({} if lab.walled else {"GIT_CONFIG_GLOBAL": os.devnull}),
         **identity(),
         "PATH": ":".join(
-            (*python, *lab.path, *fallback, str(lab_cli.config(directory)), system_path(lab))
+            (
+                str(lab_cli.config(directory) / "python" / "bin"),
+                *python,
+                *lab.path,
+                *fallback,
+                str(lab_cli.config(directory)),
+                system_path(lab),
+            )
         ),
         "HOME": str(private / "home"),
         **({"SHELL": str(private / "home" / "bash")} if _first(lab) else {}),

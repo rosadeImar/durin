@@ -59,8 +59,6 @@ GROUPS: dict[int, Path] = {}
 # Those of them that are one command, a job or a line of Claude Code's shell, whose group holds
 # nothing else, and whether an agent asked for it: a grade is its run's.
 JOBS: dict[int, bool] = {}
-# The variable that tells one command of a turn from another beside it (``durin.computer.shell``).
-SHELL_ID = "RMD_SHELL_ID"
 # Each column an option of its own: a Mac's `ps` takes all that follows a first `=` as a heading.
 PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
 # What Linux reads of a process to choose which it kills as memory runs out, and the score of one it
