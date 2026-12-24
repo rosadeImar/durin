@@ -52,6 +52,15 @@ lacking = 'its agents read its login from ~/.codex/auth.json, which is not there
 [runs]
 CODEX_PATH = "codex"
 
+# For a person with no `codex` on their PATH (the desktop app alone, or none), the one its adapter came with: npm's package of
+# it for this computer's platform, whose folder moved by 2.16.1, else the script that starts that, on the adapter's Node.
+[bundled]
+codex = [
+    "node_modules/@openai/codex-*/vendor/*/bin/codex",
+    "node_modules/@openai/codex-*/vendor/*/codex/codex",
+    "node_modules/.bin/codex",
+]
+
 # Its plan's windows as Codex itself says them, with no model call: its app server, asked `account/rateLimits/read`, on a
 # folder of its own that links the copy of its login alone (`own`), so that it reads and refreshes the one its agents share
 # (`durin.computer.quota`).

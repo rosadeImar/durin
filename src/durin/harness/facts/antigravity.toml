@@ -14,6 +14,9 @@ chat = "ANTIGRAVITY_AGENT"
 # It ends a turn its provider refused as one its model answered, the error its last words, with the HTTP status where there is one
 # (1.5.32).
 fails = "⚠ agent executor error:"
+# A turn its plan's limit ended, in Google's words ("You have exhausted your capacity on this model. Your quota will reset after
+# 3h20m0s."), or by the name of the status it refuses with, or in any agent's words of a plan's.
+limited = '(?i)exhausted your (?:capacity|quota)|quota will reset|resource_exhausted|\b(?:usage|plan|weekly|daily)[ _-]?limit'
 # No mode: its own (1.5.29 offers `default`, `accept-edits`, `auto` and `plan`, and none that runs every tool unasked, which
 # 1.5.2's `yolo` did) asks before each tool, and our client grants each (`durin.harness.acp_client`).
 #

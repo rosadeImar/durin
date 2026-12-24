@@ -80,9 +80,34 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """The seconds the pairing waits before each poll, waited at once; and no browser."""
     waited: list[float] = []
     monkeypatch.setattr(pair, "time", SimpleNamespace(sleep=waited.append))
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(pair, "webbrowser", SimpleNamespace(open=lambda page: None))
     return waited
+
+
+@pytest.mark.parametrize(
+    ("platform", "variables", "opens"),
+    [
+        ("darwin", {}, True),
+        ("darwin", {"SSH_CONNECTION": "192.0.2.1 50000 192.0.2.2 22"}, False),
+        ("linux", {}, False),
+        ("linux", {"DISPLAY": ":0"}, True),
+        ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, True),
+    ],
+)
+def test_a_pairing_opens_its_page_where_its_person_sees_this_computers_screen(
+    tmp_path: Path, waits: list[float], monkeypatch: pytest.MonkeyPatch, platform, variables, opens
+) -> None:
+    """A Mac names no display, and a person who reached it over SSH sees none of its windows."""
+    opened: list[str] = []
+    monkeypatch.setattr(pair, "webbrowser", SimpleNamespace(open=opened.append))
+    monkeypatch.setattr(pair, "sys", SimpleNamespace(platform=platform))
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    with _website([(200, {"key": KEY, "name": "laptop"})]) as (site, _):
+        pair.pair("laptop", site, tmp_path / "key")
+    assert opened == ([f"{site}/computer"] if opens else [])
 
 
 def test_an_approved_pairing_writes_its_key_once_for_its_user_alone_and_prints_no_key(

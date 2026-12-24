@@ -128,7 +128,7 @@ def pair(name: str, site: str, path: Path, *, lines: bool = False) -> dict[str, 
             f"To pair this computer as {name}, open\n  {page}\nand type the code {code} there.",
             flush=True,
         )
-        if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        if _screen():
             webbrowser.open(page)
     interval = asked["interval"]
     while True:
@@ -147,6 +147,14 @@ def pair(name: str, site: str, path: Path, *, lines: bool = False) -> dict[str, 
             raise Ended(f"the code {code} expired before {name} was approved: pair it again")
         elif error != "authorization_pending":
             raise Ended(f"the website ended the pairing of {name}: {given}")
+
+
+def _screen() -> bool:
+    """Whether the pairing's person is at a graphical session of this computer: one a display names,
+    or a Mac's, which names none, unless they reached it over SSH."""
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return True
+    return sys.platform == "darwin" and not os.environ.get("SSH_CONNECTION")
 
 
 def redeem(code: str, name: str, site: str, path: Path) -> dict[str, Any] | None:

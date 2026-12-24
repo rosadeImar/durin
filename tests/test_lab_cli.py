@@ -3,8 +3,10 @@ to its session, and what a command says back once it has shown its lab a result.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -155,6 +157,142 @@ def test_work_sends_the_command_and_reason_only_to_its_session(
         assert message == "Original"
     else:
         assert message == "Work snapshot"
+
+
+BULK = [":(exclude,glob)**/data/**", ":(exclude,glob)**/datasets/**"]
+LEFT_OUT = [*BULK, ":(exclude,glob)**/.env*", ":(exclude,glob,icase)**/.git/**"]
+
+
+@pytest.fixture
+def clone(tmp_path, monkeypatch):
+    """A lab's clone that holds what a snapshot leaves out: an ignored file, the bulk of a ``data``
+    folder, a key, and a repository of its own with some of each."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    folder = tmp_path / "lab"
+    for name, words in {
+        ".gitignore": "built/\n",
+        "code.py": "code",
+        "data/held.csv": "held",
+        "smaug/data/pools.jsonl": "pools",
+        "smaug/data/large.bin": "x" * 2000,
+        "smaug/.env": "key",
+        "built/a": "a",
+        "built/b,c": "b,c",
+        "lib/.gitignore": "out\n",
+        "lib/lib.py": "lib",
+        "lib/data/x": "x",
+        "lib/out": "out",
+        "lib/gone.py": "gone",
+    }.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(words)
+    monkeypatch.chdir(folder)
+    subprocess.check_call(["git", "init", "-q", "lib"])
+    subprocess.check_call(["git", "-C", "lib", "add", "gone.py"])
+    (folder / "lib/gone.py").unlink()
+    for words in (
+        ["init", "-q"],
+        ["add", ".gitignore", "code.py", "data/held.csv"],
+        ["-c", "user.name=lab", "-c", "user.email=lab@lab", "commit", "-q", "-m", "Original"],
+    ):
+        subprocess.check_call(["git", *words])
+    return folder
+
+
+def _sent(folder: Path, *given: str, at: str | None = None) -> dict[str, str]:
+    """What a work command's job has of ``folder`` beside what Git holds of it already."""
+    staging = {"leave_out": LEFT_OUT, "over": 1024, "pointer": "{sha256} {size}"}
+    commit = lab_cli._committed(str(folder), given, staging, at)
+    listed = subprocess.check_output(["git", "ls-tree", "-rz", "--name-only", commit], text=True)
+    return {
+        name: subprocess.check_output(["git", "show", f"{commit}:{name}"], text=True)
+        for name in listed.split("\0")
+        if name and name not in (".gitignore", "code.py", "lib/.gitignore")
+    }
+
+
+def test_with_sends_what_it_names_and_the_next_command_sends_none_of_it(clone):
+    """What a snapshot leaves out as bulk crosses where --with names it, as an ignored file does, a
+    large one as its pointer, and a key never does. The next command sends the folder again as it
+    would have, a file of the bulk that Git tracks as Git has it."""
+    plain = {"data/held.csv": "held", "lib/lib.py": "lib"}
+    assert _sent(clone) == plain
+    (clone / "data/held.csv").write_text("changed")
+    pools = {"smaug/data/pools.jsonl": "pools"}
+    assert _sent(clone, "smaug/data/pools.jsonl") == {**plain, **pools}
+    (clone / "smaug/data/pools.jsonl").write_text("more")
+    assert _sent(clone) == plain
+    pools = {"smaug/data/pools.jsonl": "more"}
+    large = {"smaug/data/large.bin": f"{hashlib.sha256(b'x' * 2000).hexdigest()} 2000"}
+    changed = {**plain, "data/held.csv": "changed"}
+    assert _sent(clone, "data", "smaug") == {**changed, **pools, **large}
+    lib = {"lib/data/x": "x", "lib/out": "out"}
+    assert _sent(clone, *lib) == {**plain, **lib}
+    ignored = {"built/a": "a", "built/b,c": "b,c"}
+    whole = {**changed, **pools, **large, **lib, **ignored}
+    # The whole folder, named twice: the second finds each file staged already.
+    assert _sent(clone, ".") == _sent(clone, ".") == whole
+    assert _sent(clone) == plain
+    at = _sent(clone, "smaug/data/pools.jsonl", *lib, at="HEAD")
+    assert at == {"data/held.csv": "held", **pools, **lib}
+
+
+def test_with_takes_paths_as_every_list_flag_does_and_says_what_it_cannot_send(clone, capsys):
+    """A path that is not there is refused before anything is sent: its job would lack it and not
+    say so. One that is there and adds nothing is said."""
+    origin = str(clone.parent / "origin.git")
+    subprocess.check_call(["git", "init", "-q", "--bare", origin])
+    subprocess.check_call(["git", "remote", "add", "origin", origin])
+    tool = {**WORK, "staging": {"leave_out": LEFT_OUT, "over": 1 << 20, "pointer": ""}}
+    place = {"folder": os.getcwd(), "variables": [], "given": []}
+    for wrong, why in (
+        ("built/a,bulit/b", "--with bulit/b: there is no bulit/b in your folder"),
+        ("../elsewhere", "--with ../elsewhere is outside your folder"),
+        (",", "--with names no path"),
+    ):
+        assert lab_cli.work({"work": place}, tool, ["--with", wrong, "--", "true"]) == 1
+        assert why in capsys.readouterr().err
+    assert not subprocess.check_output(["git", "--git-dir", origin, "for-each-ref"])
+    (clone / "empty").mkdir()
+    words = ["--with", "built/a, smaug/data/pools.jsonl", "--with", "built/b,c"]
+    with session({"cores": 1}) as (configuration, heard):
+        settings = {"socket": str(configuration / "socket"), "work": place}
+        more = ["--with", "smaug/.env,empty", "--detach", "--", "true"]
+        assert lab_cli.work(settings, tool, [*words, *more]) == 0
+    said = capsys.readouterr().err
+    assert "--with smaug/.env adds no file" in said and "--with empty adds no file" in said
+    assert "built" not in said and "pools" not in said
+    commit = heard[0][0]["commit"]
+    names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", commit], text=True)
+    assert {"built/a", "built/b,c", "smaug/data/pools.jsonl"} < set(names.split("\n"))
+
+
+def test_a_verb_runs_where_its_sandbox_grants_durins_folder_and_not_the_one_that_holds_it(
+    tmp_path,
+):
+    """Python lists a folder to find a package in it, and a sandbox lists only what it grants: the
+    verb loads the package it lies in, and never another version its Python holds."""
+    holds = tmp_path / "holds"
+    shutil.copytree(
+        Path(lab_cli.__file__).parents[1],
+        holds / "durin",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    (holds / "durin/session/session_mcp.py").write_text("print('its own')\n")
+    with session() as (configuration, _):
+        holds.chmod(0o311)
+        try:
+            ran = subprocess.run(
+                [sys.executable, "-I", str(holds / "durin/session/lab_cli.py")]
+                + [str(configuration), "result", "--help"],
+                capture_output=True,
+                text=True,
+            )
+        finally:
+            holds.chmod(0o755)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.startswith("its own\nusage: result")
 
 
 @pytest.mark.parametrize(

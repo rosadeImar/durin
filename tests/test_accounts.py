@@ -143,6 +143,8 @@ for line in sys.stdin:
         print("open https://sign.in/", file=sys.stderr, flush=True)
         own = Path(os.environ["CODEX_HOME"])
         (own / "auth.json").write_text(os.environ["HOME"])
+        temporary = [os.environ.get(name, "") for name in ("TMPDIR", "TMP", "TEMP")]
+        (own / "temporary").write_text(" ".join(temporary))
         result = {}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 """
@@ -211,7 +213,8 @@ def test_signing_in_an_account_runs_within_its_fence_and_its_persons_login_does_
 ):
     """Signing in a Durin-owned account (``default`` or a named ``--account``) runs inside the
     account's own fence—allowing the account folder and blocking the person's home and Keychain—so
-    that credentials land in the account folder where its sandboxed agents reach them. Signing in
+    that credentials land in the account folder where its sandboxed agents reach them, and its
+    temporary files in a folder it may write, as a Mac's fence refuses its person's own. Signing in
     on the person's own home login (``--login`` declared) stays unfenced."""
     from durin.session import isolation
 
@@ -222,6 +225,7 @@ def test_signing_in_an_account_runs_within_its_fence_and_its_persons_login_does_
     _added("codex", CODEX, monkeypatch)
     codex = dataclasses.replace(harnesses.named_by("codex"), start=(sys.executable, str(program)))
     monkeypatch.setattr(harnesses, "named_by", lambda word: codex)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
     seen: list[isolation.Fence | None] = []
     real_fenced = isolation.fenced
 
@@ -231,14 +235,18 @@ def test_signing_in_an_account_runs_within_its_fence_and_its_persons_login_does_
 
     monkeypatch.setattr(isolation, "fenced", spied)
     work = harnesses.add_account("codex", "work")
+    wrote = work.folder / ".codex/temporary"
     harnesses.sign_in("codex", "web", "work", fence=sandbox.fence)
+    temporaries = [wrote.read_text().split(" ")]
     events: list[dict] = []
     harnesses.sign_in_headless("codex", "web", "work", emit=events.append, fence=sandbox.fence)
+    temporaries.append(wrote.read_text().split(" "))
     assert events[-1] == {"event": "signed_in"}
     assert len(seen) == 2
-    for fence in seen:
+    for fence, (temporary, *same) in zip(seen, temporaries, strict=True):
         assert fence is not None
         assert work.folder in fence.writable
+        assert Path(temporary) in fence.writable and same == [temporary] * 2
         assert person / "Library/Keychains" not in fence.writable
     # A harness whose person declared --login signs into their home unfenced.
     declared = dataclasses.replace(codex, login=(str(person / ".codex/auth.json"),))
@@ -248,14 +256,10 @@ def test_signing_in_an_account_runs_within_its_fence_and_its_persons_login_does_
     assert seen == [None]
 
 
-def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from_its_thread(
-    tmp_path, monkeypatch
-):
-    """A turn that failed in words its host's failover takes (a plan's limit, where another account
-    can run it) goes on at once, with no rest and none of its person's hands, on the session the
-    failover gives, from its thread, told to go on: its next turn's home shows that account's
-    folder, and its thread is the one its first turn began. Its failover is asked first, of a
-    429 too, which is otherwise asked again on the same login after a pause."""
+def _refused_once(tmp_path, monkeypatch, failover=None):
+    """A lab on the harness ``mine``, whose model refuses its first turn with a 429, as a plan at
+    its limit does and one asked too often, and answers its next: how it ended, what its model
+    answered, why it rested each time, its session's folder and its harness's other account."""
     program = scripted_harness.install(tmp_path / "scripted")
     monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
@@ -275,7 +279,6 @@ def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from
     asked: list[int] = []
 
     def script(request, turn):
-        # Its first turn's model refuses it, as a plan at its limit does; its next answers.
         asked.append(turn)
         return 429 if len(asked) == 1 else [messages.text("Rested.")]
 
@@ -296,12 +299,7 @@ def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from
             one_launch=True,
             retry=session_program.Message("retry", (("words", "Go on."),)),
         )
-        failed: list[str] = []
         woken: list[str | None] = []
-
-        def failover(now, words):
-            failed.append(words)
-            return dataclasses.replace(now, account="other") if len(failed) == 1 else None
 
         async def wake(why):
             woken.append(why)
@@ -309,18 +307,48 @@ def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from
 
         session_program.write_texts(session)
         ended = asyncio.run(session_program.turns(session, wake=wake, failover=failover))
-    record = session_program.record(session, ended)
+    return session_program.record(session, ended), server.requests, woken, directory, other
+
+
+def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from_its_thread(
+    tmp_path, monkeypatch
+):
+    """A turn that failed in words its host's failover takes (a plan's limit, where another account
+    can run it) goes on at once, with no rest and none of its person's hands, on the session the
+    failover gives, from its thread, told to go on: its next turn's home shows that account's
+    folder, and its thread is the one its first turn began. Its failover is asked first, of a
+    429 too, which is otherwise asked again on the same login after a pause."""
+    failed: list[str] = []
+
+    def failover(now, words):
+        failed.append(words)
+        return dataclasses.replace(now, account="other") if len(failed) == 1 else None
+
+    record, requests, woken, directory, other = _refused_once(tmp_path, monkeypatch, failover)
     assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
     assert len(failed) == 1 and "429" in failed[0]
     assert woken == [None]
     # The one request its model answered holds its thread: what its first turn was sent, then
     # what it was told to go on with.
-    (answered,) = server.requests
+    (answered,) = requests
     assert [each["content"] for each in answered["messages"]] == ["Improve the program.", "Go on."]
     shown = directory / "tmp/home/.mine"
     assert shown.readlink() == other.folder / ".mine"
     assert (shown / "auth.json").read_text() == "other"
     assert len(adapter.at(directory).rollouts(directory)) == 1
+
+
+@pytest.mark.parametrize("limit", [True, False], ids=["its plan's limit", "a burst"])
+def test_a_429_that_is_a_plans_limit_rests_its_lab_and_any_other_is_asked_again(
+    tmp_path, monkeypatch, limit
+):
+    """A plan at its limit refuses until it resets, hours on: its lab rests on its words, by which
+    our end wakes it then, and does not ask every few minutes meanwhile."""
+    monkeypatch.setattr(harnesses, "LIMITED", "HTTP 429" if limit else "usage limit")
+    _, requests, woken, directory, _ = _refused_once(tmp_path, monkeypatch, lambda *_: None)
+    assert [why is not None for why in woken] == [limit]
+    assert len(requests) == (0 if limit else 1)
+    assert (directory / "lab-retries.jsonl").exists() is not limit
 
 
 ROWS = (

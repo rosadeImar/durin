@@ -367,6 +367,111 @@ def test_antigravity_room_contract_sets_sandbox_add_dir_and_isolated_settings(
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("name", [None, "work"])
+def test_a_token_a_sandboxed_antigravity_renews_is_there_for_its_every_other_start(
+    tmp_path, monkeypatch, name
+):
+    """Antigravity renews its token each hour by a rename, which puts a file in place of the link
+    its session's folder holds. At the turn's end it is where its login is, for the next turn,
+    another agent, the doctor and the quota, unless one of them renewed it since; what a host that
+    was killed left goes back as the next turn starts. A folder that was led elsewhere by a link
+    is not touched, since the harness writes it from its sandbox and the host is in none."""
+    person, session = tmp_path / "person", tmp_path / "session"
+    place, token = ".gemini/antigravity-cli", "antigravity-oauth-token"
+    monkeypatch.setenv("HOME", str(person))
+    harness = harnesses.Harness(
+        "antigravity", "Antigravity ACP Server", "1.6.3", "antigravity-acp", ("/bin/agy", "acp"), ""
+    )
+    account = None if name is None else logins.Account(name, tmp_path / "account")
+    login = person if account is None else account.folder
+    (login / place).mkdir(parents=True)
+    (login / place / token).write_text("first")
+    (login / place / "settings.json").write_text("{}")
+    logins.keep("antigravity", harnesses.login(harness))
+    source = (logins.folder("antigravity") if account is None else account.folder) / place
+    work, home = session / "lab", session / "tmp/home"
+    for folder in (work, home, session / "scratch"):
+        folder.mkdir(parents=True)
+    harnesses.home(home, None, harness, account)
+    room = isolation.Fence(person, (), (work,), scratch=session / "scratch")
+    ours = home / place
+
+    def renewed(file: str, words: str, at: int) -> None:
+        (ours / "new").write_text(words)
+        os.utime(ours / "new", (at, at))
+        os.replace(ours / "new", ours / file)
+
+    def turn(during):
+        async def run():
+            env = {"PATH": os.defpath, "HOME": str(home)}
+            given = {"PATH": os.defpath}
+            async with harnesses.tools(
+                harness, env, work, session, room, given, shell.prefix, account
+            ):
+                during()
+
+        asyncio.run(run())
+
+    for each in (login, source.parents[1]):
+        os.utime(each / place / token, (1000, 1000))
+
+    def first():
+        assert (ours / token).read_text() == "first" and (ours / token).is_symlink()
+        renewed(token, "second", 2000)
+        renewed("acp-auth-state.json", "signed in", 2000)
+        renewed("history", "its own", 2000)
+
+    turn(first)
+    assert (source / token).read_text() == "second"
+    assert (source / "acp-auth-state.json").read_text() == "signed in"
+    assert (ours / token).readlink() == source / token
+    assert not (source / "history").exists() and (source / "settings.json").read_text() == "{}"
+    if account is None:
+        logins.keep("antigravity", harnesses.login(harness))
+        assert (person / place / token).read_text() == "second"
+
+    # Another agent renewed it while this one's turn ran on an older one.
+    def outrun():
+        renewed(token, "older", 3000)
+        (source / token).write_text("newest")
+        os.utime(source / token, (4000, 4000))
+
+    turn(outrun)
+    assert (source / token).read_text() == (ours / token).read_text() == "newest"
+    renewed(token, "left", 5000)
+    turn(lambda: None)
+    assert (source / token).read_text() == (ours / token).read_text() == "left"
+    papers = person / "papers"
+    papers.mkdir()
+    (papers / token).write_text("mine")
+
+    def led_away():
+        shutil.rmtree(ours)
+        ours.symlink_to(papers)
+
+    turn(led_away)
+    assert not (papers / token).is_symlink() and (source / token).read_text() == "left"
+
+
+def test_each_command_of_a_turn_has_an_id_of_its_own_unless_it_was_given_one(tmp_path):
+    """An agent's calls run side by side, and a reader tells their commands apart by it."""
+
+    async def said(caller, environment):
+        command = (*caller.argv, "/bin/sh", "-c", f'echo "${isolation.SHELL_ID}"')
+        process = await asyncio.create_subprocess_exec(*command, env=environment, stdout=-1)
+        out, _ = await asyncio.wait_for(process.communicate(), 15)
+        return out.decode().strip()
+
+    async def run():
+        given = {"PATH": os.defpath}
+        async with shell.prefix(tmp_path, None, given, ()) as caller:
+            named = {**given, isolation.SHELL_ID: "mine"}
+            return await asyncio.gather(*(said(caller, each) for each in (given, given, named)))
+
+    one, other, named = asyncio.run(run())
+    assert one and other and one != other and named == "mine"
+
+
 def test_room_shell_path_keeps_permitted_harness_path_entries_last_and_excludes_unpermitted(
     tmp_path, monkeypatch
 ):

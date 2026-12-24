@@ -295,18 +295,26 @@ REASONS = {
 }
 
 
+def _passed() -> float:
+    """A clock that runs on while this computer sleeps, as a laptop does with its lid closed and
+    ``time.monotonic`` does not: Linux's since it started, else the time of day."""
+    since_boot = getattr(time, "CLOCK_BOOTTIME", None)
+    return time.time() if since_boot is None else time.clock_gettime(since_boot)
+
+
 class _Clock:
-    """A session's clock on the computer: the seconds left our end last said, counted down."""
+    """A session's clock on the computer: the seconds left our end last said, counted down, the
+    computer awake or asleep (``_passed``)."""
 
     def __init__(self, remaining: float) -> None:
         self.update(remaining)
 
     def update(self, remaining: float) -> None:
-        self._end = time.monotonic() + remaining
+        self._end = _passed() + remaining
 
     @property
     def remaining(self) -> float:
-        return max(0.0, self._end - time.monotonic())
+        return max(0.0, self._end - _passed())
 
     def check(self) -> None:
         if self.remaining <= 0:
@@ -2872,52 +2880,62 @@ async def _listing(arguments: argparse.Namespace, publish: asyncio.Event | None 
     once (``harnesses.check``), as the host starts, as soon as one is added, renewed or removed, and
     every ``LISTING_SECONDS``: each session it opens from then on is served on them, and its list
     loop says them as they change. Wake that loop after a check so its report can go at once.
-    Retry failed logins alone between full checks."""
+    Retry failed logins alone between full checks, and so what this computer could not look at
+    (``OSError``), said once as it changes: nothing starts this task again."""
     held: dict[Path, int] = {}
     full, retry = 0.0, float("inf")
     delay = UNREADY_RETRY_SECONDS
     checked: dict[tuple[str, str | None], harnesses.Checked] = {}
     relist: asyncio.Event | None = getattr(arguments, "relist", None)
+    said = None
     while True:
-        now = _registrations()
-        asked = relist is not None and relist.is_set()
-        at = time.monotonic()
-        changed = asked or now != held
-        if changed or at >= min(full, retry):
-            if changed:
-                delay = UNREADY_RETRY_SECONDS
-                if relist is not None:
-                    relist.clear()
-            if at >= full or (asked and now == held):
-                checked.clear()
-                full = at + LISTING_SECONDS
-            else:
-                # An add or removal should not wait for unrelated programs to start again.
-                dirty = {path.parent.name for path, _ in now.items() ^ held.items()}
-                checked = {
-                    key: result
-                    for key, result in checked.items()
-                    if key[0] not in dirty and (at < retry or result.why is None)
-                }
-            held = now
-            try:
-                report = await isolation.run_unpooled(_checked, checked)
-            except (harnesses.Refused, FileNotFoundError):
-                if held == _registrations():
-                    raise
-                continue  # Removed while starting a check.
-            if held != _registrations():
-                continue  # Never publish a login that changed while a check was running.
-            arguments.setups, arguments.harnesses = report
-            if any(result.why is not None for result in checked.values()):
-                retry = time.monotonic() + delay
-                delay = min(delay * 2, LISTING_SECONDS)
-            else:
-                retry, delay = float("inf"), UNREADY_RETRY_SECONDS
-            if getattr(arguments, "limits", None) is not None:
-                arguments.limits.rows = arguments.setups
-            if publish is not None:
-                publish.set()
+        try:
+            now = _registrations()
+            asked = relist is not None and relist.is_set()
+            at = time.monotonic()
+            changed = asked or now != held
+            if changed or at >= min(full, retry):
+                if changed:
+                    delay = UNREADY_RETRY_SECONDS
+                    if relist is not None:
+                        relist.clear()
+                if at >= full or (asked and now == held):
+                    checked.clear()
+                    full = at + LISTING_SECONDS
+                else:
+                    # An add or removal should not wait for unrelated programs to start again.
+                    dirty = {path.parent.name for path, _ in now.items() ^ held.items()}
+                    checked = {
+                        key: result
+                        for key, result in checked.items()
+                        if key[0] not in dirty and (at < retry or result.why is None)
+                    }
+                held = now
+                try:
+                    report = await isolation.run_unpooled(_checked, checked)
+                except (harnesses.Refused, FileNotFoundError):
+                    if held == _registrations():
+                        raise
+                    continue  # Removed while starting a check.
+                if held != _registrations():
+                    continue  # Never publish a login that changed while a check was running.
+                arguments.setups, arguments.harnesses = report
+                if any(result.why is not None for result in checked.values()):
+                    retry = time.monotonic() + delay
+                    delay = min(delay * 2, LISTING_SECONDS)
+                else:
+                    retry, delay = float("inf"), UNREADY_RETRY_SECONDS
+                if getattr(arguments, "limits", None) is not None:
+                    arguments.limits.rows = arguments.setups
+                if publish is not None:
+                    publish.set()
+                said = None
+        except OSError as error:
+            retry = time.monotonic() + delay
+            delay = min(delay * 2, LISTING_SECONDS)
+            if str(error) != said:
+                said = str(error)
+                print(f"durin: its harnesses are not checked: {said}", file=sys.stderr, flush=True)
         if relist is None:
             await asyncio.sleep(HARNESS_SECONDS)
         else:
