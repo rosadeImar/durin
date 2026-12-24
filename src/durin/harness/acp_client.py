@@ -262,6 +262,9 @@ _WRITE_TOOL_WORDS = (
 )
 _GLOB_KEYS = frozenset({"pattern", "glob", "include"})
 _GLOB_META = re.compile(r"[*?\[\{]")
+# The kinds of ACP's calls that change no file, whatever words their input holds.
+_READING = ("read", "search", "think", "fetch")
+_SCHEME = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*)://")
 
 
 def _resolved(path: Path) -> Path:
@@ -283,9 +286,17 @@ def _both(raw: str | Path) -> tuple[Path, ...]:
 
 
 def _strip_uri(value: str) -> str:
-    if value.startswith("file://"):
-        return unquote(value.removeprefix("file://"))
+    scheme = _SCHEME.match(value)
+    if scheme is not None and scheme[1].lower() == "file":
+        return unquote(value[scheme.end() :])
     return value
+
+
+def _elsewhere(key: str, value: str) -> bool:
+    """Whether ``value`` is a ``uri`` of no file here (``https://...``). Under any other key it is
+    still checked as a path: a tool that opens one opens ``x://../..`` through a folder ``x:``."""
+    scheme = _SCHEME.match(value) if key == "uri" else None
+    return scheme is not None and scheme[1].lower() != "file"
 
 
 def _glob_prefix(pattern: str) -> str | None:
@@ -319,7 +330,9 @@ def _looks_like_write(name: str, raw: Any, content: Any) -> bool:
     return False
 
 
-def _collect_paths(value: Any, *, execute_only: bool, found: list[str]) -> None:
+def _collect_paths(
+    value: Any, *, execute_only: bool, globs: frozenset[str], found: list[str]
+) -> None:
     if not isinstance(value, Mapping):
         return
     for key, item in value.items():
@@ -329,8 +342,9 @@ def _collect_paths(value: Any, *, execute_only: bool, found: list[str]) -> None:
                 found.append(_strip_uri(item))
             continue
         if lowered in _PATH_KEYS and isinstance(item, str) and item.strip():
-            found.append(_strip_uri(item))
-        elif lowered in _GLOB_KEYS and isinstance(item, str):
+            if not _elsewhere(lowered, item):
+                found.append(_strip_uri(item))
+        elif lowered in globs and isinstance(item, str):
             if prefix := _glob_prefix(item):
                 found.append(prefix)
         elif lowered in _PATH_LIST_KEYS and isinstance(item, list):
@@ -338,13 +352,15 @@ def _collect_paths(value: Any, *, execute_only: bool, found: list[str]) -> None:
                 if isinstance(entry, str) and entry.strip():
                     found.append(_strip_uri(entry))
                 elif isinstance(entry, Mapping):
-                    _collect_paths(entry, execute_only=False, found=found)
+                    _collect_paths(entry, execute_only=False, globs=globs, found=found)
         elif isinstance(item, Mapping):
-            _collect_paths(item, execute_only=False, found=found)
+            _collect_paths(item, execute_only=False, globs=globs, found=found)
 
 
-def _target_paths(call: Mapping[str, Any], *, is_execute: bool) -> list[str]:
+def _target_paths(call: Mapping[str, Any], name: str, *, is_execute: bool) -> list[str]:
     found: list[str] = []
+    # What a grep looks for is words of files, such as `/api/v1`, and no path.
+    globs = _GLOB_KEYS - {"pattern"} if "grep" in name else _GLOB_KEYS
     for location in call.get("locations") or ():
         if isinstance(location, Mapping) and isinstance(location.get("path"), str):
             if location["path"].strip():
@@ -355,7 +371,7 @@ def _target_paths(call: Mapping[str, Any], *, is_execute: bool) -> list[str]:
                 found.append(_strip_uri(block["path"]))
     raw = call.get("rawInput")
     if isinstance(raw, Mapping):
-        _collect_paths(raw, execute_only=is_execute, found=found)
+        _collect_paths(raw, execute_only=is_execute, globs=globs, found=found)
     return found
 
 
@@ -414,9 +430,11 @@ class _Fence:
         name = str(call.get("name") or "").lower()
         is_execute = kind == "execute"
         is_write = kind in ("edit", "delete", "move") or (
-            not is_execute and _looks_like_write(name, call.get("rawInput"), call.get("content"))
+            not is_execute
+            and kind not in _READING
+            and _looks_like_write(name, call.get("rawInput"), call.get("content"))
         )
-        targets = _target_paths(call, is_execute=is_execute)
+        targets = _target_paths(call, name, is_execute=is_execute)
         if not targets and kind in ("read", "search", "edit", "delete", "move"):
             targets = [str(self.cwd)]
         return all(self.path_allowed(target, write=is_write) for target in targets)

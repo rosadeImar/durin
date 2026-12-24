@@ -305,6 +305,47 @@ def test_terminal_edits_wake_the_open_connection_without_restarting_other_progra
     ]
 
 
+def test_a_disk_that_fails_for_a_while_ends_no_watch_of_the_harnesses(monkeypatch, capsys):
+    """Nothing starts the watch again, so a folder swept or a disk that refuses for a moment is
+    tried again, each time later, and said once; what was checked before it stays checked."""
+    one, two = (harnesses.Harness(word, word, None, None, ("/x",), "") for word in ("one", "two"))
+    monkeypatch.setattr(harnesses, "added", lambda: [one, two])
+    now, calls = 0, []
+    args = SimpleNamespace(setups=())
+
+    def check(each, name):
+        calls.append((now, each.word))
+        if each is two and now < 90:
+            raise FileNotFoundError("no temporary folder") if now else PermissionError("no home")
+        return harnesses.Checked(None, "Agent")
+
+    def registrations():
+        if now == 2:
+            raise PermissionError("no home")
+        return {}
+
+    async def tick(seconds):
+        nonlocal now
+        if args.setups:
+            raise asyncio.CancelledError
+        now += seconds
+
+    monkeypatch.setattr(host.sandbox, "checked", check)
+    monkeypatch.setattr(host, "_registrations", registrations)
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(asyncio, "sleep", tick)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(host._listing(args))
+    assert calls[:2] == [(0, "one"), (0, "two")] and {word for _, word in calls[2:]} == {"two"}
+    waits = [later - before for (before, _), (later, _) in zip(calls[1:], calls[2:])]
+    assert waits == sorted(waits) and waits[0] >= 30
+    assert [row.name for row in args.setups] == ["one", "two"]
+    assert [line.rpartition(": ")[2] for line in capsys.readouterr().err.splitlines()] == [
+        "no home",
+        "no temporary folder",
+    ]
+
+
 def test_only_a_failed_login_is_retried_until_it_recovers(monkeypatch, tmp_path):
     harness = harnesses.Harness("hermes", "hermes", None, None, ("/bin/hermes", "acp"), "")
     monkeypatch.setattr(harnesses, "ROOT", tmp_path)

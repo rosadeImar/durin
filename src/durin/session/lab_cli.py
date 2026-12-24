@@ -34,7 +34,8 @@ SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a j
 the lab's folder as Git stages it, which the tool commits and pushes (``_committed``): every file
 Git tracks or neither tracks nor ignores, each ``--with``, the one way an ignored file crosses, and
 a repository of its own in the folder as its files, less what the verb's listing says a hand-over
-leaves out; a file over the listing's line as the pointer that names its bytes. The tool stages into
+leaves out, whose bulk alone (``_BULK``) crosses where ``--with`` names it; a file over the
+listing's line as the pointer that names its bytes. The tool stages into
 an index of its own, kept in the clone's Git folder (``STAGED``), so that Git rereads only what
 changed since the last command, and one command of the lab at a time stages there, under a lock
 beside it; it commits on ``HEAD``, moving no branch, and pushes the commit to ``refs/work/COMMIT``,
@@ -68,6 +69,7 @@ made, by the line it wrote. It uses the standard library and Durin's JSON (``dur
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -169,7 +171,7 @@ def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
     so a caller that serves the socket's calls in its own loop runs it in a thread."""
     # Imported here: run as a file, this tool has its package on its path only once it starts.
     from durin import _json as json
-    from durin.session import session_mcp, session_program
+    from durin.session import isolation, session_mcp, session_program
 
     # A login shell, whose system's profile sets a PATH of its own, reads the lab's from its home.
     session_program.profile(lab, directory)
@@ -188,6 +190,7 @@ def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
                     {
                         *session_program.shell(lab, directory),
                         *session_program.proxy_environment(),
+                        *(() if lab.walled else (isolation.SHELL_ID,)),
                     }
                     - own
                 ),
@@ -400,6 +403,11 @@ def _replied(settings: Mapping[str, Any], verb: str, reply: Mapping[str, Any]) -
 
 # The usage of the work verb, which the tool builds itself rather than from its schema.
 WORK_USAGE = "work [--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND"
+# What a snapshot of the folder leaves out as bulk alone (the listing's ``leave_out``), and so not
+# where --with names it. The rest it leaves out holds keys, logins and caches, which never cross.
+_BULK = ("data", "datasets")
+# Why a path that is there may add no file to its job.
+_NONE = "it is empty, in a submodule, or what work never sends (a key, a login, a cache, .git)"
 _SIZES = {"": 1, "K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40}
 
 
@@ -457,8 +465,9 @@ def _work_parser(tool: Mapping[str, Any]):
         action="append",
         default=[],
         metavar="PATH",
-        help="A path its job has as it stands here whatever Git says of it: an ignored file "
-        "crosses only so. Given once for each path.",
+        help="A path its job has as it stands here whatever Git says of it: an ignored file, or "
+        "one in a data or datasets folder, crosses only so. Given once for each path, or as paths "
+        "separated by commas.",
     )
     command.add_argument(
         "--detach",
@@ -487,7 +496,12 @@ def _names(listed: bytes) -> list[str]:
 
 
 def _under(name: str, paths: Iterable[str]) -> bool:
-    return any(name == each or name.startswith(f"{each}/") for each in paths)
+    """Whether ``name`` is one of ``paths`` or lies in one, ``.`` the whole folder."""
+    return any(each in (".", name) or name.startswith(f"{each}/") for each in paths)
+
+
+def _literal(names: Iterable[str]) -> list[str]:
+    return [f":(literal){name}" for name in names]
 
 
 def _committed(
@@ -535,12 +549,16 @@ def _staged(
         index, head = os.path.join(kept, "index-at"), at
         _git(folder, "read-tree", at, index=index)
     leave_out = list(staging["leave_out"])
+    # A --with path crosses with the bulk a snapshot leaves out, and with nothing else it does.
+    bulk = {f":(exclude,glob)**/{name}/**": f":(glob)**/{name}/**" for name in _BULK}
+    never = [spec for spec in leave_out if spec not in bulk]
 
-    def listed(*paths: str, ignored: bool = False) -> list[str]:
+    def listed(*paths: str, out: Sequence[str], ignored: bool = False) -> list[str]:
         """What changed under ``paths`` since the index recorded it, and what it does not hold, an
-        ignored file only when asked; a repository of its own as one name ending in a slash."""
+        ignored file only when asked, less what ``out`` leaves out; a repository of its own as one
+        name ending in a slash."""
         standard = () if ignored else ("--exclude-standard",)
-        words = ("ls-files", "-z", "-m", "-o", *standard, "--", *paths, *leave_out)
+        words = ("ls-files", "-z", "-m", "-o", *standard, "--", *paths, *out)
         return _names(_git(folder, *words, index=index))
 
     def staged(*words: str, specs: Iterable[str]) -> None:
@@ -549,7 +567,7 @@ def _staged(
         _git(folder, *words, data=listing, index=index)
 
     # The folder as it stands, but under --at, where only the --with paths are its.
-    changed = listed(".") if at is None else []
+    changed = listed(".", out=leave_out) if at is None else []
     # An ignored file an earlier --with sent is in the index, a large one as its pointer, so Git
     # lists it as changed once its bytes are not the index's. It leaves the index here, before
     # --with's paths are listed, which stages it again below if it is still there: named among
@@ -562,29 +580,37 @@ def _staged(
         kept_ignored -= set(_names(_git(folder, "ls-tree", "-r", "-z", "--name-only", head)))
     again = [name for name in changed if name in kept_ignored]
     if again:
-        staged("rm", "--cached", "-f", "-q", specs=[f":(literal){name}" for name in again])
+        staged("rm", "--cached", "-f", "-q", specs=_literal(again))
         changed = [name for name in changed if name not in kept_ignored]
-    named = listed(*given, ignored=True) if given else []
+    named = listed(*_literal(given), out=never, ignored=True) if given else []
     # A repository of its own in the folder is one entry to Git, which takes none of its files: the
     # tool stages them itself, each time, as that repository lists them.
     nested = sorted({name[:-1] for name in (*changed, *named) if name.endswith("/")})
-    inside = [
-        f"{each}/{name}"
-        for each in nested
-        for name in _names(
-            _git(
-                os.path.join(folder, each),
-                "ls-files",
-                "-z",
-                "-c",
-                "-o",
-                "--exclude-standard",
-                "--",
-                ".",
-                *leave_out,
-            )
+    inside = []
+
+    def list_inside(each: str, *specs: str) -> None:
+        names = _names(_git(os.path.join(folder, each), "ls-files", "-z", "-c", "-o", *specs))
+        inside.extend(f"{each}/{name}" for name in names)
+
+    for each in nested:
+        list_inside(each, "--exclude-standard", "--", ".", *leave_out)
+        if any(_under(each, [path]) for path in given):
+            list_inside(each, "--", ".", *never)
+    for path in given:
+        # Of a path in such a repository Git says nothing from the folder, whose commit holds a
+        # submodule as one entry and none of its files.
+        above = next(
+            (
+                str(each)
+                for each in PurePosixPath(path).parents[:-1]
+                if os.path.lexists(os.path.join(folder, each, ".git"))
+            ),
+            None,
         )
-    ]
+        if above is not None and not _git(
+            folder, "ls-files", "-s", "--", *_literal([above]), index=index
+        ).startswith(b"160000 "):
+            list_inside(above, "--", *_literal([os.path.relpath(path, above)]), *never)
     large = {}
     for name in dict.fromkeys((*changed, *named, *inside)):
         try:
@@ -606,21 +632,26 @@ def _staged(
     # A --with path crosses whatever Git says of it: its files as they changed, each by its name.
     forced = [name for name in named if not name.endswith("/") and name not in large]
     if forced:
-        staged("add", "-A", "-f", specs=[f":(literal){name}" for name in forced])
-    # An ignored file an earlier command sent with --with goes only with --with.
-    ignored = _names(_git(folder, "ls-files", "-z", "-c", "-i", "--exclude-standard", index=index))
-    if ignored:
-        tracked = _git(folder, "ls-tree", "-r", "-z", "--name-only", head) if head else b""
-        held = set(_names(tracked))
-        stale = [name for name in ignored if name not in held and not _under(name, given)]
-        if stale:
-            staged("rm", "--cached", "-f", "-q", specs=[f":(literal){name}" for name in stale])
+        staged("add", "-A", "-f", specs=_literal(forced))
+    # What an earlier command sent with --with goes only with --with: an ignored file leaves the
+    # index, and one of the bulk is there as HEAD has it, if it does.
+    stale = _names(_git(folder, "ls-files", "-z", "-c", "-i", "--exclude-standard", index=index))
+    if stale and head:
+        held = set(_names(_git(folder, "ls-tree", "-r", "-z", "--name-only", head)))
+        stale = [name for name in stale if name not in held]
+    if left := [bulk[spec] for spec in leave_out if spec in bulk]:
+        words = (
+            ("diff-index", "--cached", "--name-only", "-z", head) if head else ("ls-files", "-z")
+        )
+        stale += _names(_git(folder, *words, "--", *left, index=index))
+    if stale := [name for name in dict.fromkeys(stale) if not _under(name, given)]:
+        out = ("reset", "-q", head) if head else ("rm", "--cached", "-f", "-q")
+        staged(*out, specs=_literal(stale))
     if nested:
-        specs = [f":(literal){each}" for each in nested]
-        staged("rm", "--cached", "-f", "-r", "-q", "--ignore-unmatch", specs=specs)
-        small = "".join(f"{name}\0" for name in inside if name not in large).encode()
-        if small:
-            _git(folder, "update-index", "--add", "-z", "--stdin", data=small, index=index)
+        staged("rm", "--cached", "-f", "-r", "-q", "--ignore-unmatch", specs=_literal(nested))
+    if small := "".join(f"{name}\0" for name in inside if name not in large).encode():
+        words = ("update-index", "--add", "--remove", "-z", "--stdin")  # Git lists a file now gone
+        _git(folder, *words, data=small, index=index)
     memory = os.path.join(kept, "large.json")
     try:
         with open(memory, encoding="utf-8") as stream:
@@ -715,11 +746,19 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         return 1
     try:
         with_ = []
-        for path in asked.with_:
-            relative = os.path.relpath(os.path.join(here, path), folder)
-            if relative == ".." or relative.startswith("../"):
-                raise ValueError(f"--with {path} is outside your folder")
-            with_.append(relative)
+        for word in asked.with_:
+            # One path whose name holds a comma is still one.
+            whole = word.strip() and os.path.lexists(os.path.join(here, word))
+            paths = [word] if whole else _items(word)
+            if not paths:
+                raise ValueError("--with names no path")
+            for path in paths:
+                relative = os.path.relpath(os.path.join(here, path), folder)
+                if relative == ".." or relative.startswith("../"):
+                    raise ValueError(f"--with {path} is outside your folder")
+                if not os.path.lexists(os.path.join(folder, relative)):
+                    raise ValueError(f"--with {path}: there is no {relative} in your folder")
+                with_.append(relative)
         if asked.at is None:
             commit = _committed(folder, with_, tool["staging"])
         else:
@@ -732,6 +771,9 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
             commit = _committed(folder, with_, tool["staging"], base) if with_ else base
         # A commit the run's store holds already moves nothing.
         _git(folder, "push", "-q", "origin", f"{commit}:refs/work/{commit}")
+        for path in with_:
+            if not _git(folder, "ls-tree", "--name-only", commit, "--", *_literal([path])):
+                print(f"work: --with {path} adds no file: {_NONE}", file=sys.stderr)
         for said in _outside(folder, commit):
             print(f"work: {said}", file=sys.stderr)
     except subprocess.CalledProcessError as error:
@@ -838,6 +880,10 @@ def _quiet_stderr() -> None:
         pass
     finally:
         os.close(devnull)
+    try:
+        sys.stderr.flush()
+    except OSError:
+        pass
 
 
 def _pipe_fd(stream) -> int | None:
@@ -874,18 +920,27 @@ class _Reader:
     def _wait_readable(self, stderr_fd: int) -> None:
         conn_fd = self._connection.fileno()
         if hasattr(select, "kqueue"):
-            with select.kqueue() as kq:
-                changes: list[Any] | None = [
-                    select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD),
-                    select.kevent(
-                        stderr_fd,
-                        select.KQ_FILTER_WRITE,
-                        select.KQ_EV_ADD | select.KQ_EV_CLEAR,
-                    ),
-                ]
+            kq = select.kqueue()
+            try:
+                kq.control(
+                    [
+                        select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD),
+                        select.kevent(
+                            stderr_fd,
+                            select.KQ_FILTER_WRITE,
+                            select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                        ),
+                    ],
+                    0,
+                    0,
+                )
                 while True:
-                    events = kq.control(changes, 2)
-                    changes = None
+                    if self.detached():
+                        raise _Interrupted(1)
+                    try:
+                        events = kq.control(None, 2)
+                    except InterruptedError:
+                        continue
                     if (
                         any(
                             ev.ident == stderr_fd
@@ -897,6 +952,8 @@ class _Reader:
                         raise _Interrupted(1)
                     if any(ev.ident == conn_fd for ev in events):
                         return
+            finally:
+                kq.close()
         watcher = select.poll()
         watcher.register(conn_fd, select.POLLIN)
         watcher.register(stderr_fd, 0)
@@ -970,6 +1027,7 @@ def _followed(
     try:
         with tempfile.TemporaryDirectory(prefix="work-") as before:
             pushes = _Pushed(Path(place["folder"]), Path(before))
+            completed = False
             try:
                 while True:
                     try:
@@ -993,21 +1051,27 @@ def _followed(
                     _shown(said)
                 if not isinstance(result, dict):
                     pushes.undo(())
+                    completed = True
                     try:
                         sys.stderr.write("work: the session closed before its job ended\n")
                         sys.stderr.flush()
                     except BrokenPipeError:
-                        pass
+                        _quiet_stderr()
                     return 1
                 if reader.detached():
                     raise _Interrupted(1)
                 # A file a push laid that the job's end does not hold, as it ended, is as it was.
                 pushes.undo(result.get(ENDED[1]) or {})
+                completed = True
             except (_Interrupted, BrokenPipeError) as stop:
                 pushes.undo(())
+                completed = True
                 _handoff(identity)
                 _quiet_stderr()
                 return stop.code if isinstance(stop, _Interrupted) else 1
+            finally:
+                if not completed:
+                    pushes.undo(())
         status = _end(place, result, time.time() - started)
         if not _reader_gone:
             _said(connection)
@@ -1375,7 +1439,21 @@ def operations(command: str, output: str, failed: bool) -> list[dict[str, Any]]:
     return found
 
 
+def _packaged() -> None:
+    """Durin's package, importable where this file is run alone with ``-I``: the one this file is
+    in, loaded from its own folder. A search of the folder that holds it finds none in a sandbox
+    that grants the package's folder alone, since Python lists a folder to find a package there.
+    That folder is still searched for what lies beside the package."""
+    package = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(package.parent))
+    spec = importlib.util.spec_from_file_location(
+        "durin", package / "__init__.py", submodule_search_locations=[str(package)]
+    )
+    assert spec is not None and spec.loader is not None
+    module = sys.modules["durin"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+
 if __name__ == "__main__":
-    # Run as a file with -I, the tool finds its package from its own place.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    _packaged()
     sys.exit(main(sys.argv))

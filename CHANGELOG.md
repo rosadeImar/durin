@@ -3,7 +3,7 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
-## 2.7.4
+## 2.7.5
 
 - **Claude Code ends timed-out commands cleanly instead of leaving them in the background, and
   honors explicit timeouts up to two hours.** Durin sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
@@ -42,6 +42,23 @@ release's notes.
   tool-call timestamps until execution begins so streamed tool inputs stay in model thinking rather
   than tool runtime, and tagged decoded `user_message_chunk` records with `"chunk": true` so
   downstream readers can distinguish them from new user prompt turns.
+- **Codex runs with no `codex` on your PATH.** With the desktop app alone, or none, the doctor said
+  it worked and its first turn failed. Durin now runs the Codex its adapter came with.
+- **`work --with` sends what it names.** A path in a `data` or `datasets` folder, or in a repository
+  inside yours, was left out without a word. A path that is not there is now refused, one that adds
+  no file is said, `--with a,b` names two, and `--with .` sends ignored files each time. Keys,
+  logins and caches still never leave.
+- **An agent at its plan's limit rests until it resets** where no other account can take it, and no
+  longer asks every four minutes. Antigravity's limits and their resets are read too.
+- **Antigravity stays signed in.** A token it renewed in its sandbox was lost with the session.
+- **A read, a search or a web page is no longer refused** for a pattern such as `/api/v1` or for
+  words that look like an edit's.
+- Checks, sign-ins and quota readings use a temporary folder of Durin's own, so they work once your
+  system has swept the one your shell had, and a Mac's sandboxed sign-in may write there. A disk
+  that fails for a moment no longer ends the checks of your harnesses.
+- An agent's commands such as `post` and `grade` start in a sandbox that shows Durin's folder alone.
+- On a Mac, pairing opens its page in your browser, unless you are there over SSH.
+- A session's clock counts the time your laptop sleeps.
 
 ## 2.7.2
 

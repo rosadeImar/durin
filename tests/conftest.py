@@ -13,8 +13,9 @@ socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
 @pytest.fixture(autouse=True)
 def no_harness_is_added(tmp_path_factory, monkeypatch):
     """A person's computer has no harness but those a test adds (``durin.harness.harnesses``), and
-    none of the programs of the computer a test runs on."""
+    none of the programs of the computer a test runs on, nor a folder in its home."""
     monkeypatch.setattr(harnesses, "ROOT", tmp_path_factory.mktemp("harnesses"))
+    monkeypatch.setattr(harnesses, "TEMPORARY", tmp_path_factory.mktemp("temporary"))
     monkeypatch.setattr(harnesses, "installed", lambda fence: {})
 
 

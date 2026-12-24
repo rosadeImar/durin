@@ -103,10 +103,11 @@ async def prefix(directory, room, shell, exclude):
             size = int.from_bytes(await reader.readexactly(8))
             cwd, count, *words = os.fsdecode(await reader.readexactly(size)).split("\0")
             command, pairs = words[: int(count)], words[int(count) :]
-            env = dict(pair.split("=", 1) for pair in pairs)
+            env = {**dict(pair.split("=", 1) for pair in pairs), **shell}
+            env.setdefault(isolation.SHELL_ID, secrets.token_hex(8))
             process = await isolation.launch_async(
                 isolation.fenced(command, inside),
-                environment={**env, **shell},
+                environment=env,
                 cwd=Path(cwd),
                 tied=True,
                 stdin=files[0],

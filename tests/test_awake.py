@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,6 +47,24 @@ def inhibitors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("STAND_IN_REFUSES", "")
     monkeypatch.setattr(awake, "MAC", False)
     return tmp_path
+
+
+@pytest.mark.parametrize("boots", [True, False], ids=["a clock since boot", "none"])
+def test_a_sessions_clock_runs_on_while_its_computer_sleeps(monkeypatch, boots):
+    """A laptop's lid closed for an hour takes an hour of its session's clock, as it takes one of
+    its run's, though ``time.monotonic`` stood still."""
+    now = [1000.0]
+    clocks = {"monotonic": lambda: 5.0, "time": lambda: 0.0 if boots else now[0]}
+    if boots:
+        clocks |= {"CLOCK_BOOTTIME": 7, "clock_gettime": lambda which: now[which - 7]}
+    monkeypatch.setattr(host, "time", SimpleNamespace(**clocks))
+    clock = host._Clock(5400.0)
+    clock.check()
+    now[0] += 3600
+    assert clock.remaining == 1800.0
+    now[0] += 3600
+    with pytest.raises(TimeoutError):
+        clock.check()
 
 
 def _ran(folder: Path) -> list[str]:

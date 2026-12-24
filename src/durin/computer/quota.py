@@ -30,11 +30,10 @@ import os
 import re
 import signal
 import subprocess
-import tempfile
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -55,24 +54,25 @@ _PLAN = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 # Code's ``"resetsAt": 1796623800``, a reading's ``back_at``), in seconds, milliseconds,
 # microseconds or nanoseconds since 1970.
 _INSTANT = re.compile(r"(?i)\b(?:resets?_?at|back_?at)\"?\s*[:=]\s*\"?(\d{9,19})\b")
-# A time from now ("try again in 2 days 3 hours 5 minutes", "resets in 3h 20m").
+# A time from now ("try again in 2 days 3 hours 5 minutes", "resets in 3h 20m", or as Go writes one,
+# "reset after 3h20m0s").
 _IN = re.compile(
-    r"(?i)\b(?:try again|resets?|available again|back)\s+in\s+"
-    r"((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b"
+    r"(?i)\b(?:try again|resets?|available again|back)\s+(?:in|after)\s+"
+    r"((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])"
     r"[\s,]*(?:and\s+)?)+)"
 )
 _UNIT = re.compile(r"(?i)(\d+(?:\.\d+)?)\s*(d|h|m|s)")
 _SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 # A time of day, on a day it names or the next such time, in the zone it names or this computer's
-# own ("resets 1:10am (America/Toronto)", "resets Dec 7 at 7pm (America/Toronto)", "try again at
-# 3:05 PM").
+# own ("resets 1:10am (America/Toronto)", "resets Dec 7 at 7pm (UTC)", "try again at 3:05 PM").
+_UTC = ("UTC", "GMT")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _SPOKEN = re.compile(
-    r"(?i)\b(?:resets|try again at|available again at)\s+"
+    r"(?i)\b(?:resets|resets? at|try again at|available again at)\s+"
     r"(?:(?P<month>" + "|".join(_MONTHS) + r")[a-z]*\.? (?P<day>\d{1,2})(?:st|nd|rd|th)?,? "
     r"(?:at )?)?"
     r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<half>[ap]\.?m\b\.?)?"
-    r"(?:\s*\((?P<zone>[A-Za-z_]+(?:/[\w+-]+)+)\))?"
+    r"(?:\s*\((?P<zone>[A-Za-z_]+(?:/[\w+-]+)*)\)|\s*(?P<utc>UTC|GMT)\b)?"
 )
 
 
@@ -109,10 +109,13 @@ def _since(number: int) -> float:
 
 def _spoken(spoken: re.Match[str], now: float) -> float | None:
     """The time of day ``spoken`` names after ``now``, in its zone or this computer's."""
+    named = spoken["zone"] or spoken["utc"]
     try:
-        zone = ZoneInfo(spoken["zone"]) if spoken["zone"] else None
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+        zone = None if named is None else UTC if named.upper() in _UTC else ZoneInfo(named)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        if "/" in named:
+            return None
+        zone = None  # a word beside the time that names no zone, "(local)" say
     hour, minute = int(spoken["hour"]), int(spoken["minute"] or 0)
     if spoken["half"]:
         if not 1 <= hour <= 12:
@@ -227,7 +230,7 @@ def read(
     ``account``, for its row ``setup``, as its own program says it (``harnesses.quota_program``),
     asked in a folder of its own that is gone once it has answered or ``seconds`` have passed; None
     where its facts name no such program, it is not on this computer, or it did not answer."""
-    with tempfile.TemporaryDirectory(prefix="durin-quota-") as folder:
+    with harnesses.temporary("durin-quota-") as folder:
         program = harnesses.quota_program(harness, account, Path(folder))
         if program is None:
             return None

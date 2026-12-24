@@ -646,7 +646,9 @@ def instructions(charter: str, brief: str) -> str:
 
 
 def typed_text(call: Mapping[str, Any]) -> str:
-    return str(call.get("arguments") or "")
+    """What a call wrote: its shell's command or its edit, and never what a read or a search asked
+    for, whose words may name a verb it does not run."""
+    return str(call.get("arguments") or "") if call.get("name") in SHELLS | WRITERS else ""
 
 
 def typed_commands(call: Mapping[str, Any]) -> list[str]:

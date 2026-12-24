@@ -807,16 +807,16 @@ async def turns(
     where it gives one (``isolation``). The session's clock bounds the wait. A turn ends at once
     once ``cut()`` returns, and counts as one that exited, its partial items kept in the thread.
     With ``wake`` given, no failed turn ends a lab. One that
-    stopped on the provider's momentary refusal, a 429 or a 5xx, goes on after a pause with the
-    session's ``retry`` (or, before its thread is named, from its start), each pause in
-    ``lab-retries.jsonl``. Before either, a failed turn whose words ``failover`` takes, as its
-    host's does a turn its plan's limit ended (with a 429 too) where another of its computer's
-    setups can run it, goes on at once on the session it gives, with the session's ``retry``, from
-    its thread, which its own folder holds whatever login it runs on. Any other failed turn is
-    given to ``wake`` as why it failed, in its program's words: its lab rests until a person brings
-    it back. A provider's flag of what it was sent is such a failure: nothing here sends a flagged
-    request again, nor rewords it to get past the provider's check, and only a person decides
-    whether its lab goes on.
+    stopped on the provider's momentary refusal, a 429 or a 5xx that is no plan's limit, goes on
+    after a pause with the session's ``retry`` (or, before its thread is named, from its start),
+    each pause in ``lab-retries.jsonl``. Before either, a failed turn whose words ``failover``
+    takes, as its host's does a turn its plan's limit ended (with a 429 too) where another of its
+    computer's setups can run it, goes on at once on the session it gives, with the session's
+    ``retry``, from its thread, which its own folder holds whatever login it runs on. Any other
+    failed turn is given to ``wake`` as why it failed, in its program's words: its lab rests until
+    a person brings it back. A provider's flag of what it was sent is such a failure: nothing here
+    sends a flagged request again, nor rewords it to get past the provider's check, and only a
+    person decides whether its lab goes on.
 
     The first message is the session's ``prompt.txt``, or a lab's (``one_launch``) charter, brief
     and prompt joined (``first_message``); each message after it is a line of ``SENT`` as it is
@@ -925,7 +925,9 @@ async def turns(
                 message = session.retry if resumed else message
                 refused = 0
                 continue
-            error = program.refusal(directory)
+            # At its plan's limit, with no other setup to go on on, it rests: asked again, it is
+            # refused until the limit resets.
+            error = None if _limited(session, failed) else program.refusal(directory)
             delay = _REFUSED_DELAY_SECONDS * 2 ** min(refused, _REFUSED_DOUBLINGS)
             if error is not None and (session.clock is None or delay < session.clock.remaining):
                 refused += 1
@@ -967,6 +969,15 @@ async def turns(
         exit_code=outcome,
         error=unstarted or (None if outcome == 0 else program.failure(directory)),
     )
+
+
+def _limited(session: Session, failed: str) -> bool:
+    """Whether ``failed``, a turn's words, say its plan's limit was reached, as its harness on this
+    computer says it (``harnesses.limited``)."""
+    from durin.harness import harnesses
+
+    harness = None if session.harness is None else harnesses.named(session.harness)
+    return harnesses.limited(harness, failed)
 
 
 def hold_thread(session: Session, program: adapter.Adapter) -> None:

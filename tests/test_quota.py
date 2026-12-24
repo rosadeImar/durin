@@ -201,6 +201,13 @@ NOW = 1796600000.0
         ('{"resets_at": 1796623800000, "type": "usage_limit_reached"}', 1796623800.0),
         ("You've hit your usage limit. Try again in 2 days 3 hours 5 minutes.", NOW + 183_900),
         ("Usage limit reached; resets in 3h 20m", NOW + 12_000),
+        ("Your quota will reset after 3h20m0s.", NOW + 12_000),
+        ("Your quota will reset after 1m30.5s.", NOW + 90.5),
+        ("Your quota will reset after 500ms.", None),
+        # 23:33:20 UTC.
+        ("resets 11:30pm (UTC)", 1796599800.0 + 86400),
+        ("Your quota will reset at 23:45 UTC", 1796600700.0),
+        ("resets 1am (Nowhere/Else)", None),
         ('{"resetsAt": 1796500000}', None),
         ("You've hit your usage limit.", None),
         ("It resets 3 windows when it can.", None),
@@ -223,6 +230,20 @@ def test_a_reset_said_as_a_time_of_day_is_the_next_one_in_the_zone_it_names_or_t
     at = quota.reset("You've hit your usage limit. Try again at 3:05 PM.", NOW)
     here = datetime.fromtimestamp(at)
     assert (here.hour, here.minute) == (15, 5) and 0 < at - NOW <= 86400
+    # A word that names no zone leaves it this computer's.
+    assert quota.reset("resets 3:05pm (local)", NOW) == at
+
+
+def test_antigravitys_limit_is_known_by_its_words_and_no_other_failure_is():
+    agy = harnesses.Harness("antigravity", "agy", "1", "antigravity-acp", ("/x",), "")
+    for words in (
+        "You have exhausted your capacity on this model. Your quota will reset after 3h20m0s.",
+        "You have exhausted your quota for today.",
+        "⚠ agent executor error: HTTP 429: RESOURCE_EXHAUSTED",
+    ):
+        assert harnesses.limited(agy, words), words
+    for words in ("⚠ agent executor error: HTTP 503: UNAVAILABLE", "HTTP 429: slow down"):
+        assert not harnesses.limited(agy, words), words
 
 
 def test_a_limit_a_turn_met_is_the_same_reading_reached_until_it_resets():

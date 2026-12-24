@@ -128,7 +128,9 @@ prompt. The record keeps what was asked and what the agent holds, each value wit
 name. A change during a turn goes in the record too. The next turn restores what was settled,
 unless the person has switched settings.
 
-Each check starts in a fresh home and an empty working folder. Where the facts name a folder of
+Each check, sign-in and quota reading starts in a folder of Durin's own
+(`~/.local/state/durin/tmp`, `harnesses.temporary`), whatever `TMPDIR` names, and leaves nothing
+there. A check has a fresh home and an empty working folder in it. Where the facts name a folder of
 the harness's own, sandboxed checks of one login take turns on one such folder under
 `~/.local/state/durin/checks`, so the harness can reuse what it prepares there. Each agent has its
 own in its session.
@@ -143,7 +145,8 @@ lets them write it and no other login. Each account is a setup of its own (`WORD
 a run deals labs among them as among any rows. The host keeps until when each setup's plan's limit
 holds it, as a lab's turn meets it in its harness's words (facts' `limited`) and as its quota
 reading says it: a lab opens on a setup no limit holds, and one whose turn met its limit goes on at
-once, from its thread, on another of its harness's that can run it (`host._Limits`). A harness
+once, from its thread, on another of its harness's that can run it (`host._Limits`), or rests where
+there is none: only a refusal that is no plan's limit is asked again after a pause. A harness
 whose own program says its plan's limits with no model call names it in its facts (`quota`,
 Codex's app server); `durin.computer.quota` asks it on the login its agents share and keeps
 of its answer numbers and one short word alone, which the host says beside its setups and keeps in
@@ -172,6 +175,8 @@ mends it, to the doctor and to the relay.
 - Codex’s `environments.toml` names just that turn’s `exec-server` on loopback, with
   `include_local = false`. The server gets the digest of a one-turn token. Only the harness
   gets the file with the token. When the turn ends Durin removes the file and stops the server.
+  The server is the `codex` on the harness's PATH, else the one its adapter came with (its facts'
+  `bundled`), which the doctor starts too.
 - Claude Code’s `CLAUDE_CODE_SHELL_PREFIX` calls `computer.shell`, which holds one room for the
   turn. The host listens on a Unix socket beside the per-turn key in a mode-`0700` temporary folder
   outside the session folder (readable only by the harness's outer fence, never the command room).
@@ -187,7 +192,9 @@ mends it, to the doctor and to the relay.
   first: each invokes `computer.shell` directly without shell `eval`, using wrapper variables
   stripped before any child runs. Fenced turns pass `--sandbox`, repeatable `--add-dir` for the
   fence's allowed directories, and a session-local `settings.json` copy with
-  `allowNonWorkspaceAccess = false` (never mutating `~/.gemini`). The folders whose files it would
+  `allowNonWorkspaceAccess = false` (never mutating `~/.gemini`), in a folder of links to its login's
+  files; one it renews there by a rename goes back to its login's folder as the turn ends, unless a
+  newer one is there (`harnesses._return_logins`). The folders whose files it would
   run by itself, which its facts name (`empty`), are empty in its own room (`Fence.empty`), and in
   its commands' as they are, or empty, and read-only (`Fence.kept`), so that none can be made or
   moved there.

@@ -131,6 +131,17 @@ def keep(word: str, login: Sequence[str]) -> None:
             _kept(theirs.resolve(), ours)
 
 
+def returned(here: Path, source: Path) -> None:
+    """``here``, a file of a login that a harness saved by a rename over the link to ``source`` laid
+    there, back at ``source`` where it is the newer of the two, and the link laid again."""
+    at = here.stat().st_mtime_ns
+    if not os.path.lexists(source) or at >= source.lstat().st_mtime_ns:
+        _written(source, here.read_bytes(), at)
+    link = here.with_name(f".{here.name}.{os.getpid()}")
+    link.symlink_to(source)
+    os.replace(link, here)
+
+
 def _kept(theirs: Path, ours: Path) -> None:
     """The newer of ``theirs`` and ``ours`` written over the other where they differ; nothing
     where ``theirs`` is not there."""
@@ -145,17 +156,19 @@ def _kept(theirs: Path, ours: Path) -> None:
     if copy == mine:
         return
     if copy is None or at >= copied:
-        _written(ours, mine)
+        _written(ours, mine, at)
     else:
-        _written(theirs, copy)
+        _written(theirs, copy, copied)
 
 
-def _written(path: Path, data: bytes) -> None:
-    """``data`` at ``path``, by a file of its person's alone renamed over it."""
+def _written(path: Path, data: bytes, at: int) -> None:
+    """``data``, last changed ``at``, at ``path``, by a file of its person's alone renamed over it:
+    a token stays as old as it is, so that one renewed since elsewhere is still the newer."""
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(descriptor, "wb") as file:
             file.write(data)
+        os.utime(temporary, ns=(at, at))
         os.replace(temporary, path)
     except BaseException:
         os.unlink(temporary)
@@ -173,6 +186,7 @@ __all__ = [
     "home",
     "keep",
     "places",
+    "returned",
     "rooted",
     "shown",
 ]

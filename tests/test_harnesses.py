@@ -237,14 +237,12 @@ def test_only_checks_of_the_same_login_reuse_what_a_harness_prepares(
     assert not (Path(environment["CLAUDE_CONFIG_DIR"]) / "ready").exists()
 
 
-def test_the_doctor_leaves_nothing_of_a_harness_behind(scripted, tmp_path, monkeypatch):
+def test_the_doctor_leaves_nothing_of_a_harness_behind(scripted):
     """What a harness starts may outlive it, and the doctor ends that too before its folder goes:
     Claude Code's own program, its adapter's child, wrote in the doctor's folder for seconds after
     the adapter had ended, so that the folder would not go, failing the doctor, or came back
     (8 December 2026)."""
-    folders = tmp_path / "tmp"
-    folders.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(folders))
+    folders = harnesses.TEMPORARY
     # A child of the harness that writes in its temporary folder once the harness has ended.
     late = (
         '(while kill -0 $$ 2>/dev/null; do sleep 0.05; done; sleep 0.2; mkdir -p "$TMPDIR/late") '
@@ -1435,6 +1433,113 @@ def test_acp_client_fence_enforces_paths_and_symlinks_on_request_permission(
         {"outcome": "selected", "optionId": "once"},
         {"outcome": "selected", "optionId": "no"},
     ]
+
+
+def test_the_fence_refuses_no_search_or_read_for_words_that_are_no_path(tmp_path):
+    """An agent that may only read still greps for ``/api/v1``, reads with words of its own beside
+    the path, and fetches a page; and none of these opens a path outside its fence."""
+    work, outside = tmp_path / "work", tmp_path / "outside"
+    for folder in (work / "x:", outside):
+        folder.mkdir(parents=True)
+    fence = acp_client._Fence({"readable": [str(work)]}, cwd=work)
+    secret = str(outside / "secret.txt")
+    for call in (
+        {"kind": "search", "name": "Grep", "rawInput": {"pattern": "/api/v1"}},
+        {"kind": "search", "name": "grep_search", "rawInput": {"pattern": "~/", "path": "."}},
+        {"kind": "read", "rawInput": {"path": "a.py", "text": "why", "content": "the loop"}},
+        {"kind": "search", "name": "find_replacements", "rawInput": {"path": "."}},
+        {"kind": "fetch", "rawInput": {"uri": "https://example.org/../../page"}},
+    ):
+        assert fence.allows(call), call
+    for call in (
+        {"kind": "search", "name": "Grep", "rawInput": {"pattern": "a", "path": str(outside)}},
+        {"kind": "search", "name": "Grep", "rawInput": {"pattern": "a", "glob": f"{outside}/*"}},
+        {"kind": "search", "name": "Glob", "rawInput": {"pattern": f"{outside}/*"}},
+        {"kind": "read", "rawInput": {"uri": f"file://{secret}"}},
+        {"kind": "read", "rawInput": {"uri": f"FILE://{secret}"}},
+        # The computer opens this one through the folder `x:`.
+        {"kind": "read", "rawInput": {"path": "x://../../outside/secret.txt"}},
+        {"kind": "other", "rawInput": {"path": "a.py", "content": "new"}},
+        {"kind": "edit", "rawInput": {"path": "a.py"}},
+    ):
+        assert not fence.allows(call), call
+
+
+@pytest.mark.parametrize(
+    "holds",
+    [
+        ("@openai/codex-any/vendor/any/bin/codex", ".bin/codex"),
+        ("@openai/codex-any/vendor/any/codex/codex", ".bin/codex"),
+        (".bin/codex",),
+    ],
+    ids=["its program", "its program, as laid before", "npm's script"],
+)
+def test_a_person_with_no_codex_runs_the_one_its_adapter_came_with(tmp_path, monkeypatch, holds):
+    """The desktop app alone puts no ``codex`` on a PATH. The doctor and a turn both name the one
+    beside the adapter, whose commands' room reads it, with Node where it is a script; and a
+    person's own ``codex`` still comes first."""
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    node = harnesses.ROOT / ".node/bin/node"
+    packages = harnesses.ROOT / "codex/1/node_modules"
+    for path in (node, *(packages / each for each in holds)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/usr/bin/env node\n")
+        path.chmod(0o755)
+    adapter_ = packages / "@agentclientprotocol/codex-acp/dist/index.js"
+    adapter_.parent.mkdir(parents=True)
+    adapter_.touch()
+    name, start = "@agentclientprotocol/codex-acp", (str(node), str(adapter_))
+    codex = harnesses.Harness("codex", name, "1", "codex-acp", start, str(tmp_path / "bin"))
+    program = (packages / holds[0]).resolve()
+    _, environment, path = harnesses.start(codex, None, None, tmp_path / "session")
+    assert Path(environment["CODEX_PATH"]) == program
+    read = [each.resolve() for each in harnesses.serves(codex)]
+    assert any(program.is_relative_to(each) for each in read)
+    script = program.parent.name == ".bin"
+    assert (str(node.parent) in path.split(os.pathsep)) == script == (node.resolve() in read)
+    own = tmp_path / "bin/codex"
+    own.parent.mkdir()
+    own.write_text("#!/bin/sh\n")
+    own.chmod(0o755)
+    _, environment, path = harnesses.start(codex, None, None, tmp_path / "session")
+    assert environment["CODEX_PATH"] == str(own) and str(node.parent) not in path
+
+
+def test_a_harness_starts_though_the_temporary_folder_of_this_process_has_gone(
+    scripted, tmp_path, monkeypatch
+):
+    """A host outlives the temporary folder its shell was given. A check runs in Durin's own, open
+    to its person alone, where what a killed process left goes after a day; or in the system's,
+    where their home takes none."""
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "gone"))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "gone"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(harnesses, "TEMPORARY", Path("~/state/tmp"))
+    harness = harnesses.Harness("mine", "mine", "1", None, (str(scripted),), os.environ["PATH"])
+    assert harnesses.check(harness).why is None
+    place = tmp_path / "state/tmp"
+    assert place.stat().st_mode & 0o777 == 0o700 and not any(place.iterdir())
+    for name, age in (("left", 2 * harnesses.LEFT_SECONDS), ("used", 0)):
+        (place / name).mkdir()
+        os.utime(place / name, (time.time() - age,) * 2)
+    with harnesses.temporary("one-") as one:
+        assert Path(one).parent == place
+        assert sorted(each.name for each in place.iterdir()) == [Path(one).name, "used"]
+    shutil.rmtree(tmp_path / "state")
+    (tmp_path / "state").touch()  # so that no folder can be made there
+    with harnesses.temporary("one-") as one:
+        assert Path(one).parent == Path("/var/tmp")
+
+
+def test_what_a_read_or_a_search_asked_for_is_nothing_its_agent_typed():
+    """A reader looks for the verbs an agent used in what it typed."""
+    words = '{"pattern": "post --refs"}'
+    typed = {
+        kind: acp.typed_text({"name": kind, "arguments": words}) for kind in ("read", "search")
+    }
+    assert typed == {"read": "", "search": ""}
+    assert acp.typed_text({"name": "execute", "arguments": "post hello"}) == "post hello"
+    assert acp.typed_text({"name": "edit", "arguments": words}) == words
 
 
 def test_acp_decode_distinguishes_user_message_chunk_from_prompt_turns():

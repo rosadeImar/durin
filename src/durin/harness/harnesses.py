@@ -78,6 +78,10 @@ ACCOUNTS = "accounts.json"
 FOLDERS = Path("~/.local/state/durin/accounts")
 # What a harness prepares in its own folder at a check, outside what a lab of it reaches.
 CHECKS = Path("~/.local/state/durin/checks")
+# Where Durin starts a harness for a moment, in a folder that then goes (``temporary``), and how
+# long one whose process was killed stays: no system sweeps a home.
+TEMPORARY = Path("~/.local/state/durin/tmp")
+LEFT_SECONDS = 86400
 # The account a harness's own login is once Durin signed it in (``sign_in``), its folder's name
 # among its accounts', which no account of its person's takes.
 DEFAULT = "default"
@@ -127,8 +131,9 @@ class Facts:
     session ``mode`` with no approvals and no sandbox; what its session is opened with beside ACP's
     own (``meta``); its variables (``env``: a value may hold ``{model}`` and ``{effort}``, left out
     where the session names none, ``{session}``, the session's own folder, or ``~``, and a table is
-    given as JSON); a program of the person's own a variable names to it (``runs``), and the
-    oldest version of these that takes what a turn gives it (``least``); a folder of
+    given as JSON); a program of the person's own a variable names to it (``runs``), the
+    oldest version of these that takes what a turn gives it (``least``), and where the copy it came
+    with lies, for a person with none (``bundled``: ``_bundled``); a folder of
     the session's own a variable names, which links the person's (``own``: ``_own``), and what it
     says, signed out, where they lack an entry it links (its ``lacking``: ``check``); what of its
     person's home its login is, each file, which its agents hold a copy of (``logins``), or folder,
@@ -153,6 +158,7 @@ class Facts:
     env: Mapping[str, Any] = field(default_factory=dict)
     runs: Mapping[str, str] = field(default_factory=dict)
     least: str | None = None
+    bundled: Mapping[str, Sequence[str]] = field(default_factory=dict)
     own: Mapping[str, Any] | None = None
     login: tuple[str, ...] | None = None
     fails: str | None = None
@@ -358,7 +364,7 @@ def quota_program(
     if held is None or held.quota is None or (account is None and named is None):
         return None
     command = list(held.quota["command"])
-    program = shutil.which(command[0], path=_path(harness))
+    program = _program(harness, command[0])
     if program is None:
         return None
     if account is None and named is not None:
@@ -444,7 +450,7 @@ def _environment(
     for name, value in tables.items():
         environment[name] = value if isinstance(value, str) else json.dumps(value)
     for variable, command in held.runs.items():
-        found = shutil.which(command, path=_path(harness))
+        found = _program(harness, command)
         if found is not None and not _outdated(harness, found):
             environment[variable] = found
     return environment
@@ -479,8 +485,42 @@ def _numbers(version: str) -> tuple[int, ...]:
 
 
 def _path(harness: Harness) -> str:
-    """Where ``harness`` finds programs: as the shell that added it did, then ``~/.local/bin``."""
-    return os.pathsep.join((harness.path, str(Path.home() / ".local/bin")))
+    """Where ``harness`` finds programs: as the shell that added it did, then ``~/.local/bin``,
+    then, where it runs a script it came with (``_bundled``), the folder of the Node it runs on."""
+    path = os.pathsep.join((harness.path, str(Path.home() / ".local/bin")))
+    for command in () if harness.facts is None else harness.facts.bundled:
+        if shutil.which(command, path=path) is None and _script(_bundled(harness, command)):
+            return os.pathsep.join((path, str(Path(harness.start[0]).parent)))
+    return path
+
+
+def _program(harness: Harness, command: str) -> str | None:
+    """Where ``harness`` finds the program ``command``: on its PATH, else the copy it came with."""
+    return shutil.which(command, path=_path(harness)) or _bundled(harness, command)
+
+
+def _bundled(harness: Harness, command: str) -> str | None:
+    """The copy of ``command`` that ``harness`` came with, at the first place its facts say that
+    holds one (``Facts.bundled``), each looked for as Node looks for a package: beneath each folder
+    above the harness's own files."""
+    held = harness.facts
+    files = [Path(part).resolve() for part in harness.start if os.path.isabs(part)]
+    return next(
+        (
+            str(found)
+            for place in (() if held is None else held.bundled.get(command, ()))
+            for file in files
+            for above in file.parents
+            for found in sorted(above.glob(place))
+            if found.is_file() and os.access(found, os.X_OK)
+        ),
+        None,
+    )
+
+
+def _script(program: str | None) -> bool:
+    """Whether ``program`` is one npm laid for a package, which its harness's Node runs."""
+    return program is not None and Path(program).parent.name == ".bin"
 
 
 def reach(
@@ -497,10 +537,7 @@ def reach(
     held, home, named = harness.facts, Path.home(), login(harness)
     if account is None and named is None:
         return None
-    runs = (
-        shutil.which(command, path=_path(harness))
-        for command in (() if held is None else held.runs.values())
-    )
+    runs = (_program(harness, each) for each in (() if held is None else held.runs.values()))
     programs = [Path(word) for word in (*harness.start, *runs) if word and os.path.isabs(word)]
     linked = []
     if account is None and held is not None and held.own is not None:
@@ -529,7 +566,10 @@ def serves(harness: Harness) -> tuple[Path, ...]:
     """What the server that runs ``harness``'s commands is read from, where its facts name one."""
     held = harness.facts
     server = None if held is None or held.room is None else held.room.get("server")
-    found = None if server is None else shutil.which(held.runs[server], path=_path(harness))
+    found = None if server is None else _program(harness, held.runs[server])
+    if _script(found):
+        # Its harness's Node, and the packages it loads beside its own.
+        return (*_laid((Path(harness.start[0]),)), Path(found).parents[1])
     return _laid(() if found is None else (Path(found),))
 
 
@@ -622,7 +662,7 @@ def _opening(
     and working folder are new each time."""
     held = harness.facts
     with contextlib.ExitStack() as stack:
-        folder = stack.enter_context(tempfile.TemporaryDirectory(prefix="durin-harness-"))
+        folder = stack.enter_context(temporary("durin-harness-"))
         empty, own_home = Path(folder) / "empty", Path(folder) / "home"
         empty.mkdir()
         own_home.mkdir()
@@ -639,10 +679,8 @@ def _opening(
             **os.environ,
             "PATH": _path(harness),
             # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
-            **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), folder),
+            **_temporaries(held, folder),
             "HOME": str(own_home),
-            # Claude Code keeps its own in /tmp, whatever TMPDIR says, unless this names a folder.
-            **({held.room["temporary"]: folder} if held and "prefix" in (held.room or {}) else {}),
             **_environment(harness, held, account, session=folder, **settings),
             **_own(harness, own, account),
         }
@@ -693,6 +731,32 @@ def _opening(
             acp_client._end(process)
             for group in groups:
                 isolation.end_group(group)
+
+
+def temporary(prefix: str) -> tempfile.TemporaryDirectory[str]:
+    """A new folder, gone as it is left, among Durin's own (``TEMPORARY``), whatever TMPDIR names: a
+    host outlives the one its shell was given, which its system sweeps, and Python keeps the first
+    it found. Where the person's home takes none, in /var/tmp."""
+    place = TEMPORARY.expanduser()
+    # What a harness still ending writes there as it goes is swept with what a killed one left.
+    made = functools.partial(tempfile.TemporaryDirectory, prefix=prefix, ignore_cleanup_errors=True)
+    try:
+        place.mkdir(mode=0o700, parents=True, exist_ok=True)
+        place.chmod(0o700)
+        for left in place.iterdir():
+            with contextlib.suppress(FileNotFoundError):  # another process swept it
+                if time.time() - left.lstat().st_mtime > LEFT_SECONDS:
+                    shutil.rmtree(left, ignore_errors=True)
+        return made(dir=place)
+    except OSError:
+        return made(dir="/var/tmp")
+
+
+def _temporaries(held: Facts | None, folder: str | Path) -> dict[str, str]:
+    """The variables that name ``folder`` as a harness's temporary one. Claude Code keeps its own in
+    /tmp, whatever TMPDIR says, unless its own variable names a folder (``room``)."""
+    own = held.room.get("temporary") if held is not None and held.room is not None else None
+    return dict.fromkeys(("TMPDIR", "TMP", "TEMP", *((own,) if own else ())), str(folder))
 
 
 def _opened(
@@ -1095,7 +1159,7 @@ def _signing_in(
     word = harness.word
     environment = _signing(harness, on)
     with (
-        tempfile.TemporaryDirectory(prefix="durin-sign-in-") as opening,
+        temporary("durin-sign-in-") as opening,
         contextlib.ExitStack() as stack,
     ):
         folder = Path(opening)
@@ -1104,6 +1168,9 @@ def _signing_in(
         bounded = None if on is None or fence is None else fence(harness, (folder,), account=on)
         if bounded is not None:
             environment = stack.enter_context(_browsing(folder / "links", environment))
+            # A fence keeps it from its person's own temporary folder. A browser opened outside
+            # it, which may outlive this folder, keeps theirs.
+            environment.update(_temporaries(harness.facts, folder))
         process = subprocess.Popen(
             isolation.fenced(harness.start, bounded),
             stdin=subprocess.PIPE,
@@ -1370,8 +1437,9 @@ def _headless(
     """``harness`` signed in by ``way`` on ``on`` with no screen (``sign_in_headless``); refused
     with why where it is not."""
     word, environment = harness.word, _signing(harness, on)
-    with tempfile.TemporaryDirectory(prefix="durin-sign-in-") as opening:
+    with temporary("durin-sign-in-") as opening:
         folder = Path(opening)
+        environment.update(_temporaries(harness.facts, folder))
         environment["PATH"] = f"{folder}{os.pathsep}{environment['PATH']}"
         environment["BROWSER"] = str(_openers(folder))
         bounded = None if on is None or fence is None else fence(harness, (folder,), account=on)
@@ -1866,6 +1934,37 @@ def _isolate_settings(home_dir: Path, relative: str, source_dir: Path | None = N
         raise
 
 
+def _return_logins(
+    harness: Harness, directory: Path, folder: Path, account: logins.Account | None
+) -> None:
+    """Each file of its login that ``harness`` saved in ``folder``, its settings' in the home of the
+    session in ``directory`` (``_isolate_settings``), back where its login is (``logins.returned``):
+    a token it renews by a rename takes the place of the link laid there, and no other start of the
+    harness reads it. Such a file is one its login's folder holds too, or whose name starts as a
+    file of its login's there does. One that cannot go back now stays, for the session's next turn.
+    The harness writes both folders from its sandbox, and this process is in none: a folder that a
+    link leads elsewhere is left alone."""
+    settings = Path(harness.facts.room["settings"])
+    root = logins.folder(harness.word) if account is None else account.folder
+    source = root / settings.parent
+    if (
+        not folder.is_dir()
+        or not source.is_dir()
+        or folder.resolve() != directory.resolve() / folder.relative_to(directory)
+        or source.resolve() != root.resolve() / settings.parent
+    ):
+        return
+    held = {Path(path).expanduser() for path in login(harness) or ()}
+    held.discard(Path.home() / settings)
+    names = tuple(path.name for path in held if path.parent == Path.home() / settings.parent)
+    for here in sorted(folder.iterdir()):
+        if here.name == settings.name or here.is_symlink() or not here.is_file():
+            continue
+        if here.name.startswith(names) or (source / here.name).is_file():
+            with contextlib.suppress(OSError):
+                logins.returned(here, source / here.name)
+
+
 def _room_args(
     held: Facts,
     work: Path,
@@ -2003,6 +2102,7 @@ async def tools(
         shell["PATH"] = os.pathsep.join(dict.fromkeys((*base_path, *extra_path)))
     if "server" not in held.room:
         given, variable = environment.copy(), held.room.get("prefix")
+        isolated = None
         exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, *WRAPPER_ENV, "SHELL"}
         exclude |= {name for name in (variable, own) if name}
         assert prefix is not None
@@ -2026,6 +2126,9 @@ async def tools(
                         if account is not None
                         else logins.folder(harness.word) / parent_rel
                     )
+                    isolated = Path(environment["HOME"]) / parent_rel
+                    # What a host that ended mid-turn left there.
+                    _return_logins(harness, directory, isolated, account)
                     _isolate_settings(
                         Path(environment["HOME"]),
                         relative,
@@ -2041,6 +2144,8 @@ async def tools(
             finally:
                 environment.clear()
                 environment.update(given)
+                if isolated is not None:
+                    _return_logins(harness, directory, isolated, account)
         return
     executable = environment.get(held.room["server"])
     if not executable:
