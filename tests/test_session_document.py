@@ -12,6 +12,7 @@ import pytest
 
 from durin import _json as json
 from durin.harness import codex
+from durin.session import frames
 from durin.session.session_program import Lab, Message, Network, Session
 
 
@@ -91,6 +92,23 @@ def test_sandbox_required_round_trips_and_defaults_false_when_omitted(tmp_path):
     doc_req = json.loads(json.dumps(required.document(tmp_path / "codex-sessions")))
     assert doc_req["lab"]["sandbox_required"] is True
     assert Session.of(doc_req, tmp_path / "computer").lab.sandbox_required is True
+
+
+def test_what_an_agents_helpers_wrote_stays_on_the_computer_and_its_own_thread_comes_up(tmp_path):
+    """On a run's machine Claude Code's own thread, which prices the session, comes up beside the
+    record. Its helpers' threads were half of what an agent with a thousand of them sent up, and
+    nothing reads them: what they used is in its thread's own counts."""
+    session = replace(_session(tmp_path), model="claude-opus-5-5")
+    home = session.directory / "native-home"
+    thread = home / "claude/projects/-lab/thread-1.jsonl"
+    own = (home / "acp/thread-1.jsonl", thread, thread.parent / "thread-1/tool-results/1.txt")
+    for path in own:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}\n")
+    helper = thread.parent / "thread-1/subagents/agent-1.jsonl"
+    helper.parent.mkdir()
+    helper.write_text("{}\n")
+    assert sorted(path for _, path in frames.up_files(session, tmp_path)) == sorted(own)
 
 
 def test_dead_peer_reads_is_absent_from_frames_up():

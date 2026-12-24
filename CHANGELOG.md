@@ -3,6 +3,18 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.7.6
+
+- **A session's record holds each tool answer once.** Claude Code's adapter says an answer three
+  times in one update, and the record kept all three, so that an agent with a thousand helpers
+  filled what its run keeps of it within half a day and its session ended. The record is 60%
+  smaller and every reader reads the same from it. On a run's own machine the helpers' own
+  transcripts stay there; what they used is counted as before.
+- **A service run from a checkout starts again on its new code by itself.** Once its files change,
+  as after a pull, it starts no new turn, lets the ones under way end, and starts again on what lies
+  there. A turn started across the change could leave its agent with no way to post or push. An
+  installed release's files never change, so nothing changes for one.
+
 ## 2.7.5
 
 - **Claude Code ends timed-out commands cleanly instead of leaving them in the background, and

@@ -1542,6 +1542,58 @@ def test_what_a_read_or_a_search_asked_for_is_nothing_its_agent_typed():
     assert acp.typed_text({"name": "edit", "arguments": words}) == words
 
 
+def test_the_record_holds_a_tools_answer_once_and_reads_as_the_whole_message_does(tmp_path):
+    """Claude Code's adapter says each answer of a tool three times. A session with a thousand
+    helpers met its run's bound on what it keeps within half a day, most of it those copies. The
+    record keeps the one its readers take, and any raw output that says something else."""
+    answer = "12 passed in 0.31s"
+
+    def update(call: str, **given) -> dict:
+        said = {"sessionUpdate": "tool_call_update", "toolCallId": call, **given}
+        return {"jsonrpc": "2.0", "method": "session/update", "params": {"update": said}}
+
+    def shown(text: str) -> list[dict]:
+        return [{"type": "content", "content": {"type": "text", "text": text}}]
+
+    started = {"kind": "execute", "rawInput": {"command": "pytest"}, "status": "in_progress"}
+    own = {"toolName": "Bash", "parentToolUseId": "helper"}
+    messages = [
+        update("one", **started),
+        update("one", _meta={"claudeCode": {**own, "toolResponse": {"stdout": answer}}}),
+        update(
+            "one",
+            status="completed",
+            content=shown(f"```console\n{answer}\n```"),
+            rawOutput=f"{answer}\n",
+            _meta={"claudeCode": own},
+        ),
+        # What its content does not say stays: an exit code, and an answer with no content.
+        update("two", **started),
+        update("two", status="completed", content=shown("no tests"), rawOutput={"exit_code": 5}),
+        update("three", **started),
+        update("three", status="failed", rawOutput="it was stopped"),
+    ]
+    agent = subprocess.Popen(
+        ["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    client, record = acp_client._Connection(agent, quiet=True), tmp_path / "session.jsonl"
+    client.named(record)
+    agent.stdin.write(b"".join(json.dumps(each).encode() + b"\n" for each in messages))
+    agent.stdin.close()
+    client.reader.join(10)
+    kept = [json.loads(line) for line in record.read_text().splitlines()]
+    assert record.read_text().count(answer) == 1
+
+    def read(rows: list[dict]) -> list[dict]:
+        found = ({"document": row, "start": at, "end": at} for at, row in enumerate(rows))
+        return list(acp.decode(found, source="session"))
+
+    whole = [{**row, "message": said} for row, said in zip(kept, messages, strict=True)]
+    assert read(kept) == read(whole)
+    commands = [each["exit_code"] for each in read(kept) if each["kind"] == "command"]
+    assert commands == [0, 5, None]
+
+
 def test_acp_decode_distinguishes_user_message_chunk_from_prompt_turns():
     """Mid-turn or replayed ``user_message_chunk`` updates carry ``"chunk": True`` so downstream
     readers distinguish them from real ``session/prompt`` user turns."""

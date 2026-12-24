@@ -36,11 +36,12 @@ An agent that ended before it answered fails the turn with the end of what it pr
 which goes on to this process's.
 
 Each message of the turn but such a replay is one line of the session's record,
-``FOLDER/<session id>.jsonl``, beside the client's own lines (the agent it reached, the folder, the
-settings asked for and held, any change during the turn, how it ended or why it failed). On
-stdout, which its session keeps as ``events.jsonl``, it names the session once settled and says how
-the turn ended. It exits 0 when the agent answered the message, and 1 when it refused it,
-failed, ended its turn on a call the client refused, or ended before it answered.
+``FOLDER/<session id>.jsonl``, which holds a tool's answer once (``_once``), beside the client's own
+lines (the agent it reached, the folder, the settings asked for and held, any change during the
+turn, how it ended or why it failed). On stdout, which its session keeps as ``events.jsonl``, it
+names the session once settled and says how the turn ended. It exits 0 when the agent answered the
+message, and 1 when it refused it, failed, ended its turn on a call the client refused, or ended
+before it answered.
 In a lab's room it runs on the base of this process's
 Python, which holds none of its environment's packages, so it imports the standard library alone,
 as ``lab_cli`` does.
@@ -155,6 +156,43 @@ def _now() -> str:
         time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(seconds))
         + f".{int(seconds % 1 * 1000):03d}Z"
     )
+
+
+def _text(said: Any) -> str | None:
+    """The words of a tool's answer: a text's, or its text blocks' together; None where it holds
+    anything else."""
+    if isinstance(said, str):
+        return said
+    if isinstance(said, list):
+        texts = [_text(each) for each in said]
+        return None if None in texts else "".join(texts)
+    if isinstance(said, Mapping) and said.get("type") == "text":
+        return _text(said.get("text"))
+    if isinstance(said, Mapping) and said.get("type") == "content":
+        return _text(said.get("content"))
+    return None
+
+
+def _once(message: Mapping[str, Any]) -> Mapping[str, Any]:
+    """An agent's ``message`` as the record keeps it: a tool's answer once. Claude Code's adapter
+    says one three times, in the call's ``content``, which is what a reader takes (``acp.decode``),
+    in its ``rawOutput`` and, as its own tool gave it, in its ``_meta`` (``toolResponse``), which no
+    reader takes. A raw output its content does not say whole stays, an exit code's among them."""
+    params = message.get("params")
+    update = params.get("update") if isinstance(params, Mapping) else None
+    if not isinstance(update, Mapping):
+        return message
+    kept = dict(update)
+    meta = update.get("_meta")
+    own = meta.get("claudeCode") if isinstance(meta, Mapping) else None
+    if isinstance(own, Mapping):
+        own = {key: value for key, value in own.items() if key != "toolResponse"}
+        kept["_meta"] = {**meta, "claudeCode": own}
+    raw = _text(update.get("rawOutput"))
+    ended = update.get("status") in ("completed", "failed")
+    if ended and raw and raw.strip() in (_text(update.get("content")) or ""):
+        del kept["rawOutput"]
+    return {**message, "params": {**params, "update": kept}}
 
 
 def _say(event: Mapping[str, Any]) -> None:
@@ -549,7 +587,7 @@ class _Connection:
             params = message.get("params") or {}
             update = params.get("update") or {} if method == "session/update" else {}
             if not (self.replaying and update.get("sessionUpdate") in _HISTORY):
-                self.keep({"from": "agent", "message": message})
+                self.keep({"from": "agent", "message": _once(message)})
                 if method == "session/update":
                     self._heard(params)
             if method is None:
