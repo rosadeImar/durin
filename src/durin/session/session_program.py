@@ -28,8 +28,9 @@ import shlex
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -689,10 +690,15 @@ def profile(lab: Lab, directory: Path) -> None:
     shell marks itself, and so all it starts, as what Linux kills first as memory runs out
     (``isolation.FIRST``), so that a command that takes it all ends and its lab's program goes on:
     the one its ``SHELL`` names, as Claude Code and OpenCode run theirs, as it starts bash, and a
-    login shell, as Codex runs its person's, by the profile."""
+    login shell, as Codex runs its person's, by the profile. A link its lab left there carries
+    neither file out of the session's folder."""
     environment = shell(lab, directory)
     home = Path(environment["HOME"])
+    if not home.resolve().is_relative_to(directory.resolve()):
+        raise ValueError(f"{home} lies outside its session, through a link")
     home.mkdir(parents=True, exist_ok=True)
+    for name in (".profile", "bash"):
+        (home / name).unlink(missing_ok=True)
     first = f"echo {FIRST} >| /proc/self/{SCORE}\n" if _first(lab) else ""
     (home / ".profile").write_text(f"{first}export PATH={shlex.quote(environment['PATH'])}\n")
     if first:
@@ -1288,11 +1294,18 @@ def rooms(directory: Path, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
     return jsonl_gained(directory / ROOMS, offset)
 
 
-def decode(records, *, source, state=None):
+def decode(records, *, source, state=None, tools=None):
     """A session file's records decoded by the program that wrote it (``adapter.reading``), given
-    ``state`` where an earlier read of the same file left one: the decoder a reader of events uses
+    ``state`` where an earlier read of the same file left one, and the listing the session's verbs
+    are read by, where it kept one (``lab_cli.read_tools``): the decoder a reader of events uses
     unless it names another."""
-    return adapter.reading(source).decode(records, source=source, state=state)
+    return adapter.reading(source).decode(records, source=source, state=state, tools=tools)
+
+
+def decoder(directory: Path) -> Callable[..., Iterator[dict[str, Any]]]:
+    """The decoder (``decode``) of the files of the session whose folder is ``directory``, by the
+    listing kept there."""
+    return partial(decode, tools=lab_cli.read_tools(directory))
 
 
 def common_events(artifacts, *, coverage=None, active=False, decode=decode):
@@ -1503,6 +1516,7 @@ __all__ = [
     "Session",
     "common_events",
     "decode",
+    "decoder",
     "first_message",
     "hold_thread",
     "identity",

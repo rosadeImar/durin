@@ -78,6 +78,12 @@ folder, its session and its turns.
    commit of the agent's folder, its large files, and the files it brings back, laid before the
    result is said to be read. Jobs asked together (`rmd.parallel`) run over one commit, and their
    files are laid once all have ended.
+   A run may lay its own client and commands in the session's folder, `tools/rmd.py` and
+   `tools/lab_cli.py`. `lab_cli.configure` then copies them into the session's `client/`, which the
+   agent's room holds read-only, and the shell runs them in place of this release's: they use the
+   standard library and each other alone, so a run's verbs change with no release of Durin. A
+   transcript's verbs are read by the listing kept there too, `client/tools.json`
+   (`session_program.decoder`).
    Where the run's listing names `why`, `work` shows `--why` and sends the reason with the command,
    required or optional as the listing says. Elsewhere it accepts the flag and leaves the reason out
    of the request. Every commit `work` makes has the same message, `Work snapshot`.

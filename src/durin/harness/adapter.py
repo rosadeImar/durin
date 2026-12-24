@@ -139,7 +139,8 @@ class Adapter:
     # its own at the same paths; and a person's login, or None for a program that runs on none.
     thread_files: Callable[[Path, str], list[Path]]
     login: Login | None
-    # The reader of its transcript: its decoder of a file's records into the common events, its
+    # The reader of its transcript: its decoder of a file's records into the common events, which
+    # reads the verbs its shell ran by its session's listing where given one (``tools``), its
     # thread files and whether a name is one, the model instructions as it frames a lab's, what
     # its model said, the session's evidence, and what a call typed, ran and posted and what a
     # part of a reply is. Its thread files and evidence are read in its home, or for a harness an
@@ -153,7 +154,7 @@ class Adapter:
     read_evidence: Callable[..., dict[str, Any]]
     typed_text: Callable[[Mapping[str, Any]], str]
     typed_commands: Callable[[Mapping[str, Any]], list[str]]
-    typed_posts: Callable[[Mapping[str, Any]], list[str]]
+    typed_posts: Callable[..., list[str]]
     reply_part: Callable[[str, Mapping[str, Any]], tuple[str, str]]
     # The text of a command its decoder gives, as its shell was given it.
     command_line: Callable[[Any], str]
