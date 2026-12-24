@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from durin import _json as json
-from durin.session import lab_cli
+from durin.session import lab_cli, rmd
 
 RESULT = {
     "name": "result",
@@ -203,7 +203,7 @@ def clone(tmp_path, monkeypatch):
 def _sent(folder: Path, *given: str, at: str | None = None) -> dict[str, str]:
     """What a work command's job has of ``folder`` beside what Git holds of it already."""
     staging = {"leave_out": LEFT_OUT, "over": 1024, "pointer": "{sha256} {size}"}
-    commit = lab_cli._committed(str(folder), given, staging, at)
+    commit = rmd._committed(str(folder), given, staging, at)
     listed = subprocess.check_output(["git", "ls-tree", "-rz", "--name-only", commit], text=True)
     return {
         name: subprocess.check_output(["git", "show", f"{commit}:{name}"], text=True)
@@ -279,7 +279,8 @@ def test_a_verb_runs_where_its_sandbox_grants_durins_folder_and_not_the_one_that
         holds / "durin",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    (holds / "durin/session/session_mcp.py").write_text("print('its own')\n")
+    with (holds / "durin/session/rmd.py").open("a") as client:
+        client.write("print('its own')\n")
     with session() as (configuration, _):
         holds.chmod(0o311)
         try:
@@ -365,8 +366,10 @@ def test_a_grade_that_waits_says_its_result_read_on_the_call_that_handed_it_over
     )
     assert said == lab_cli.READ
     # Both replies were on the lab's screen by then, the result last and without the ask.
+    waited = {"request_id": accepted["request_id"], "state": "pending"}
     final = {"request_id": accepted["request_id"], **graded}
-    assert shown == screen.getvalue() and shown.endswith(json.dumps(final, indent=2) + "\n")
+    assert shown == screen.getvalue()
+    assert [json.loads(line) for line in shown.splitlines()] == [waited, final]
 
 
 def test_a_session_gone_before_its_result_was_shown_costs_the_command_nothing(capsys, monkeypatch):
@@ -427,28 +430,30 @@ def test_a_command_whose_reader_has_gone_does_not_say_it_showed_its_result(monke
 
 def test_reactive_claude_age_heuristics_are_deleted():
     """Claude Code backgrounding is disabled at the harness boundary, so the old 110s age
-    heuristics (``_left``, ``WAITED``, ``CALLED``) no longer exist in ``lab_cli``."""
+    heuristics (``_left``, ``WAITED``, ``CALLED``) no longer exist in the client."""
     for name in ("_left", "WAITED", "CALLED"):
-        assert not hasattr(lab_cli, name)
+        assert not hasattr(lab_cli, name) and not hasattr(rmd, name)
 
 
+@pytest.mark.parametrize("client", ["command", "script"])
 @pytest.mark.parametrize("how", ["sigterm", "stderr_closed", "session_closed"])
-def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_path, how):
-    """Interrupting or detaching a followed ``work`` job after submission restores any
-    intermediate pushed files, never lays final outputs asynchronously, and never sends ``READ``."""
-    work_dir = tmp_path / "lab"
-    work_dir.mkdir()
-    (work_dir / "keep.txt").write_text("original\n")
-    pushed_dir = tmp_path / "pushed"
+def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(clone, how, client):
+    """Interrupting or detaching a followed ``work`` job after submission, a command's or a
+    script's, restores any intermediate pushed files, never lays final outputs asynchronously, and
+    never sends ``READ``."""
+    origin = str(clone.parent / "origin.git")
+    subprocess.check_call(["git", "init", "-q", "--bare", origin])
+    subprocess.check_call(["git", "remote", "add", "origin", origin])
+    (clone / "keep.txt").write_text("original\n")
+    pushed_dir = clone.parent / "pushed"
     pushed_dir.mkdir()
     (pushed_dir / "keep.txt").write_text("intermediate\n")
     (pushed_dir / "temp.txt").write_text("temp\n")
-    final_dir = tmp_path / "final"
+    final_dir = clone.parent / "final"
     final_dir.mkdir()
     (final_dir / "keep.txt").write_text("clobbered\n")
     (final_dir / "final.txt").write_text("late\n")
 
-    pushed_sent = threading.Event()
     release_final = threading.Event()
     heard: list[bytes] = []
 
@@ -456,10 +461,11 @@ def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_pa
         sock_path = Path(folder) / "socket"
         settings = {
             "socket": str(sock_path),
-            "work": {"folder": str(work_dir), "variables": [], "given": []},
+            "work": {"folder": str(clone), "variables": [], "given": []},
         }
         (Path(folder) / lab_cli.SETTINGS).write_text(json.dumps(settings))
-        (Path(folder) / lab_cli.LISTING).write_text(json.dumps([WORK]))
+        tool = {**WORK, "staging": {"leave_out": LEFT_OUT, "over": 1 << 20, "pointer": ""}}
+        (Path(folder) / lab_cli.LISTING).write_text(json.dumps([tool]))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.settimeout(10)
             listener.bind(str(sock_path))
@@ -469,11 +475,7 @@ def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_pa
                 conn, _ = listener.accept()
                 with conn, conn.makefile("rb") as stream:
                     call = json.loads(stream.readline())
-                    accept = {
-                        "call_id": call["call_id"],
-                        "request_id": call["request_id"],
-                        "cores": 1,
-                    }
+                    accept = {"call_id": call["call_id"], "request_id": "r1", "cores": 1}
                     conn.sendall(json.dumps(accept).encode() + b"\n")
                     push = {
                         "pushed": {
@@ -483,15 +485,14 @@ def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_pa
                         }
                     }
                     conn.sendall(json.dumps(push).encode() + b"\n")
-                    pushed_sent.set()
-                    if how == "session_closed":
-                        release_final.wait(10)
-                        return
                     release_final.wait(10)
+                    if how == "session_closed":
+                        return
                     final = {
                         "returncode": 0,
                         "output_path": str(final_dir),
                         "output_digests": {"keep.txt": "a", "final.txt": "b"},
+                        "read": False,
                     }
                     try:
                         conn.sendall(json.dumps(final).encode() + b"\n")
@@ -501,61 +502,73 @@ def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(tmp_pa
 
             server = threading.Thread(target=serve)
             server.start()
-            # Run `_followed` in a child process with real pipes so signals & pipe hangup are real.
-            driver = f"""
-import json, socket, sys, time
-from pathlib import Path
-sys.path.insert(0, {str(Path(lab_cli.__file__).resolve().parents[2])!r})
-from durin.session import lab_cli
-settings = json.loads(Path({str(Path(folder) / lab_cli.SETTINGS)!r}).read_text())
-conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-conn.connect(settings["socket"])
-req = {{"operation": "work", "call_id": "c1", "request_id": "r1"}}
-conn.sendall(json.dumps(req).encode() + b"\\n")
-reader = lab_cli._Reader(conn)
-accepted = json.loads(reader.readline())
-with conn:
-    sys.exit(lab_cli._followed(settings["work"], reader, conn, time.time(), accepted["request_id"]))
-"""
+            # A child process with real pipes, so signals & pipe hangup are real.
+            command = [sys.executable, "-I", lab_cli.__file__, folder, "work", "--", "make"]
+            script = [sys.executable, "-c", "import rmd; print(rmd.work('make'))"]
             proc = subprocess.Popen(
-                [sys.executable, "-I", "-c", driver],
+                command if client == "command" else script,
+                env={
+                    **os.environ,
+                    "PATH": f"{folder}:{os.environ['PATH']}",
+                    "PYTHONPATH": str(Path(rmd.__file__).parent),
+                },
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-            assert pushed_sent.wait(10)
-            assert proc.stdout is not None and proc.stdout.readline() == b"tick\n"
-            assert (work_dir / "keep.txt").read_text() == "intermediate\n"
-            assert (work_dir / "temp.txt").exists()
+            assert proc.stdout is not None and proc.stderr is not None
+            if client == "command":
+                assert proc.stdout.readline() == b"tick\n"
+            deadline = time.monotonic() + 10
+            while not (clone / "temp.txt").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert (clone / "keep.txt").read_text() == "intermediate\n"
+            assert (clone / "temp.txt").exists()
             if how == "sigterm":
                 proc.send_signal(signal.SIGTERM)
-                code = proc.wait(timeout=10)
-                assert code == 128 + signal.SIGTERM
-                assert proc.stderr is not None
-                err_text = proc.stderr.read().decode()
+                assert proc.wait(timeout=10) == 128 + signal.SIGTERM
+                again = {
+                    "command": "or run result r1 --wait.",
+                    "script": "or call rmd.result('r1', wait=True).",
+                }
                 assert (
                     "[work] r1 is still running (not cancelled): end your turn to wake on it, "
-                    "or run result r1 --wait."
-                ) in err_text
+                    + again[client]
+                ) in proc.stderr.read().decode()
             elif how == "stderr_closed":
-                assert proc.stderr is not None
                 proc.stderr.close()
-                code = proc.wait(timeout=4)
-                assert code == 1
+                assert proc.wait(timeout=4) == 1
             else:
                 release_final.set()
-                code = proc.wait(timeout=10)
-                assert code == 1
+                assert proc.wait(timeout=10) == 1
+                assert "the session closed before r1 ended" in proc.stderr.read().decode()
             release_final.set()
             server.join(10)
-            if proc.stdout:
-                proc.stdout.close()
-            if proc.stderr:
-                proc.stderr.close()
+            proc.stdout.close()
+            proc.stderr.close()
 
-    assert (work_dir / "keep.txt").read_text() == "original\n"
-    assert not (work_dir / "temp.txt").exists()
-    assert not (work_dir / "final.txt").exists()
+    assert (clone / "keep.txt").read_text() == "original\n"
+    assert not (clone / "temp.txt").exists()
+    assert not (clone / "final.txt").exists()
     assert heard == [] or heard == [b""]
+
+
+def test_a_reply_prints_on_one_line_where_no_terminal_reads_it(monkeypatch):
+    """A lab's program reads its shell's commands, whose indentation would fill its transcript; a
+    person at a terminal reads the same reply indented."""
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    printed = []
+    for screen in (io.StringIO(), Terminal()):
+        monkeypatch.setattr(sys, "stdout", screen)
+        with session({**DONE, "waiting": "1 note (Añ)"}) as (configuration, _):
+            assert lab_cli.main(["lab_cli.py", str(configuration), "result", "r-1"]) == 0
+        printed.append(screen.getvalue())
+    compact, indented = printed
+    assert compact.startswith('{"waiting":"1 note (Añ)",') and compact.count("\n") == 1
+    assert indented.count("\n") > 1 and json.loads(compact) == json.loads(indented)
 
 
 def test_a_grade_is_named_by_its_line_whatever_ends_it():
@@ -606,7 +619,7 @@ def test_wait_readable_closes_kqueue_without_context_manager(monkeypatch):
     ):
         monkeypatch.setattr(select_mod, name, val, raising=False)
 
-    reader = lab_cli._Reader(SimpleNamespace(fileno=lambda: 11))
+    reader = rmd._Reader(SimpleNamespace(fileno=lambda: 11))
     monkeypatch.setattr(reader, "detached", lambda: False)
     reader._wait_readable(22)
     assert closed == [True]

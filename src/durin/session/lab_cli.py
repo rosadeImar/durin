@@ -1,70 +1,47 @@
-"""A lab's verbs as commands of its shell: durin's one command-line tool.
+"""A lab's verbs as commands of its shell: durin's one command-line tool, over the one client of a
+session's socket (``durin.session.rmd``), which its scripts import.
 
 A lab's session answers each verb on its socket, and lists them with their schemas (``tools``).
 Before a lab's turns, ``configure`` asks for that listing, keeps it in the session's client's
-configuration (``LISTING``), which its shell's PATH holds, and writes there a command of each
-verb's name that runs this file: ``PYTHON -I lab_cli.py CONFIG VERB ARGUMENT...``. A verb's schema
-is its command (``parser``): its first required argument, or else the request_id it may take, is
-positional (``grade COMMIT``, ``result REQUEST_ID``), every other a flag (``--why``), a yes-or-no
-one taking no value and a list one given once for each item, its items separated by commas or both
-(``--refs a,b`` is ``--refs a --refs b``), and ``--help`` says the verb's description. A request_id
-it requires beside its first argument names the request it makes, and the tool names it (``named``)
-and writes the name on stderr as its session accepts it, ``[grade] ID accepted`` or ``[work] ID
-runs on …``, by which a reader of its program's record names the request (``requests``). A commit a
-grade names, such as ``HEAD``, is its full hash in the lab's own clone, which the tool reads there.
+configuration (``LISTING``), which its shell's PATH holds, lays the client there for its shell's
+Python (``rmd.py``), and writes there a command of each verb's name that runs this file:
+``PYTHON -I lab_cli.py CONFIG VERB ARGUMENT...``. A verb's schema is its command (``parser``): its
+first required argument, or else the request_id it may take, is positional (``grade COMMIT``,
+``result REQUEST_ID``), every other a flag (``--why``), a yes-or-no one taking no value and a list
+one given once for each item, its items separated by commas or both (``--refs a,b`` is ``--refs a
+--refs b``), and ``--help`` says the verb's description. A request_id it requires beside its first
+argument names the request it makes, and the tool names it and writes the name on stderr as its
+session accepts it, ``[grade] ID accepted`` or ``[work] ID runs on …``, by which a reader of its
+program's record names the request (``requests``). A commit a grade names, such as ``HEAD``, is its
+full hash in the lab's own clone, which the tool reads there.
 
-It sends the request on the session's socket as ``session_mcp`` does and prints the reply, starting
-with what waits for the lab that it has not read (``waiting``), so that a ``| head`` keeps it, in
-the reply's own form: a board's text after its line, and the rest as JSON, its first key (a JSON
-reader of the output reads it as the session's document), but a work job's result, which ends as an
-attached work command ends (``_end``). A reply that accepts the request it named, pending, is
-waited for: the tool asks ``result`` for it with ``wait``, which holds until its result is saved,
+It prints the reply starting with what waits for the lab that it has not read (``waiting``), so that
+a ``| head`` keeps it, in the reply's own form: a board's text after its line, and the rest as JSON,
+its first key (a JSON reader of the output reads it as the session's document), on one line where no
+terminal reads it, so that no indentation fills a transcript; but a work job's result, which ends as
+an attached work command ends (``rmd._ended``). A reply that accepts the request it named, pending,
+is waited for: the tool asks ``result`` for it with ``wait``, which holds until its result is saved,
 and prints that, unless ``--detach``, when the acceptance alone prints, its request_id read later
-with ``result REQUEST_ID``, which ``--wait`` holds until it has its result. A reply may say
-``"read": false`` beside a result it hands the lab, as one does whose call waited for that result,
-and the tool leaves it out as it prints the reply: its session then takes the result for read only
-once the tool, having shown it, says so on the reply's connection (``READ``), so a command its
-lab's turn ends before then leaves the result to its lab's wake. It exits 0 when the answer is
-done, pending or read, and 1 when it is refused or failed. A reader of its stdout that has gone, as
-``| head`` goes, ends nothing: what is left to print goes nowhere, and the command lays its files
-and ends with its own status, saying of no result printed after that that it showed it.
+with ``result REQUEST_ID``, which ``--wait`` holds until it has its result. A result a reply hands
+over is said taken (``READ``) only once the tool has shown it, so a command its lab's turn ends
+before then leaves the result to its lab's wake. It exits 0 when the answer is done, pending or
+read, and 1 when it is refused or failed. A reader of its stdout that has gone, as ``| head`` goes,
+ends nothing: what is left to print goes nowhere, and the command lays its files and ends with its
+own status, saying of no result printed after that that it showed it.
 
-``work`` is the one verb the tool builds itself (``work``): ``work [--why WHY] [--cores N] [--memory
-SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a job over a commit:
-the lab's folder as Git stages it, which the tool commits and pushes (``_committed``): every file
-Git tracks or neither tracks nor ignores, each ``--with``, the one way an ignored file crosses, and
-a repository of its own in the folder as its files, less what the verb's listing says a hand-over
-leaves out, whose bulk alone (``_BULK``) crosses where ``--with`` names it; a file over the
-listing's line as the pointer that names its bytes. The tool stages into
-an index of its own, kept in the clone's Git folder (``STAGED``), so that Git rereads only what
-changed since the last command, and one command of the lab at a time stages there, under a lock
-beside it; it commits on ``HEAD``, moving no branch, and pushes the commit to ``refs/work/COMMIT``,
-so that the run's store holds it. With ``--at``, the commit is one of the lab's clone in place of
-its folder, pushed as it is, or with ``--with`` a commit on it whose tree is its own with each path
-over it as the folder holds it, staged in an index of its own: a job is a run of a commit, and the
-folder is one way to make that commit. It names each link of the commit whose job will lack what it
-leads to here (``_outside``). The request carries the command and, where the listing names
-``why``, the reason given with ``--why``. It names the commit, the folder the command was typed in
-from the lab's folder and its shell's variables but the room's own (``_variables``). Its session
-asks on the same connection for the bytes of each large file the run holds nowhere, which it sends
-only where the folder's file holds the bytes the commit's pointer names (``_sent``). Accepted, it
-says what waits for the lab, as every reply does, and on how many cores, and stays on its
-connection: each push of its job prints what the job printed since and lays the files it made or
-changed in the lab's folder, and its result, after what waits for the lab, prints what is left, lays
-what the job ended with, each a new file in place of what was there (a link there is replaced, never
-written through), puts back as it was a file a push laid that the end does not hold, an ``--at``
-job's alike, at their paths in the lab's folder, and ends with its end line (its exit, time, cores,
-CPU, peak memory, files back, the cause of a job that ended before its command, and an attempt run
-again) and the job's status; its result shown, it says so on its connection (``READ``), which its
-session takes for the result's read, and a command that leaves before then leaves the result to its
-lab's wake. With ``--detach`` it prints the acceptance and leaves; ``result
-REQUEST_ID`` then reads it, and once its job has ended ends as the attached command would have, each
-time it is read, ``--wait`` holding until then: what waits for the lab, the tail of what its job
-printed, its files laid, its end line, its time its job's own, and its job's status.
+``work`` is the one verb whose command is no form of its schema (``work``): ``work [--why WHY]
+[--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a
+job over a commit, the lab's folder's or ``--at``'s (``rmd._Job``). Accepted, it says what waits for
+the lab, as every reply does, and on how many cores, and stays: it prints what its job prints and
+lays the files it made or changed as they come, and ends with its end line and the job's status.
+With ``--detach`` it prints the acceptance and leaves; ``result REQUEST_ID`` then reads it, and once
+its job has ended ends as the attached command would have, each time it is read, ``--wait`` holding
+until then: what waits for the lab, the tail of what its job printed, its files laid, its end line,
+its time its job's own, and its job's status.
 
 ``operations`` reads the verbs a shell command ran back from what a program recorded of it, for a
 reader of transcripts: each verb with its arguments as the command typed them and the request it
-made, by the line it wrote. It uses the standard library and Durin's JSON (``durin._json``) alone.
+made, by the line it wrote. It uses the standard library and Durin's own modules alone.
 """
 
 from __future__ import annotations
@@ -73,27 +50,37 @@ import importlib.util
 import json
 import os
 import re
-import select
 import shlex
-import signal
-import stat
-import subprocess
+import shutil
 import sys
-import threading
-import time
-import uuid
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+if __name__ == "__main__":
+    # Durin's package, importable where this file is run alone with ``-I``: the one this file is in,
+    # loaded from its own folder. A search of the folder that holds it finds none in a sandbox that
+    # grants the package's folder alone, since Python lists a folder to find a package there. That
+    # folder is still searched for what lies beside the package.
+    package = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(package.parent))
+    spec = importlib.util.spec_from_file_location(
+        "durin", package / "__init__.py", submodule_search_locations=[str(package)]
+    )
+    assert spec is not None and spec.loader is not None
+    sys.modules["durin"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sys.modules["durin"])
+
+from durin.session import rmd
 
 if TYPE_CHECKING:
     from durin.session.session_program import Lab
 
-# A session's client's configuration, a folder of its session's: its settings, and Git's remote
-# helper for a lab's island repository (the run's shared Git repository, of which each of its labs
-# has a clone), which Git runs for the `origin` a lab's clone names.
-CONFIG, SETTINGS, GIT = "client", "client.json", "git-remote-durin"
+# A session's client's configuration, a folder of its session's, and in it Git's remote helper for a
+# lab's island repository (the run's shared Git repository, of which each of its labs has a clone),
+# which Git runs for the `origin` a lab's clone names.
+CONFIG, GIT = "client", "git-remote-durin"
 ORIGIN = "durin::island"
 # The same helper by the name a run started before 2.0.0 gives its clones' `origin`
 # (`rosa-local::island`), from code of its own that it keeps to its end: laid too, so that its labs
@@ -103,13 +90,11 @@ GIT_BEFORE = "git-remote-rosa-local"
 # (`durin.computer.host`), in the island repository, which takes it once: by its session's folder's
 # name, its proposal id, since a lab's own name may hold a space and no ref may.
 ENDS = "refs/ends/"
-# The listing a session's client's configuration keeps, beside its settings.
-LISTING = "tools.json"
-# What a shell keeps of its own among its variables, which a work command's job's shell sets again,
-# and what this tool's Python sets as it starts where the locale is C (PEP 538).
-_SHELLS_OWN = frozenset({"PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE"})
+# What its client keeps in its configuration, and says and hears on its socket, which it owns.
+SETTINGS, LISTING, READ = rmd.SETTINGS, rmd.LISTING, rmd.READ
+PUSHED, ENDED, _SHELLS_OWN = rmd.PUSHED, rmd.ENDED, rmd._SHELLS_OWN
 # The verbs a reader of a transcript knows by name, each by its positional argument, and those
-# whose request the tool names (``named``).
+# whose request the tool names.
 POSITIONAL: Mapping[str, str | None] = {
     "grade": "commit",
     "work": None,
@@ -120,25 +105,6 @@ POSITIONAL: Mapping[str, str | None] = {
     "board": None,
 }
 NAMES = frozenset({"grade", "work"})
-# What a work command's client lays of what its job made, as its session's lines name it: each
-# push's files under its place, and at its result the files of its output, beside their names. A
-# place is a path, or one from the lab's folder where the lab's folder is on its person's computer,
-# as our end (the run's server side) gives it.
-PUSHED = ("path", "files")
-ENDED = ("output_path", "output_digests")
-# The line a client writes back on its connection once it has shown its lab the result its session
-# handed it there (``_said``), the one sign our end takes for the result's read: after a reply that
-# says ``"read": false`` beside its result, printed while its stdout still had a reader (``main``),
-# and after a work command's end, which every session waits to hear and whose end line went to its
-# stderr (``_followed``). It is said nowhere else, since a session that asked for nothing may have
-# closed its side already. A result whose client goes without it is left to its lab's wake.
-READ = b'{"read": true}\n'
-# Where a work command's client keeps its index and what it knows of its folder's large files, in
-# its lab's clone's Git folder, so that Git's record of each file holds from command to command.
-STAGED = "durin"
-# Where every job of the run sees its task, read-only, as a lab's room does: a link there leads
-# where it led.
-TASK = "/task"
 # A verb's name as the session's listing gives it, which names a command of its shell.
 _VERB = re.compile(r"[a-z][a-z0-9_-]*")
 # The flags a reader knows take no value.
@@ -157,21 +123,21 @@ def config(directory: Path) -> Path:
 
 def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
     """A session's client before its turns, written by trusted code: its configuration
-    (``config``). Its settings name the session's socket of a lab that has one and, for a lab that
-    has work (``Lab.cores``), what its ``work`` command reads: the lab's folder, the names of the
-    lab's own variables its shell is given, its PATH among them, which a work command's job takes
-    as the shell has them, and of what else its shell holds, those its job is not given: what the
-    room gives it, its proxy's whatever its network, and what its program sets there (``shell``,
-    its record's, by name or by a prefix ending in ``*``). Beside them,
-    for a lab with a socket, are ``GIT``, the program Git runs for the lab's clone's ``ORIGIN``
-    (and, as ``GIT_BEFORE``, for an older run's clone), which frames Git on the session's socket
-    (``session_mcp --git``), so that the lab pushes to and fetches from the island repository
+    (``config``). It holds the client itself, ``rmd.py``, which its shell's Python imports
+    (``_importable``), and its settings. They name the session's socket of a lab that has one and,
+    for a lab that has work (``Lab.cores``), what a work command reads: the lab's folder, the most
+    cores its work holds, the names of the lab's own variables its shell is given, its PATH among
+    them, which a work command's job takes as the shell has them, and of what else its shell holds,
+    those its job is not given: what the room gives it, its proxy's whatever its network, and what
+    its program sets there (``shell``, its record's, by name or by a prefix ending in ``*``).
+    Beside them, for a lab with a socket, are ``GIT``, the program Git runs for the lab's clone's
+    ``ORIGIN`` (and, as ``GIT_BEFORE``, for an older run's clone), which frames Git on the session's
+    socket (``session_mcp --git``), so that the lab pushes to and fetches from the island repository
     through its session; and a command of each verb its session lists on the socket (``tools``),
     with the listing, which run the lab's tool (``durin.session.lab_cli``). It asks on the socket,
     so a caller that serves the socket's calls in its own loop runs it in a thread."""
-    # Imported here: run as a file, this tool has its package on its path only once it starts.
     from durin import _json as json
-    from durin.session import isolation, session_mcp, session_program
+    from durin.session import session_mcp, session_program
 
     # A login shell, whose system's profile sets a PATH of its own, reads the lab's from its home.
     session_program.profile(lab, directory)
@@ -181,24 +147,18 @@ def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
         document["socket"] = str(lab.socket)
     if lab.cores is not None:
         own = {*lab.environment, "PATH"}
+        # What the room and its program give its shell beside the lab's own (``rmd._variables``).
+        room = {*session_program.shell(lab, directory), *session_program.proxy_environment()}
         document["work"] = {
             "folder": str((directory / "lab").resolve()),
+            "cores": lab.cores,
             "variables": sorted(own),
-            # What the room and its program give its shell beside the lab's own (``_variables``).
-            "given": [
-                *sorted(
-                    {
-                        *session_program.shell(lab, directory),
-                        *session_program.proxy_environment(),
-                        *(() if lab.walled else (isolation.SHELL_ID,)),
-                    }
-                    - own
-                ),
-                *shell,
-            ],
+            "given": [*sorted(room - own), *shell],
         }
     folder = config(directory)
     folder.mkdir(exist_ok=True)
+    shutil.copyfile(rmd.__file__, folder / "rmd.py")
+    _importable(lab, directory)
     (folder / SETTINGS).write_text(json.dumps(document) + "\n", encoding="utf-8")
     if lab.socket is None:
         return folder
@@ -218,9 +178,71 @@ def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
     return folder
 
 
-def named() -> str:
-    """A request's name, its own: a stem no other request holds and its number, the first."""
-    return f"{uuid.uuid4().hex[:16]}-1"
+def _importable(lab: Lab, directory: Path) -> None:
+    """``import rmd`` in the lab's shell whatever its PYTHONPATH: a file naming the client's
+    configuration (``rmd.pth``) where each Python of its shell looks for packages. Where the
+    session already owns its virtual environment inside ``directory``, the file sits in its
+    ``site-packages``; where it runs a shared interpreter outside ``directory`` (which, when itself
+    a virtual environment, ignores ``HOME``), a thin session virtual environment in the client's
+    configuration chains that interpreter's packages with ``rmd.pth``; and in a wall ``HOME`` holds
+    it too for any base Python called by path. Nothing is laid outside the session's folder: not in
+    an interpreter others share, nor through a link its lab made."""
+    from durin.session import session_program
+
+    top = directory.resolve()
+    chosen = lab.python[0] if lab.python else Path(sys.executable).parent
+    root = chosen.parent
+    packages = [
+        each
+        for each in root.glob("lib/python*/site-packages")
+        if each.resolve().is_relative_to(top)
+    ]
+    lines = [str(config(directory).absolute())]
+    overlay = config(directory) / "python"
+    if not packages and overlay.resolve().is_relative_to(top):
+        exe = chosen / "python3" if (chosen / "python3").exists() else Path(sys.executable)
+        base = exe.resolve()
+        cfg = root / "pyvenv.cfg"
+        if cfg.is_file():
+            for raw in cfg.read_text(encoding="utf-8").splitlines():
+                key, _, value = raw.partition("=")
+                candidate = Path(value.strip()) / exe.name
+                if key.strip() == "home" and candidate.is_file():
+                    base = candidate.resolve()
+        shared = sorted(root.glob("lib/python*/site-packages")) if cfg.is_file() else []
+        version = (
+            shared[0].parent.name
+            if shared
+            else next(
+                (each.name for each in (root / "lib").glob("python3.*") if each.is_dir()),
+                "python{}.{}".format(*sys.version_info),
+            )
+        )
+        (overlay / "bin").mkdir(parents=True, exist_ok=True)
+        for name in dict.fromkeys(("python", "python3", version)):
+            link = overlay / "bin" / name
+            link.unlink(missing_ok=True)
+            link.symlink_to(base)
+        system_sites = "false" if shared else "true"
+        (overlay / "pyvenv.cfg").write_text(
+            f"home = {base.parent}\ninclude-system-site-packages = {system_sites}\n",
+            encoding="utf-8",
+        )
+        overlay_site = overlay / "lib" / version / "site-packages"
+        overlay_site.mkdir(parents=True, exist_ok=True)
+        overlay_lines = [
+            *(f"import site; site.addsitedir({str(each.resolve())!r})" for each in shared),
+            *lines,
+        ]
+        (overlay_site / "rmd.pth").write_text("\n".join(overlay_lines) + "\n", encoding="utf-8")
+    if lab.walled:
+        home = Path(session_program.shell(lab, directory)["HOME"])
+        versions = {"python{}.{}".format(*sys.version_info), *(p.parent.name for p in packages)}
+        packages += [home / ".local/lib" / version / "site-packages" for version in versions]
+    for path in (each / "rmd.pth" for each in packages):
+        if path.resolve().is_relative_to(top):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _command(
@@ -290,136 +312,136 @@ def _items(word: str) -> list[str]:
     return [item.strip() for item in word.split(",") if item.strip()]
 
 
-def _commit(name: str) -> str | None:
-    """A commit's full hash in the lab's own clone, where the command runs; None where the clone
-    holds no such commit."""
-    found = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"],
-        capture_output=True,
-        text=True,
-    )
-    return found.stdout.strip() if found.returncode == 0 else None
-
-
 # Whether the reader of this command's stdout has gone (``_out``): what it has printed since
 # reached no one.
 _reader_gone = False
 
 
 def _out(text: str) -> None:
-    """``text`` on stdout. A reader that has gone, as ``| head`` goes, ends nothing: stdout points
-    at /dev/null from then on (Python's own recipe for a closed pipe), so the command goes on to
-    lay its files and ends with its own status."""
+    """``text`` on stdout. A reader that has gone, as ``| head`` goes, ends nothing: the command
+    goes on to lay its files and ends with its own status."""
     global _reader_gone
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
     except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        rmd._silence(sys.stdout)
         _reader_gone = True
 
 
 def _printed(reply: Mapping[str, Any]) -> None:
     """A reply as the lab reads it, starting with what waits for it, in the reply's own form: a
-    board's reply, which is text, with its line, and a reply that is JSON with its first key."""
+    board's reply, which is text, with its line, and a reply that is JSON with its first key, on one
+    line where no terminal reads it."""
     rest = {key: value for key, value in reply.items() if key not in {"call_id", "board"}}
     if isinstance(reply.get("board"), str):
-        _out(f"{_waiting(reply)}{reply['board']}\n")
+        _out(f"{rmd._waiting(reply)}{reply['board']}\n")
         rest.pop("waiting", None)
     elif "waiting" in rest:
         rest = {"waiting": rest.pop("waiting"), **rest}
-    _out(f"{json.dumps(rest, ensure_ascii=False, indent=2)}\n")
+    form = {"indent": 2} if sys.stdout.isatty() else {"separators": (",", ":")}
+    _out(f"{json.dumps(rest, ensure_ascii=False, **form)}\n")
 
 
-def _waiting(reply: Mapping[str, Any]) -> str:
-    """The line of what waits for the lab, when anything does."""
-    return f"waiting: {reply['waiting']}\n" if isinstance(reply.get("waiting"), str) else ""
+class _Command(rmd._Script):
+    """A command as who asks: of the session its configuration names, told in a command's words, and
+    what its job prints its own output."""
 
+    via = None
+    RUNS = (
+        "[work] {id} runs on {cores} cores; what it prints and the files it makes follow here. "
+        "Ending this command leaves it running: result {id} reads it and lays its files once it "
+        "has ended (--wait waits for that), cancel {id} --why WHY stops it.\n"
+    )
+    DETACHED = (
+        "[work] {id} runs on {cores} cores, detached: result {id} reads it and lays its files once "
+        "it has ended (--wait waits for that).\n"
+    )
+    AGAIN = (
+        "[work] Its job began again (attempt {attempt}); what it prints follows from its start.\n"
+    )
+    LEFT = (
+        "[work] {id} is still running (not cancelled): end your turn to wake on it, or run "
+        "result {id} --wait.\n"
+    )
+    END = "[work] Its job ended"
 
-def _failed(reply: Mapping[str, Any]) -> bool:
-    return "error" in reply or reply.get("state") in {"failed", "unknown"}
+    def __init__(self, settings: Mapping[str, Any]) -> None:
+        self.settings = settings
+        self.again()
+
+    def address(self) -> str:
+        return self.settings["socket"]
+
+    def show(self, stdout: str, stderr: str) -> None:
+        _out(stdout)
+        rmd._tell(stderr)
+
+    @property
+    def gone(self) -> bool:
+        return _reader_gone
 
 
 def main(argv: Sequence[str]) -> int:
-    from durin.session import session_mcp
-
     configuration, verb, words = Path(argv[1]), argv[2], list(argv[3:])
     listing = json.loads((configuration / LISTING).read_text(encoding="utf-8"))
     settings = json.loads((configuration / SETTINGS).read_text(encoding="utf-8"))
     tool = next(tool for tool in listing if tool["name"] == verb)
-    if verb == "work":
-        return work(settings, tool, words)
-    command, names = parser(tool)
+    try:
+        return (work if verb == "work" else _asked)(settings, tool, words)
+    except (OSError, ValueError) as error:
+        rmd._tell(f"{verb}: the session's socket: {type(error).__name__}: {error}\n")
+        return 1
+
+
+def _asked(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[str]) -> int:
+    """A verb whose schema is its command, asked and its reply printed: the command's status."""
+    verb, (command, names) = tool["name"], parser(tool)
     given = vars(command.parse_args(words))
     detach = given.pop("detach", False)
-    arguments = {key: value for key, value in given.items() if value is not None}
+    arguments = rmd._given(**given)
     if names is not None:
-        arguments[names] = named()
+        arguments[names] = rmd._named()
     if isinstance(arguments.get("commit"), str):
         # A name the clone does not know goes as it is, for its session to refuse in its words.
-        arguments["commit"] = _commit(arguments["commit"]) or arguments["commit"]
-    socket = settings["socket"]
-    try:
-        reply, connection = session_mcp._asked(socket, verb, arguments)
-        if names is not None and isinstance(reply.get("request_id"), str) and "error" not in reply:
-            sys.stderr.write(f"[{verb}] {reply['request_id']} accepted\n")
-            sys.stderr.flush()
-        if (
-            names is not None
-            and not detach
-            and reply.get("state") == "pending"
-            and isinstance(reply.get("request_id"), str)
-        ):
-            connection.close()
-            _printed(reply)
-            reply, connection = session_mcp._asked(
-                socket, "result", {"request_id": reply["request_id"], "wait": True}
-            )
-    except (OSError, ValueError) as error:
-        print(f"{verb}: the session's socket: {type(error).__name__}: {error}", file=sys.stderr)
-        return 1
-    with connection:
-        asked = reply.pop("read", None) is False
-        status = _replied(settings, verb, reply)
-        # A result printed to a reader that had gone was shown to no one, as a command that
-        # outlives its lab's turn finds: it says nothing, and the result is left to its lab's wake.
-        if asked and not _reader_gone:
-            _said(connection)
-    return status
+        arguments["commit"] = rmd._commit(arguments["commit"]) or arguments["commit"]
+    with rmd._Call(settings["socket"], verb, arguments, None) as asked:
+        reply = asked.said()
+        named = reply.get("request_id") if names is not None and "error" not in reply else None
+        if named is not None:
+            rmd._tell(f"[{verb}] {named} accepted\n")
+        if named is None or detach or reply.get("state") != "pending":
+            return _replied(settings, verb, reply, asked)
+    _printed(reply)
+    with rmd._Call(settings["socket"], "result", {"request_id": named, "wait": True}, None) as held:
+        return _replied(settings, verb, held.said(), held)
 
 
-def _replied(settings: Mapping[str, Any], verb: str, reply: Mapping[str, Any]) -> int:
-    """A verb's last reply, shown: the command's status. A work job's result, once its job has
-    ended, ends as an attached work command does: what it printed, the tail of its logs here, its
-    files laid, its end line and its job's status; a pending one names no output, and prints as any
-    reply."""
+def _replied(
+    settings: Mapping[str, Any], verb: str, reply: Mapping[str, Any], asked: rmd._Call
+) -> int:
+    """A verb's last reply, shown, and its result then said taken: the command's status. A work
+    job's result, once its job has ended, ends as an attached work command does: what it printed,
+    the tail of its logs here, its files laid, its end line and its job's status; a pending one
+    names no output, and prints as any reply."""
     if verb == "result" and "work" in settings and ENDED[1] in reply:
         log = reply.get("log_tail") or ""
+        ended = {**reply, "stdout": log if log.strip() else ""}
         seconds = (reply.get("usage") or {}).get("allocated_seconds")
-        return _end(settings["work"], {**reply, "stdout": log if log.strip() else ""}, seconds)
-    _printed(reply)
-    return 1 if _failed(reply) else 0
+        folder = settings["work"]["folder"]
+        status = rmd._ended(_Command(settings), ended, seconds, folder)["exit_code"]
+    else:
+        _printed(reply)
+        status = 1 if "error" in reply or reply.get("state") in {"failed", "unknown"} else 0
+    # A result printed to a reader that had gone was shown to no one, as a command that outlives its
+    # lab's turn finds: it says nothing, and the result is left to its lab's wake.
+    if not _reader_gone:
+        asked.taken()
+    return status
 
 
 # The usage of the work verb, which the tool builds itself rather than from its schema.
 WORK_USAGE = "work [--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND"
-# What a snapshot of the folder leaves out as bulk alone (the listing's ``leave_out``), and so not
-# where --with names it. The rest it leaves out holds keys, logins and caches, which never cross.
-_BULK = ("data", "datasets")
-# Why a path that is there may add no file to its job.
-_NONE = "it is empty, in a submodule, or what work never sends (a key, a login, a cache, .git)"
-_SIZES = {"": 1, "K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40}
-
-
-def _size(text: str) -> int:
-    """A size as a lab types it: bytes, or a number with K, M, G or T (binary, ``iB`` or ``B``
-    after it allowed), ``8G`` or ``512MiB``."""
-    import argparse
-
-    found = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMGT]?)(?:i?B)?", text.strip(), re.IGNORECASE)
-    if found is None:
-        raise argparse.ArgumentTypeError(f"{text!r} is no size: write it as 8G or 512M")
-    return int(float(found[1]) * _SIZES[found[2].upper()])
 
 
 def _work_parser(tool: Mapping[str, Any]):
@@ -428,28 +450,18 @@ def _work_parser(tool: Mapping[str, Any]):
     schema = tool.get("inputSchema", {})
     properties = schema.get("properties", {})
     listed = "why" in properties
-    required = listed and "why" in schema.get("required", ())
-    usage, why = WORK_USAGE, argparse.SUPPRESS
+    usage, why = WORK_USAGE, None
     if listed:
-        flag = "--why WHY" if required else "[--why WHY]"
+        flag = "--why WHY" if "why" in schema.get("required", ()) else "[--why WHY]"
         usage = WORK_USAGE.replace("work", f"work {flag}", 1)
         why = properties["why"].get("description") or "Why run this command?"
         why += ' For example, work --why "Check whether the smaller cache saves memory" -- ./bench'
     command = _command("work", tool.get("description"), {"--why": why} if listed else {}, usage)
-
-    def reason(text: str) -> str | None:
-        if not listed:
-            # Older sessions refuse any field their listing does not name.
-            return None
-        if required and not text.strip():
-            raise argparse.ArgumentTypeError("the reason cannot be blank")
-        return text
-
-    command.add_argument("--why", required=required, type=reason, help=why)
+    command.add_argument("--why", help=why if listed else argparse.SUPPRESS)
     command.add_argument("--cores", type=int, help="The cores its job holds: 1 unless given.")
     command.add_argument(
         "--memory",
-        type=_size,
+        metavar="SIZE",
         help="The memory its job may hold, 8G say: your work's most unless given.",
     )
     command.add_argument(
@@ -480,643 +492,43 @@ def _work_parser(tool: Mapping[str, Any]):
     return command
 
 
-def _git(folder: str, *words: str, data: bytes = b"", index: str | None = None) -> bytes:
-    return subprocess.run(
-        ["git", *words],
-        cwd=folder,
-        input=data,
-        capture_output=True,
-        check=True,
-        env={**os.environ, **({"GIT_INDEX_FILE": index} if index else {})},
-    ).stdout
-
-
-def _names(listed: bytes) -> list[str]:
-    return [os.fsdecode(name) for name in listed.split(b"\0") if name]
-
-
-def _under(name: str, paths: Iterable[str]) -> bool:
-    """Whether ``name`` is one of ``paths`` or lies in one, ``.`` the whole folder."""
-    return any(each in (".", name) or name.startswith(f"{each}/") for each in paths)
-
-
-def _literal(names: Iterable[str]) -> list[str]:
-    return [f":(literal){name}" for name in names]
-
-
-def _committed(
-    folder: str, given: Sequence[str], staging: Mapping[str, Any], at: str | None = None
-) -> str:
-    """The commit of the lab's folder as it stands (the module's docstring), staged into the
-    index kept at ``STAGED``, from what Git says changed since that index recorded it. The verb's
-    listing gives ``staging``: its pathspecs that leave out what a hand-over leaves out, the size
-    over which a file is its pointer and the pointer's form. One command of the lab at a time
-    stages there. With ``at``, a commit of the clone (``work --at``), it is that commit's tree with
-    each of ``given`` over it as the folder holds it, on that commit, staged in an index of its
-    own that starts from the commit's tree."""
-    import fcntl
-
-    clone = _git(folder, "rev-parse", "--absolute-git-dir").decode().strip()
-    kept = os.path.join(clone, STAGED)
-    os.makedirs(kept, exist_ok=True)
-    with open(os.path.join(kept, "lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return _staged(folder, clone, given, staging, at)
-
-
-def _staged(
-    folder: str,
-    clone: str,
-    given: Sequence[str],
-    staging: Mapping[str, Any],
-    at: str | None,
-) -> str:
-    """``_committed``'s commit, staged in an index kept in the ``clone``'s Git folder and with the
-    record of its large files kept there, under its lock."""
-    import hashlib
-
-    kept = os.path.join(clone, STAGED)
-    if at is None:
-        index = os.path.join(kept, "index")
-        if not os.path.exists(index) and os.path.exists(os.path.join(clone, "index")):
-            # The clone's own index records each file Git checked out: its first command rereads
-            # none.
-            with open(os.path.join(clone, "index"), "rb") as source, open(index, "wb") as copy:
-                copy.write(source.read())
-        asked = ["git", "rev-parse", "--verify", "--quiet", "HEAD"]
-        head = subprocess.run(asked, cwd=folder, capture_output=True, text=True).stdout.strip()
-    else:
-        index, head = os.path.join(kept, "index-at"), at
-        _git(folder, "read-tree", at, index=index)
-    leave_out = list(staging["leave_out"])
-    # A --with path crosses with the bulk a snapshot leaves out, and with nothing else it does.
-    bulk = {f":(exclude,glob)**/{name}/**": f":(glob)**/{name}/**" for name in _BULK}
-    never = [spec for spec in leave_out if spec not in bulk]
-
-    def listed(*paths: str, out: Sequence[str], ignored: bool = False) -> list[str]:
-        """What changed under ``paths`` since the index recorded it, and what it does not hold, an
-        ignored file only when asked, less what ``out`` leaves out; a repository of its own as one
-        name ending in a slash."""
-        standard = () if ignored else ("--exclude-standard",)
-        words = ("ls-files", "-z", "-m", "-o", *standard, "--", *paths, *out)
-        return _names(_git(folder, *words, index=index))
-
-    def staged(*words: str, specs: Iterable[str]) -> None:
-        listing = "".join(f"{spec}\0" for spec in specs).encode()
-        words = (*words, "--pathspec-from-file=-", "--pathspec-file-nul")
-        _git(folder, *words, data=listing, index=index)
-
-    # The folder as it stands, but under --at, where only the --with paths are its.
-    changed = listed(".", out=leave_out) if at is None else []
-    # An ignored file an earlier --with sent is in the index, a large one as its pointer, so Git
-    # lists it as changed once its bytes are not the index's. It leaves the index here, before
-    # --with's paths are listed, which stages it again below if it is still there: named among
-    # those to leave out, Git would refuse it as ignored.
-    kept_ignored = set(
-        _names(_git(folder, "ls-files", "-z", "-c", "-i", "--exclude-standard", index=index))
-    )
-    if kept_ignored and head:
-        # One the lab committed itself stays: Git stages it as any file it tracks.
-        kept_ignored -= set(_names(_git(folder, "ls-tree", "-r", "-z", "--name-only", head)))
-    again = [name for name in changed if name in kept_ignored]
-    if again:
-        staged("rm", "--cached", "-f", "-q", specs=_literal(again))
-        changed = [name for name in changed if name not in kept_ignored]
-    named = listed(*_literal(given), out=never, ignored=True) if given else []
-    # A repository of its own in the folder is one entry to Git, which takes none of its files: the
-    # tool stages them itself, each time, as that repository lists them.
-    nested = sorted({name[:-1] for name in (*changed, *named) if name.endswith("/")})
-    inside = []
-
-    def list_inside(each: str, *specs: str) -> None:
-        names = _names(_git(os.path.join(folder, each), "ls-files", "-z", "-c", "-o", *specs))
-        inside.extend(f"{each}/{name}" for name in names)
-
-    for each in nested:
-        list_inside(each, "--exclude-standard", "--", ".", *leave_out)
-        if any(_under(each, [path]) for path in given):
-            list_inside(each, "--", ".", *never)
-    for path in given:
-        # Of a path in such a repository Git says nothing from the folder, whose commit holds a
-        # submodule as one entry and none of its files.
-        above = next(
-            (
-                str(each)
-                for each in PurePosixPath(path).parents[:-1]
-                if os.path.lexists(os.path.join(folder, each, ".git"))
-            ),
-            None,
-        )
-        if above is not None and not _git(
-            folder, "ls-files", "-s", "--", *_literal([above]), index=index
-        ).startswith(b"160000 "):
-            list_inside(above, "--", *_literal([os.path.relpath(path, above)]), *never)
-    large = {}
-    for name in dict.fromkeys((*changed, *named, *inside)):
-        try:
-            status = os.lstat(os.path.join(folder, name))
-        except FileNotFoundError:
-            continue
-        if stat.S_ISREG(status.st_mode) and status.st_size > staging["over"]:
-            large[name] = status
-
-    # What Git would stage itself, but the tool stages otherwise: an ignored path it never stages,
-    # and naming one, even to leave it out, Git refuses.
-    shut = [
-        f":(exclude,literal){name.rstrip('/')}"
-        for name in changed
-        if name.endswith("/") or name in large
-    ]
-    if at is None:
-        staged("add", "-A", specs=[".", *leave_out, *shut])
-    # A --with path crosses whatever Git says of it: its files as they changed, each by its name.
-    forced = [name for name in named if not name.endswith("/") and name not in large]
-    if forced:
-        staged("add", "-A", "-f", specs=_literal(forced))
-    # What an earlier command sent with --with goes only with --with: an ignored file leaves the
-    # index, and one of the bulk is there as HEAD has it, if it does.
-    stale = _names(_git(folder, "ls-files", "-z", "-c", "-i", "--exclude-standard", index=index))
-    if stale and head:
-        held = set(_names(_git(folder, "ls-tree", "-r", "-z", "--name-only", head)))
-        stale = [name for name in stale if name not in held]
-    if left := [bulk[spec] for spec in leave_out if spec in bulk]:
-        words = (
-            ("diff-index", "--cached", "--name-only", "-z", head) if head else ("ls-files", "-z")
-        )
-        stale += _names(_git(folder, *words, "--", *left, index=index))
-    if stale := [name for name in dict.fromkeys(stale) if not _under(name, given)]:
-        out = ("reset", "-q", head) if head else ("rm", "--cached", "-f", "-q")
-        staged(*out, specs=_literal(stale))
-    if nested:
-        staged("rm", "--cached", "-f", "-r", "-q", "--ignore-unmatch", specs=_literal(nested))
-    if small := "".join(f"{name}\0" for name in inside if name not in large).encode():
-        words = ("update-index", "--add", "--remove", "-z", "--stdin")  # Git lists a file now gone
-        _git(folder, *words, data=small, index=index)
-    memory = os.path.join(kept, "large.json")
-    try:
-        with open(memory, encoding="utf-8") as stream:
-            known = json.load(stream)
-    except (OSError, ValueError):
-        known = {}
-    lines, now = [], {}
-    for name, status in large.items():
-        record = [status.st_size, status.st_mtime_ns, status.st_ino]
-        if known.get(name, [])[:3] == record:
-            record = known[name]
-        else:
-            with open(os.path.join(folder, name), "rb") as stream:
-                record.append(hashlib.file_digest(stream, "sha256").hexdigest())
-        now[name] = record
-        text = staging["pointer"].format(sha256=record[3], size=status.st_size).encode()
-        blob = _git(folder, "hash-object", "-w", "--stdin", data=text).decode().strip()
-        mode = "100755" if status.st_mode & stat.S_IXUSR else "100644"
-        lines.append(f"{mode} {blob}\t{name}\0")
-    if lines:
-        _git(
-            folder, "update-index", "-z", "--index-info", data="".join(lines).encode(), index=index
-        )
-    with open(memory, "w", encoding="utf-8") as stream:
-        json.dump({**known, **now}, stream)
-    tree = _git(folder, "write-tree", index=index).decode().strip()
-    parents = ("-p", head) if head else ()
-    # The lab's shell names its author to Git; a shell that does not still commits.
-    named = ("-c", "user.name=lab", "-c", "user.email=lab@lab")
-    # Others can read the run's Git history. Keep the command and the reason out of it.
-    made = _git(folder, *named, "commit-tree", tree, *parents, "-m", "Work snapshot")
-    return made.decode().strip()
-
-
-def _outside(folder: str, commit: str) -> list[str]:
-    """What the tool says of each link of the commit whose job will lack what it leads to here: one
-    that leads, from where it sits in the lab's folder, to something that is here, outside the
-    folder and outside the task (``TASK``), which its job has as the room does. A link to nothing
-    here is no loss, and is not named: a dead link, said at every command, would fill what the lab
-    reads."""
-    top, said = os.path.realpath(folder), []
-    links = [
-        (head.split()[2], name)
-        for head, _, name in (
-            entry.partition("\t") for entry in _names(_git(folder, "ls-tree", "-r", "-z", commit))
-        )
-        if head.startswith("120000 ")
-    ]
-    if not links:
-        return said
-    # Each link as the commit holds it, which its job checks out.
-    texts = _git(
-        folder, "cat-file", "--batch", data="".join(f"{blob}\n" for blob, _ in links).encode()
-    )
-    for _, name in links:
-        header, _, texts = texts.partition(b"\n")
-        size = int(header.split()[2])
-        text, texts = os.fsdecode(texts[:size]), texts[size + 1 :]
-        target = os.path.realpath(os.path.join(top, os.path.dirname(name), text))
-        if (
-            os.path.exists(target)
-            and os.path.commonpath([top, target]) != top
-            and os.path.commonpath([TASK, target]) != TASK
-        ):
-            said.append(f"{name} -> {text} leads out of your folder: in its job it leads nowhere")
-    return said
-
-
 def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[str]) -> int:
-    """``work``: the command after ``--`` on a job of its own (the module's docstring)."""
-    import socket as sockets
-
+    """``work``: the command after ``--`` on a job of its own (``rmd._Job``)."""
     command = _work_parser(tool)
-    if "--" in words:
-        split = words.index("--")
-        given, typed = list(words[:split]), list(words[split + 1 :])
-    else:
-        given, typed = list(words), []
-    asked = command.parse_args(given)
+    split = words.index("--") if "--" in words else len(words)
+    asked, typed = command.parse_args(list(words[:split])), list(words[split + 1 :])
     if asked.COMMAND is not None or not typed:
         command.error("give the command after --")
     # One word is a shell's line as it is; more are words, quoted for it.
     line = typed[0] if len(typed) == 1 else shlex.join(typed)
-    if "work" not in settings:
-        print("work: this lab runs no work", file=sys.stderr)
-        return 1
-    place = settings["work"]
-    folder, here = place["folder"], os.getcwd()
-    below = os.path.relpath(here, folder)
-    if below == ".." or below.startswith("../"):
-        print(f"work: run it in your folder or one below it, not {here}", file=sys.stderr)
-        return 1
+    # One path whose name holds a comma is still one.
+    paths = [[word] if os.path.lexists(word) else _items(word) or [""] for word in asked.with_]
     try:
-        with_ = []
-        for word in asked.with_:
-            # One path whose name holds a comma is still one.
-            whole = word.strip() and os.path.lexists(os.path.join(here, word))
-            paths = [word] if whole else _items(word)
-            if not paths:
-                raise ValueError("--with names no path")
-            for path in paths:
-                relative = os.path.relpath(os.path.join(here, path), folder)
-                if relative == ".." or relative.startswith("../"):
-                    raise ValueError(f"--with {path} is outside your folder")
-                if not os.path.lexists(os.path.join(folder, relative)):
-                    raise ValueError(f"--with {path}: there is no {relative} in your folder")
-                with_.append(relative)
-        if asked.at is None:
-            commit = _committed(folder, with_, tool["staging"])
-        else:
-            base = _commit(asked.at)
-            if base is None:
-                raise ValueError(
-                    f"--at {asked.at}: your clone holds no such commit; fetch it first "
-                    "(git fetch origin)"
-                )
-            commit = _committed(folder, with_, tool["staging"], base) if with_ else base
-        # A commit the run's store holds already moves nothing.
-        _git(folder, "push", "-q", "origin", f"{commit}:refs/work/{commit}")
-        for path in with_:
-            if not _git(folder, "ls-tree", "--name-only", commit, "--", *_literal([path])):
-                print(f"work: --with {path} adds no file: {_NONE}", file=sys.stderr)
-        for said in _outside(folder, commit):
-            print(f"work: {said}", file=sys.stderr)
-    except subprocess.CalledProcessError as error:
-        words_ = error.stderr.decode(errors="replace").strip()
-        print(f"work: git: {words_}", file=sys.stderr)
-        return 1
-    except ValueError as error:
-        print(f"work: {error}", file=sys.stderr)
-        return 1
-    request = {
-        "operation": "work",
-        "call_id": uuid.uuid4().hex,
-        "request_id": named(),
-        "command": line,
-        **({} if asked.why is None else {"why": asked.why}),
-        "folder": below,
-        "variables": _variables(place),
-        "commit": commit,
-        **({} if asked.cores is None else {"cores": asked.cores}),
-        **({} if asked.memory is None else {"memory_bytes": asked.memory}),
-    }
-    started = time.time()
-    reader = None
+        job = rmd._Job(
+            _Command(settings),
+            tool,
+            line,
+            why=asked.why,
+            cores=asked.cores,
+            memory=asked.memory,
+            at=asked.at,
+            with_paths=[path for each in paths for path in each],
+            detach=asked.detach,
+        )
+    except rmd.Refused as refused:
+        command.error(str(refused))
     try:
-        connection = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
-        connection.connect(settings["socket"])
-        connection.sendall(json.dumps(request).encode() + b"\n")
-        reader = _Reader(connection)
-        accepted = json.loads(reader.readline())
-        # The session asks for the bytes of each large file of the commit the run holds nowhere.
-        while isinstance(accepted, dict) and "send" in accepted:
-            _sent(connection, folder, commit, tool["staging"]["pointer"], accepted["send"])
-            accepted = json.loads(reader.readline())
-    except (OSError, ValueError) as error:
-        accepted = {"error": f"{type(error).__name__}: {error}"}
-    if not isinstance(accepted, dict) or "request_id" not in accepted:
-        words_ = accepted.get("error") if isinstance(accepted, dict) else None
-        print(f"work: {words_ or 'the session refused it'}", file=sys.stderr)
+        job.stage({})
+        said = job.done()
+    except rmd.Refused as refused:
+        rmd._tell(f"{refused}\n")
         return 1
-    identity = accepted["request_id"]
+    except KeyboardInterrupt:
+        return 130  # as a shell says SIGINT
     if asked.detach:
-        connection.close()
-        sys.stderr.write(
-            f"[work] {identity} runs on {accepted.get('cores')} cores, detached: result {identity} "
-            "reads it and lays its files once it has ended (--wait waits for that).\n"
-        )
-        _printed(accepted)
+        _printed(said)
         return 0
-    try:
-        sys.stderr.write(_waiting(accepted))
-        sys.stderr.write(
-            f"[work] {identity} runs on {accepted.get('cores')} cores; what it prints and the "
-            f"files it makes follow here. Ending this command leaves it running: result {identity} "
-            f"reads it and lays its files once it has ended (--wait waits for that), cancel "
-            f"{identity} --why WHY stops it.\n"
-        )
-        sys.stderr.flush()
-    except BrokenPipeError:
-        _quiet_stderr()
-        connection.close()
-        return 1
-    assert reader is not None
-    with connection:
-        return _followed(place, reader, connection, started, identity)
-
-
-def _variables(place: Mapping[str, Any]) -> dict[str, str]:
-    """The variables a work command's job is given, since it runs the command as typed: every one
-    its shell has, one it exported or its command line set among them, but those the room and its
-    program gave the shell (``place["given"]``: its home, its temporary folder, its proxy, who it
-    is, its program's own words), other than the lab's own (``place["variables"]``, its PATH among
-    them), and what a shell or this tool keeps of its own (``_SHELLS_OWN``)."""
-    lab = set(place["variables"])
-    return {
-        name: value
-        for name, value in os.environ.items()
-        if name in lab or not given(name, (*place["given"], *_SHELLS_OWN))
-    }
-
-
-def given(name: str, names: Collection[str]) -> bool:
-    """Whether a variable is one of ``names``, each a name or a prefix ending in ``*``."""
-    return any(name.startswith(each[:-1]) if each.endswith("*") else name == each for each in names)
-
-
-class _Interrupted(BaseException):
-    """Raised when a followed work command is interrupted or its caller detaches."""
-
-    def __init__(self, code: int) -> None:
-        super().__init__(code)
-        self.code = code
-
-
-def _quiet_stderr() -> None:
-    """Point fd 2 at /dev/null after caller stderr hangup so interpreter shutdown never exits 120
-    flushing buffered stderr bytes to a broken pipe."""
-    try:
-        devnull = os.open(os.devnull, os.O_WRONLY)
-    except OSError:
-        return
-    try:
-        os.dup2(devnull, 2)
-    except OSError:
-        pass
-    finally:
-        os.close(devnull)
-    try:
-        sys.stderr.flush()
-    except OSError:
-        pass
-
-
-def _pipe_fd(stream) -> int | None:
-    """The file descriptor of ``stream`` when it is a pipe or socket whose reader's exit can be
-    watched by ``poll``; None otherwise (e.g. a tty, file or in-memory test stream)."""
-    try:
-        fd = stream.fileno()
-        mode = os.fstat(fd).st_mode
-    except (AttributeError, OSError, ValueError):
-        return None
-    return fd if stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) else None
-
-
-class _Reader:
-    """Line reader over a work socket that also detects caller stderr pipe closure while waiting."""
-
-    def __init__(self, connection) -> None:
-        self._connection = connection
-        self._buffer = bytearray()
-
-    def detached(self) -> bool:
-        """Whether the caller's stderr pipe has already closed."""
-        stderr_fd = _pipe_fd(sys.stderr)
-        if stderr_fd is None:
-            return False
-        watcher = select.poll()
-        # macOS XNU checks PIPE_EOF on the write end of a pipe only when POLLOUT is requested.
-        watcher.register(stderr_fd, select.POLLOUT)
-        return any(
-            events & (select.POLLERR | select.POLLHUP | select.POLLNVAL)
-            for _, events in watcher.poll(0)
-        )
-
-    def _wait_readable(self, stderr_fd: int) -> None:
-        conn_fd = self._connection.fileno()
-        if hasattr(select, "kqueue"):
-            kq = select.kqueue()
-            try:
-                kq.control(
-                    [
-                        select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD),
-                        select.kevent(
-                            stderr_fd,
-                            select.KQ_FILTER_WRITE,
-                            select.KQ_EV_ADD | select.KQ_EV_CLEAR,
-                        ),
-                    ],
-                    0,
-                    0,
-                )
-                while True:
-                    if self.detached():
-                        raise _Interrupted(1)
-                    try:
-                        events = kq.control(None, 2)
-                    except InterruptedError:
-                        continue
-                    if (
-                        any(
-                            ev.ident == stderr_fd
-                            and (ev.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR))
-                            for ev in events
-                        )
-                        or self.detached()
-                    ):
-                        raise _Interrupted(1)
-                    if any(ev.ident == conn_fd for ev in events):
-                        return
-            finally:
-                kq.close()
-        watcher = select.poll()
-        watcher.register(conn_fd, select.POLLIN)
-        watcher.register(stderr_fd, 0)
-        while True:
-            ready = dict(watcher.poll())
-            if ready.get(stderr_fd, 0) & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
-                raise _Interrupted(1)
-            if ready.get(conn_fd):
-                return
-
-    def readline(self, *, watch_caller: bool = False) -> bytes:
-        """Next newline-terminated line from the socket, raising ``_Interrupted(1)`` if
-        ``watch_caller`` is true and the caller's stderr pipe closes."""
-        stderr_fd = _pipe_fd(sys.stderr) if watch_caller else None
-        while True:
-            if stderr_fd is not None and self.detached():
-                raise _Interrupted(1)
-            at = self._buffer.find(b"\n")
-            if at >= 0:
-                line = bytes(self._buffer[: at + 1])
-                del self._buffer[: at + 1]
-                return line
-            if stderr_fd is not None:
-                self._wait_readable(stderr_fd)
-            chunk = self._connection.recv(65536)
-            if not chunk:
-                line = bytes(self._buffer)
-                self._buffer.clear()
-                return line
-            self._buffer.extend(chunk)
-
-
-def _handoff(identity: str) -> None:
-    """Tell an agent whose attached ``work`` call was interrupted or timed out that its job is
-    still running before redirecting broken stderr."""
-    if not identity:
-        return
-    try:
-        sys.stderr.write(
-            f"[work] {identity} is still running (not cancelled): end your turn to wake on it, or "
-            f"run result {identity} --wait.\n"
-        )
-        sys.stderr.flush()
-    except OSError:
-        pass
-
-
-def _followed(
-    place: Mapping[str, Any],
-    reader: _Reader,
-    connection,
-    started: float,
-    identity: str = "",
-) -> int:
-    """What a work command's job printed and made, as each push of it lands and at its result, and
-    its end line, after which it says it read the result (``READ``); the command's status, its
-    job's. If interrupted or detached after submission, any intermediate pushed files are restored
-    and the command exits at once without modifying the workspace asynchronously or sending
-    ``READ``."""
-    import tempfile
-
-    attempt, said = None, None
-    previous: dict[int, Any] = {}
-    if threading.current_thread() is threading.main_thread():
-
-        def stopped(number: int, _frame: Any) -> None:
-            raise _Interrupted(128 + number)
-
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            previous[sig] = signal.signal(sig, stopped)
-    try:
-        with tempfile.TemporaryDirectory(prefix="work-") as before:
-            pushes = _Pushed(Path(place["folder"]), Path(before))
-            completed = False
-            try:
-                while True:
-                    try:
-                        raw = reader.readline(watch_caller=True)
-                        result = json.loads(raw) if raw else None
-                    except (OSError, ValueError):
-                        result = None
-                    if not isinstance(result, dict):
-                        break
-                    said = result.get("pushed", result)
-                    if attempt is not None and said.get("attempt") not in (None, attempt):
-                        sys.stderr.write(_AGAIN.format(attempt=said["attempt"]))
-                    attempt = said.get("attempt") or attempt
-                    if said is result:
-                        break
-                    # A file a push holds that does not come back now comes with a later push or
-                    # at the end.
-                    if reader.detached():
-                        raise _Interrupted(1)
-                    pushes.lay(_at(place, said[PUSHED[0]]), said[PUSHED[1]])
-                    _shown(said)
-                if not isinstance(result, dict):
-                    pushes.undo(())
-                    completed = True
-                    try:
-                        sys.stderr.write("work: the session closed before its job ended\n")
-                        sys.stderr.flush()
-                    except BrokenPipeError:
-                        _quiet_stderr()
-                    return 1
-                if reader.detached():
-                    raise _Interrupted(1)
-                # A file a push laid that the job's end does not hold, as it ended, is as it was.
-                pushes.undo(result.get(ENDED[1]) or {})
-                completed = True
-            except (_Interrupted, BrokenPipeError) as stop:
-                pushes.undo(())
-                completed = True
-                _handoff(identity)
-                _quiet_stderr()
-                return stop.code if isinstance(stop, _Interrupted) else 1
-            finally:
-                if not completed:
-                    pushes.undo(())
-        status = _end(place, result, time.time() - started)
-        if not _reader_gone:
-            _said(connection)
-        return status
-    except (_Interrupted, BrokenPipeError) as stop:
-        _handoff(identity)
-        _quiet_stderr()
-        return stop.code if isinstance(stop, _Interrupted) else 1
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-
-
-def _said(connection) -> None:
-    """``READ``, on the connection a result was handed on, once it has been shown. A session that
-    has gone hears nothing, and the command ends as it would have."""
-    try:
-        connection.sendall(READ)
-    except OSError:
-        pass
-
-
-def _end(place: Mapping[str, Any], result: Mapping[str, Any], seconds: float | None) -> int:
-    """A work job's end, as the client shows it whether its command waited for it or ``result``
-    read it later: what waits for the lab first, as every reply starts, the files it ended with
-    laid in the lab's folder, what it printed, its end line after ``seconds`` (``_ended``), the
-    reply's note, which its session says once (the run's last hour among them), and the status the
-    command ends with, its job's."""
-    sys.stderr.write(_waiting(result))
-    sys.stderr.flush()
-    back = _laid(
-        place["folder"], _at(place, result.get(ENDED[0])), result.get(ENDED[1]) or (), said=True
-    )
-    _shown(result)
-    status = result.get("returncode")
-    sys.stderr.write(_ended(result, seconds, back))
-    if isinstance(result.get("note"), str):
-        sys.stderr.write(f"note: {result['note']}\n")
-    sys.stderr.flush()
-    if type(status) is not int:
-        return 1
-    return status if status >= 0 else 128 - status
-
-
-_AGAIN = "[work] Its job began again (attempt {attempt}); what it prints follows from its start.\n"
+    return said["exit_code"]
 
 
 def sent_back(said: Any) -> list[tuple[dict[str, Any], str, Iterable[str]]]:
@@ -1131,188 +543,6 @@ def sent_back(said: Any) -> list[tuple[dict[str, Any], str, Iterable[str]]]:
         return [(pushed, place, pushed.get(names) or ())] if pushed.get(place) else []
     place, names = ENDED
     return [(said, place, said.get(names) or ())] if said.get(place) else []
-
-
-def _sent(connection, folder: str, commit: str, form: str, asked: Iterable[str]) -> None:
-    """The bytes of each file of the lab's folder the session asks for, by its path, as it is now,
-    when they are the bytes the pointer at that path of ``commit`` names (the pointer's ``form``):
-    a line of their size, then the bytes; a line of null size for a file it cannot read or whose
-    bytes are others, as a folder's may be under ``work --at``."""
-    import hashlib
-
-    for name in asked:
-        try:
-            with open(Path(folder) / name, "rb", opener=_unlinked) as stream:
-                data = stream.read()
-            named = _git(folder, "cat-file", "blob", f"{commit}:{name}")
-        except (OSError, subprocess.CalledProcessError):
-            named, data = b"", b""
-        digest = hashlib.sha256(data).hexdigest()
-        if named != form.format(sha256=digest, size=len(data)).encode():
-            connection.sendall(b'{"size": null}\n')
-            continue
-        connection.sendall(json.dumps({"size": len(data)}).encode() + b"\n" + data)
-
-
-def _at(place: Mapping[str, Any], kept: str | None) -> str | None:
-    """A place a line of a work command's call gives: a path, or one from the lab's folder."""
-    return None if kept is None else os.path.join(place["folder"], kept)
-
-
-def _inside(folder: str | Path, name: object) -> Path:
-    """Where a file a work command's job made goes in the lab's ``folder``, by the ``name`` the
-    session gives: refused, with ``ValueError``, where it would leave the folder, a name that is
-    absolute, empty, or has a ``.`` or ``..`` part (``durin.session.session_program.below``'s rule,
-    which this tool, of the standard library alone, does not import), or a folder of it a link out
-    of the lab's folder."""
-    path = PurePosixPath(str(name))
-    if path.is_absolute() or not path.parts or any(part in ("", ".", "..") for part in path.parts):
-        raise ValueError(f"{name!r} is no path below the lab's folder")
-    target, top = Path(folder) / path, os.path.realpath(folder)
-    if os.path.commonpath([top, os.path.realpath(target.parent)]) != top:
-        raise ValueError(f"{name} leads out of the lab's folder")
-    return target
-
-
-def _unlinked(path: str, flags: int) -> int:
-    """A file opened as it is, never through a link, and never waiting on a pipe."""
-    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
-
-
-class _Pushed:
-    """What a work command's client laid in the lab's ``folder`` from its job's pushes, and what
-    each such file was before, a copy of it kept in ``before``, so that its end leaves the folder
-    as the job ended it: a file the job made, changed, then removed, renamed or put back is as it
-    was before the push laid it."""
-
-    def __init__(self, folder: Path, before: Path) -> None:
-        self.folder, self.before = folder, before
-        # Each file a push laid, by its name in the folder: whether it was there before, and the
-        # folders laying it made.
-        self.laid: dict[str, bool] = {}
-        self.made: set[Path] = set()
-
-    def lay(self, path: str | None, names: Iterable[str]) -> None:
-        """Lay ``names`` from a push's copy at ``path``, keeping first what each was before."""
-        import shutil
-
-        taken = []
-        for name in names:
-            if name not in self.laid:
-                try:
-                    target = _inside(self.folder, name)
-                    there = os.path.lexists(target)
-                    if there:
-                        (self.before / name).parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(target, self.before / name, follow_symlinks=False)
-                except (OSError, ValueError):
-                    # Refused, or what it was cannot be kept: the end brings it if it changed.
-                    continue
-                self.laid[name] = there
-                self.made.update(
-                    each
-                    for each in target.parents
-                    if each.is_relative_to(self.folder) and not each.exists()
-                )
-            taken.append(name)
-        _laid(str(self.folder), path, taken, said=False)
-
-    def undo(self, back: Iterable[str]) -> None:
-        """Put each file a push laid that the end does not bring back, ``back``, as it was before:
-        its copy back in its place, or none where there was none, and the folders laying made
-        removed while empty."""
-        import shutil
-
-        ended = set(back)
-        for name, there in self.laid.items():
-            if name in ended:
-                continue
-            try:
-                target = _inside(self.folder, name)
-            except ValueError as error:
-                sys.stderr.write(f"{name} is as its job last pushed it: {error}\n")
-                continue
-            beside = target.with_name(f".{target.name}.{uuid.uuid4().hex}")
-            try:
-                if not there:
-                    target.unlink(missing_ok=True)
-                    continue
-                shutil.copy2(self.before / name, beside, follow_symlinks=False)
-                os.replace(beside, target)
-            except OSError as error:
-                beside.unlink(missing_ok=True)
-                sys.stderr.write(f"{name} is as its job last pushed it: {error}\n")
-        for each in sorted(self.made, key=lambda folder: len(folder.parts), reverse=True):
-            try:
-                each.rmdir()
-            except OSError:
-                pass  # it holds a file
-
-
-def _ended(result: Mapping[str, Any], seconds: float | None, back: int) -> str:
-    """The end line of a work command: its exit, its time (since it was asked, or its job's own
-    for a result read later, where it is known), its job's cores, CPU and peak memory, the files
-    that came back, the attempt it ended in where its job ran again, and, for a job that ended
-    before its command did, the cause in words."""
-    usage, status = result.get("usage") or {}, result.get("returncode")
-    exit_status = status if type(status) is int else 1
-    facts = [f"exit {exit_status}", *(() if seconds is None else (f"{seconds:.0f} s",))]
-    if (cores := (result.get("profile") or {}).get("cores")) is not None:
-        facts.append(f"{cores} cores")
-    if (cpu := usage.get("cpu_seconds")) is not None:
-        facts.append(f"{cpu:.0f} CPU-seconds")
-    if (peak := usage.get("step_peak_memory_gib")) is not None:
-        facts.append(f"peak memory {peak:g} GiB")
-    facts.append(f"{back} file{'' if back == 1 else 's'} back")
-    if type(attempt := result.get("attempt")) is int and attempt > 1:
-        facts.append(f"run again: attempt {attempt}")
-    cause = ""
-    if type(status) is not int:
-        # The job ended before its command did, or never ran it.
-        words = result.get("cause") or result.get("error") or result.get("status")
-        cause = f" Its job ended before the command did: {words}."
-    return f"[work] Its job ended: {', '.join(facts)}.{cause}\n"
-
-
-def _shown(said: Mapping[str, Any]) -> None:
-    """Print what a work command's job printed, as the command's own."""
-    _out(said.get("stdout", ""))
-    sys.stderr.write(said.get("stderr", ""))
-    sys.stderr.flush()
-
-
-def _laid(place: str, kept: str | None, names: Iterable[str], *, said: bool) -> int:
-    """Put each of ``names`` from ``kept`` in its place below ``place``, each a new file in place
-    of what was there: a link there, to an earlier job's output say, is replaced and never written
-    through. Returns how many came back; one that did not is ``said`` on stderr, or left for a
-    later push. A push's copy is replaced by the next, so a file of it may be gone."""
-    import shutil
-
-    back = 0
-    for name in names:
-        try:
-            target = _inside(place, name)
-        except ValueError as error:
-            if said:
-                sys.stderr.write(f"{name} did not come back: {error}\n")
-            continue
-        beside = target.with_name(f".{target.name}.{uuid.uuid4().hex}")
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with open(Path(str(kept)) / name, "rb") as made, open(beside, "xb") as copy:
-                shutil.copyfileobj(made, copy)
-                # A job's output keeps no mode: what it built, or a script, runs here as there.
-                made.seek(0)
-                start = made.read(4)
-                if start == b"\x7fELF" or start[:2] == b"#!":
-                    os.fchmod(copy.fileno(), 0o755)
-            os.replace(beside, target)
-            back += 1
-        except OSError as error:
-            beside.unlink(missing_ok=True)
-            if said:
-                sys.stderr.write(f"{name} did not come back: {error}\n")
-    return back
 
 
 # A here-document's start, and the word that ends it.
@@ -1439,21 +669,5 @@ def operations(command: str, output: str, failed: bool) -> list[dict[str, Any]]:
     return found
 
 
-def _packaged() -> None:
-    """Durin's package, importable where this file is run alone with ``-I``: the one this file is
-    in, loaded from its own folder. A search of the folder that holds it finds none in a sandbox
-    that grants the package's folder alone, since Python lists a folder to find a package there.
-    That folder is still searched for what lies beside the package."""
-    package = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(package.parent))
-    spec = importlib.util.spec_from_file_location(
-        "durin", package / "__init__.py", submodule_search_locations=[str(package)]
-    )
-    assert spec is not None and spec.loader is not None
-    module = sys.modules["durin"] = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-
 if __name__ == "__main__":
-    _packaged()
     sys.exit(main(sys.argv))

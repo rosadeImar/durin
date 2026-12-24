@@ -71,7 +71,7 @@ def _write_secret(path: Path, data: bytes) -> None:
 async def prefix(directory, room, shell, exclude):
     """Host-side command runner for ``room``: yields a ``Caller`` whose secret and Unix socket sit
     in a mode-0700 temporary folder outside ``directory``."""
-    from durin.session import isolation
+    from durin.session import isolation, rmd
 
     loop = asyncio.get_running_loop()
     key = secrets.token_bytes(32)
@@ -104,7 +104,7 @@ async def prefix(directory, room, shell, exclude):
             cwd, count, *words = os.fsdecode(await reader.readexactly(size)).split("\0")
             command, pairs = words[: int(count)], words[int(count) :]
             env = {**dict(pair.split("=", 1) for pair in pairs), **shell}
-            env.setdefault(isolation.SHELL_ID, secrets.token_hex(8))
+            env.setdefault(rmd.SHELL_ID, secrets.token_hex(8))
             process = await isolation.launch_async(
                 isolation.fenced(command, inside),
                 environment=env,

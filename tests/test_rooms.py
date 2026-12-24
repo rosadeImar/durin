@@ -17,7 +17,7 @@ import pytest
 
 from durin.computer import resources, sandbox, shell
 from durin.harness import harnesses, logins
-from durin.session import isolation, session_program
+from durin.session import isolation, rmd, session_program
 
 
 def test_each_turn_names_only_its_server_and_retires_its_token(tmp_path):
@@ -457,7 +457,7 @@ def test_each_command_of_a_turn_has_an_id_of_its_own_unless_it_was_given_one(tmp
     """An agent's calls run side by side, and a reader tells their commands apart by it."""
 
     async def said(caller, environment):
-        command = (*caller.argv, "/bin/sh", "-c", f'echo "${isolation.SHELL_ID}"')
+        command = (*caller.argv, "/bin/sh", "-c", f'echo "${rmd.SHELL_ID}"')
         process = await asyncio.create_subprocess_exec(*command, env=environment, stdout=-1)
         out, _ = await asyncio.wait_for(process.communicate(), 15)
         return out.decode().strip()
@@ -465,7 +465,7 @@ def test_each_command_of_a_turn_has_an_id_of_its_own_unless_it_was_given_one(tmp
     async def run():
         given = {"PATH": os.defpath}
         async with shell.prefix(tmp_path, None, given, ()) as caller:
-            named = {**given, isolation.SHELL_ID: "mine"}
+            named = {**given, rmd.SHELL_ID: "mine"}
             return await asyncio.gather(*(said(caller, each) for each in (given, given, named)))
 
     one, other, named = asyncio.run(run())

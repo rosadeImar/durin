@@ -22,29 +22,16 @@ _CHUNK = 64 * 1024
 
 
 def _call(bridge: str, operation: str, arguments: dict) -> dict:
-    response, connection = _asked(bridge, operation, arguments)
-    connection.close()
-    return response
-
-
-def _asked(bridge: str, operation: str, arguments: dict) -> tuple[dict, socket.socket]:
-    """The session's reply to one call, and the connection it came on, still open: its caller may
-    say on it that it has shown the reply (``lab_cli.READ``), and closes it."""
     call_id = uuid.uuid4().hex
     request = {"operation": operation, "call_id": call_id, **arguments}
-    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.connect(bridge)
         connection.sendall(json.dumps(request).encode() + b"\n")
         with connection.makefile("rb") as stream:
             response = json.loads(stream.readline())
-        if response.get("call_id") != call_id:
-            raise ValueError(f"{operation} returned a different invocation identity")
-    except BaseException:
-        connection.close()
-        raise
-    del response["call_id"]
-    return response, connection
+    if response.pop("call_id", None) != call_id:
+        raise ValueError(f"{operation} returned a different invocation identity")
+    return response
 
 
 def _answer(message: dict, bridge: str, tools: list[dict], error_text: bool = False) -> dict | None:

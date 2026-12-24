@@ -67,14 +67,20 @@ folder, its session and its turns.
    symlinks) and refuses out-of-fence or protected paths, granting allowed requests once so later
    paths are checked too; unfenced runs grant as before. The client keeps each message as a line of
    the session's record.
-6. **The agent works in its shell.** Each of the run's verbs is a command on the shell's PATH
+6. **The agent works in its shell.** Each of the run's verbs is a function of the session's client
+   (`durin.session.rmd`) and a command on the shell's PATH that asks through it
    (`durin.session.lab_cli`): `grade` grades a commit the agent pushed, `work` runs a command as a
    job over a commit, on Rosadelmar's machines or, as the run says, on this computer
    (`durin.session.jobs`), and `post` and `board` share what it tried with the run's other agents.
-   Each asks the session's socket, which the host carries to Rosadelmar. Where the run's listing
-   names `why`, `work` shows `--why` and sends the reason with the command, required or optional
-   as the listing says. Elsewhere it accepts the flag and leaves the reason out of the request.
-   Every commit `work` makes has the same message, `Work snapshot`.
+   The client is one file of the standard library alone, laid in the session beside its settings,
+   where the agent's Python finds it (`import rmd`) whatever its `PYTHONPATH`. It asks the
+   session's socket, which the host carries to Rosadelmar, and owns a job from end to end: the
+   commit of the agent's folder, its large files, and the files it brings back, laid before the
+   result is said to be read. Jobs asked together (`rmd.parallel`) run over one commit, and their
+   files are laid once all have ended.
+   Where the run's listing names `why`, `work` shows `--why` and sends the reason with the command,
+   required or optional as the listing says. Elsewhere it accepts the flag and leaves the reason out
+   of the request. Every commit `work` makes has the same message, `Work snapshot`.
    The agent's Git reaches the run's repository through the same socket, by a remote helper
    (`durin.session.session_mcp`).
 7. **What it writes goes up, masked.** As a turn runs, what changed in the session's files goes up
