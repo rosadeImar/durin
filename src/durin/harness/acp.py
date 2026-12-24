@@ -100,7 +100,7 @@ class Harness:
     (``Adapter.provided``), else None for one that calls only its vendor's servers; for an ACP
     adapter of a harness that has none of its own, the variable that names the harness to it with
     the harness's command (``runs``), and where it keeps its thread in its home (``thread``, its
-    ``Adapter.thread`` there); the
+    ``Adapter.thread`` there), with its ``Adapter.helpers``; the
     variables its start sets, given the model and effort its session names, whether it has tools and
     the session's folder (``environment``: Codex's switch that gives a session no tools among them);
     and, for one that ends a failed turn as though its model had answered, its error said as the
@@ -125,6 +125,7 @@ class Harness:
     provided: Callable[[Path, Any], dict[str, str]] | None = None
     runs: tuple[str, str] | None = None
     thread: str | None = None
+    helpers: str | None = None
     environment: Callable[[str | None, str | None, bool, Path], Mapping[str, str]] | None = None
     fails: str | None = None
     failing: Mapping[str, Any] | None = None
@@ -898,6 +899,7 @@ def adapter(row: Harness):
         provider=row.provider,
         words=(),
         harness=None if row.runs is None else row.runs[1],
+        helpers=row.helpers,
     )
     return program
 

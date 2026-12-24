@@ -91,11 +91,13 @@ def reflog(name: str) -> bool:
 def up_files(session: Session, root: Path, up: Collection[str] = UP) -> Iterator[tuple[str, Path]]:
     """The files of a session that come up from its computer, as an end holds them under its
     ``root``, each by its path under it: those of the session's folder that come up to an end that
-    takes ``up`` (``comes_up``), and its lab's reflogs (``reflog``)."""
+    takes ``up`` (``comes_up``), but its helpers' threads (``Adapter.helpers``), and its lab's
+    reflogs (``reflog``)."""
     program = program_of(session)
     directory = session.directory
     for path in _files(directory):
-        if comes_up(path.relative_to(directory).as_posix(), program, up):
+        name = path.relative_to(directory)
+        if comes_up(name.as_posix(), program, up) and program.helpers not in name.parts:
             yield path.relative_to(root).as_posix(), path
     git = lab_git(session)
     if git is not None and (git / "logs").is_dir():

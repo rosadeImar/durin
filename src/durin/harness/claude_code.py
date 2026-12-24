@@ -102,6 +102,9 @@ SHELL = (
 # Where its thread lives in its home, and what of its home a seal keeps: the thread alone.
 THREAD = f"{HOME}/projects/"
 KEPT = (THREAD,)
+# Where it keeps its sub-agents' threads, beside each session's own file: what they used is in that
+# file's ``cost-state``.
+HELPERS = "subagents"
 # A person's Claude login in a shared home: Claude Code writes `.credentials.json` by a rename,
 # calls its model at api.anthropic.com and refreshes at platform.claude.com, and its two tokens are
 # `sk-ant-oat01-` and `sk-ant-ort01-` and 95 more.
@@ -1036,6 +1039,7 @@ ACP = acp.Harness(
     toolless=acp.Ignored(meta={"claudeCode": {"options": {"tools": [], "strictMcpConfig": True}}}),
     runs=("CLAUDE_CODE_EXECUTABLE", COMMAND),
     thread=THREAD.removeprefix(f"{HOME}/"),
+    helpers=HELPERS,
     # Its harness's, and its adapter's own: a program Bun built, which says so to what it starts.
     shell=(*SHELL, "BUN_ENABLE_CRASH_REPORTING"),
     provider="anthropic",

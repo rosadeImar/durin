@@ -173,6 +173,10 @@ class Adapter:
     # For a record of an ACP adapter (``durin.harness.acp``), the command of the harness it runs,
     # which a computer needs too; None for one that is its own program.
     harness: str | None = None
+    # The folder in its thread's in which it keeps its helpers' threads, or None. They stay on the
+    # computer (`frames.up_files`): no reader takes them, since the session's record holds each
+    # helper's task, its calls and its answer, and its own thread's counts what its helpers used.
+    helpers: str | None = None
     # The record its labs start as, on our machines and a person's computer alike, while the run's
     # own sessions run its own launch: its harness through its ACP adapter (``on``); None where it
     # is the one.
