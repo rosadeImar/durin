@@ -3,6 +3,12 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.7.8
+
+- **A walled agent's own interpreter stays first on its PATH.** Only a shared virtual environment
+  outside the session folder needs an overlay in the client's configuration to find `rmd`; an
+  interpreter inside a container image runs directly and reads `rmd.pth` from its home.
+
 ## 2.7.7
 
 - **An agent asks its run from Python as it does from its shell.** `import rmd` works in every

@@ -199,33 +199,24 @@ def _importable(lab: Lab, directory: Path) -> None:
     ]
     lines = [str(config(directory).absolute())]
     overlay = config(directory) / "python"
-    if not packages and overlay.resolve().is_relative_to(top):
-        exe = chosen / "python3" if (chosen / "python3").exists() else Path(sys.executable)
+    if overlay.resolve().is_relative_to(top):
+        shutil.rmtree(overlay, ignore_errors=True)
+    cfg = root / "pyvenv.cfg"
+    exe = chosen / "python3" if lab.python else Path(sys.executable)
+    if not packages and cfg.is_file() and exe.is_file() and overlay.resolve().is_relative_to(top):
         base = exe.resolve()
-        cfg = root / "pyvenv.cfg"
-        if cfg.is_file():
-            for raw in cfg.read_text(encoding="utf-8").splitlines():
-                key, _, value = raw.partition("=")
-                candidate = Path(value.strip()) / exe.name
-                if key.strip() == "home" and candidate.is_file():
-                    base = candidate.resolve()
-        shared = sorted(root.glob("lib/python*/site-packages")) if cfg.is_file() else []
-        version = (
-            shared[0].parent.name
-            if shared
-            else next(
-                (each.name for each in (root / "lib").glob("python3.*") if each.is_dir()),
-                "python{}.{}".format(*sys.version_info),
-            )
-        )
+        for raw in cfg.read_text(encoding="utf-8").splitlines():
+            key, _, value = raw.partition("=")
+            candidate = Path(value.strip()) / exe.name
+            if key.strip() == "home" and candidate.is_file():
+                base = candidate.resolve()
+        shared = sorted(root.glob("lib/python*/site-packages"))
+        version = shared[0].parent.name if shared else "python{}.{}".format(*sys.version_info)
         (overlay / "bin").mkdir(parents=True, exist_ok=True)
         for name in dict.fromkeys(("python", "python3", version)):
-            link = overlay / "bin" / name
-            link.unlink(missing_ok=True)
-            link.symlink_to(base)
-        system_sites = "false" if shared else "true"
+            (overlay / "bin" / name).symlink_to(base)
         (overlay / "pyvenv.cfg").write_text(
-            f"home = {base.parent}\ninclude-system-site-packages = {system_sites}\n",
+            f"home = {base.parent}\ninclude-system-site-packages = false\n",
             encoding="utf-8",
         )
         overlay_site = overlay / "lib" / version / "site-packages"

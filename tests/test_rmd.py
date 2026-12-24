@@ -194,6 +194,12 @@ def test_its_shells_python_imports_it_whatever_its_pythonpath(tmp_path, walled):
             text=True,
         )
         assert (ran.stdout, ran.stderr) == (f"{client / 'rmd.py'}\n", "")
+        # A non-venv interpreter mounted inside a container's own root is left first on PATH.
+        mounted = tmp_path / "mounted" / "bin"
+        mounted.mkdir(parents=True)
+        (mounted / "python").symlink_to("/nonexistent/image/bin/python3")
+        lab_cli.configure(directory, replace(lab, python=(mounted,)))
+        assert not (client / "python").exists()
     assert not list(elsewhere.rglob("rmd.pth"))
 
 
