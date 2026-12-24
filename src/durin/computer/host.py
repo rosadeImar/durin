@@ -119,6 +119,10 @@ one before it did, it serves, and keeps itself once its own serving has listed i
 ``durin.rosadelmar.update.TRIAL_SECONDS``; otherwise it ends, exiting ``TRIED``, saying where the
 relay stayed out of reach (``durin.rosadelmar.release.unreached``). One that ends before it
 kept itself, however it ends, the launcher sets aside as it starts again.
+A turn starts programs of durin's own from their files. Once those are no longer the files this host
+started on (``_files``), as after a pull in the checkout it runs from, it starts no new turn and,
+once none is under way, ends the same way, exiting ``UPDATING``, for its service to start it on
+them.
 It keeps how each session stands under ``ROOT/RUN/.held`` (``HELD``), so that, started again after
 it stopped (its service stopped, the computer restarted), it goes on with every session it held.
 
@@ -267,6 +271,8 @@ STANDING_SECONDS = 1.0
 _RUN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # A file's name in a cache, its SHA-256.
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# This durin's own files.
+_PACKAGE = Path(__file__).resolve().parents[1]
 # The name of an end whose sessions a computer holds, a folder of ``HELD``: one plain name.
 _END = re.compile(r"(?!\.\.?\Z)[A-Za-z0-9_.-]+")
 # How a host ends when the relay refuses its key: its person revoked it, and its computer pairs
@@ -282,8 +288,9 @@ FLOOR_SECONDS = 3600.0
 # stopped, as an outdated one is, else once no lab is mid-turn; and says, where there is none it
 # takes, the website's line that reinstalls the newest (`updated_by`).
 UPDATE = "run `rosadelmar update`"
-# How a host ends to serve a newer release on trial, which its service starts it again for, and how
-# a version on trial ends that did not keep itself, which the launcher then sets aside.
+# How a host ends to serve a newer release on trial, or its own files as they lie now, which its
+# service starts it again for, and how a version on trial ends that did not keep itself, which the
+# launcher then sets aside.
 UPDATING = 5
 TRIED = 6
 # What the relay's refusal of a key names as its reason, as its person reads it.
@@ -2480,7 +2487,8 @@ class _Standing:
         self.revoked: str | None = None
         self.unpaired = asyncio.Event()
         # Set while a newer durin waits here, for at most ``durin.rosadelmar.update.HOLD_SECONDS``
-        # and as it is put on trial: no session starts a new turn (``serve``).
+        # and as it is put on trial, and once this one's files changed: no session starts a new turn
+        # (``serve``).
         self.holding = asyncio.Event()
         # Set by a session whose run speaks a newer wire than this durin, which asks for a newer
         # release at once.
@@ -2709,6 +2717,8 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     # When the hold of new turns for a newer release lapses, and the version whose hold lapsed,
     # which is tried at the next moment no session is mid-turn without holding them again first.
     held_until, lapsed = 0.0, None
+    # Its own files as it started, which a turn's programs are started from.
+    files = await asyncio.to_thread(_files)
     # Its setups, one for each program and then one for each lab model each lists (`_listing`),
     # and what it last said of them and of what it can run now. A person's computer holds its labs
     # in no room of ours.
@@ -2827,7 +2837,18 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                     if reach is not None and not _turning(standing):
                         release.begin(ready, reach, releases)
                         raise _Updating(ready)
-            if standing.holding.is_set() and (
+            if await asyncio.to_thread(_files) != files:
+                if not standing.holding.is_set():
+                    print(
+                        "durin: its files changed since it started: no new turn starts here, and "
+                        "once none is under way it ends, for its service to start it on them",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    standing.holding.set()
+                if not _turning(standing):
+                    raise _Updating(__version__)
+            elif standing.holding.is_set() and (
                 ready in (None, lapsed) or time.monotonic() >= held_until
             ):
                 if ready not in (None, lapsed):
@@ -3074,7 +3095,18 @@ async def _woken(
 
 
 class _Updating(Exception):
-    """A newer release laid and on trial: the host ends for its service to serve it."""
+    """A newer release laid and on trial, or this durin's own files changed: the host ends for its
+    service to serve it."""
+
+
+def _files() -> str:
+    """The SHA-256 of this durin's programs as they lie on disk."""
+    digest = hashlib.sha256()
+    for path in sorted(_PACKAGE.rglob("*.py")):
+        # A pull may be under way.
+        with contextlib.suppress(FileNotFoundError):
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def _updating(arguments: argparse.Namespace) -> Path | None:

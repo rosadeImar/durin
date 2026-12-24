@@ -5,8 +5,9 @@ carries signed that it did not set aside, from a relay that may name none; it la
 file its SHA-256 names; a version laid newer and not set aside waits, whoever laid it, and a host
 starts no new turn for a few minutes once one waits and puts it on trial only once no session it
 holds is mid-turn;
-and a version on trial keeps itself only once it connected and its doctor got as far as before. The
-relay, its keys and the doctor's checks are stand-ins."""
+and a version on trial keeps itself only once it connected and its doctor got as far as before. A
+host whose own files changed beneath it starts no turn on them. The relay, its keys and the doctor's
+checks are stand-ins."""
 
 from __future__ import annotations
 
@@ -269,6 +270,44 @@ def test_a_host_puts_a_newer_release_on_trial_only_once_no_session_is_mid_turn(
     # as any person's does.
     update.turn(key, True)
     assert host._updating(SimpleNamespace(**{**vars(arguments), "home": None})) == root
+
+
+def test_a_host_whose_files_changed_starts_no_turn_and_ends_once_none_is_under_way(
+    tmp_path, monkeypatch
+):
+    """A host that ran on in memory over a newer checkout started its turns' sandbox from the new
+    file, which hid the agent's socket from it: the agent worked for hours and could neither post
+    nor push. So it holds new turns from the change on, however long the one under way lasts, and
+    then ends for its service to serve what lies there."""
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "isolation.py").write_text("as it started")
+    monkeypatch.setattr(host, "_PACKAGE", package)
+    monkeypatch.setattr(host, "LIST_SECONDS", 0.01)
+    monkeypatch.setattr(host.awake, "Awake", _Awake)
+    monkeypatch.setattr(update, "HOLD_SECONDS", 0.0)
+    standings, held = [], []
+
+    class Standing(host._Standing):
+        def __init__(self, path):
+            super().__init__(path)
+            self.sessions = {"run": {"lab": {"state": "working", "why": None}}}
+            standings.append(self)
+
+    def listed(url, token):
+        assert len(held) < 5
+        held.append(standings[0].holding.is_set())
+        if len(held) == 2:
+            (package / "isolation.py").write_text("as a pull left it")
+        if len(held) == 5:
+            standings[0].sessions["run"]["lab"]["state"] = "resting"
+        return {"computer": {"name": "c"}, "login": "l", "runs": [], "ended": []}
+
+    monkeypatch.setattr(host, "_Standing", Standing)
+    monkeypatch.setattr(host, "runs", listed)
+    with pytest.raises(host._Updating):
+        asyncio.run(host._serving(_arguments(tmp_path)))
+    assert held == [False, False, True, True, True]
 
 
 def test_a_version_waits_where_it_is_laid_newer_and_not_set_aside(tmp_path):
