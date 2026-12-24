@@ -272,7 +272,7 @@ def test_a_verb_runs_where_its_sandbox_grants_durins_folder_and_not_the_one_that
     tmp_path,
 ):
     """Python lists a folder to find a package in it, and a sandbox lists only what it grants: the
-    verb loads the package it lies in, and never another version its Python holds."""
+    verb loads the client it lies beside, and never another version its Python holds."""
     holds = tmp_path / "holds"
     shutil.copytree(
         Path(lab_cli.__file__).parents[1],

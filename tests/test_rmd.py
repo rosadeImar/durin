@@ -104,6 +104,7 @@ def session(
                 heard.append((call["operation"], stream.readline(), *look()))
 
         done = False
+        served: list[threading.Thread] = []
 
         def accept() -> None:
             while not done:
@@ -114,7 +115,9 @@ def session(
                 if done:
                     connection.close()
                     return
-                threading.Thread(target=serve, args=(connection,), daemon=True).start()
+                thread = threading.Thread(target=serve, args=(connection,), daemon=True)
+                served.append(thread)
+                thread.start()
 
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(address)
@@ -128,6 +131,8 @@ def session(
                 with suppress(OSError), socket.socket(socket.AF_UNIX) as wake:
                     wake.connect(address)
                 worker.join(1)
+                for thread in served:
+                    thread.join(1)
 
 
 def test_it_imports_the_standard_library_alone(tmp_path):
@@ -308,7 +313,7 @@ def test_work_commands_at_once_run_over_one_snapshot_and_lay_their_files_in_thei
     is the later call's, whichever ended first. A job's cores are its session's again as it ends,
     though its files wait."""
     ends = {line: made(tmp_path / line, out_txt=f"{line}\n") for line in ("one", "two", "three")}
-    staged, last, early = [], threading.Event(), []
+    staged, others, early = [], threading.Barrier(3, timeout=10), []
     committed = rmd._committed
     monkeypatch.setattr(rmd, "_committed", lambda *a: staged.append(a) or committed(*a))
 
@@ -320,11 +325,11 @@ def test_work_commands_at_once_run_over_one_snapshot_and_lay_their_files_in_thei
         yield {"request_id": line, "cores": 1}
         yield {"pushed": {"path": str(tmp_path / line), "files": ["out.txt"], "stdout": "tick\n"}}
         if line == "one":
-            assert last.wait(10)  # it ends after the others
+            others.wait()  # it ends after the others
         early.append((clone / "out.txt").exists())
         yield {**ends[line], "read": False}
-        if line == "three":
-            last.set()
+        if line in ("two", "three"):
+            others.wait()
 
     calls = [
         ("work", {"command": "one"}),

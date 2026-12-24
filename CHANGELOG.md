@@ -3,6 +3,15 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.8.0
+
+- **A run can lay its own client and commands for its agents.** When a session folder holds
+  `tools/rmd.py` or `tools/lab_cli.py`, `configure` lays and runs those in the session's read-only
+  `client/` folder, and transcript readers decode shell verb calls from the session's tool listing
+  (`client/tools.json`) rather than a fixed table of verbs.
+- **Session client setup refuses links out of the session folder.** `client/` is rebuilt afresh and
+  profile files replace any links left in the session's home.
+
 ## 2.7.8
 
 - **A walled agent's own interpreter stays first on its PATH.** Only a shared virtual environment

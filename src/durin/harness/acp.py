@@ -327,7 +327,7 @@ def _named(held: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any
     }
 
 
-def decode(records, *, source, state=None):
+def decode(records, *, source, state=None, tools=None):
     """The one decoder of a session's record, from wherever its records were read: the common view
     every reader takes, with each record's place, and null for a fact ACP does not say (when a
     response's first item came, a command's process, how many requests a turn made).
@@ -407,7 +407,7 @@ def decode(records, *, source, state=None):
                 "process_id": None,
                 "output_characters": len(output),
             }
-            for operation in lab_cli.operations(command, output, code != 0):
+            for operation in lab_cli.operations(command, output, code != 0, tools):
                 yield {**timed, "kind": "operation", "call_id": identity, **operation}
         elif kind in WRITERS and call.get("status") == "completed":
             diffs = [each for each in call.get("content") or () if each.get("type") == "diff"]
@@ -597,7 +597,8 @@ def decode(records, *, source, state=None):
 
 def _events(directory: Path) -> Iterator[dict[str, Any]]:
     return session_program.common_events(
-        [(str(path.relative_to(directory)), path) for path in rollouts(directory)]
+        [(str(path.relative_to(directory)), path) for path in rollouts(directory)],
+        decode=session_program.decoder(directory),
     )
 
 
@@ -656,8 +657,8 @@ def typed_commands(call: Mapping[str, Any]) -> list[str]:
     return [str(call.get("arguments") or "")] if call.get("name") in SHELLS else []
 
 
-def typed_posts(call: Mapping[str, Any]) -> list[str]:
-    return [post for command in typed_commands(call) for post in lab_cli.posted(command)]
+def typed_posts(call: Mapping[str, Any], tools=None) -> list[str]:
+    return [post for command in typed_commands(call) for post in lab_cli.posted(command, tools)]
 
 
 def reply_part(part: str, call: Mapping[str, Any] | None) -> tuple[str, str]:

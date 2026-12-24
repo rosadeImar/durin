@@ -52,7 +52,8 @@ from typing import Any
 # and beside them the listing of the verbs its session answers.
 SETTINGS = "client.json"
 LISTING = "tools.json"
-# The variable that names the shell command a call came from (`durin.computer.shell`).
+# The variable that names the shell command a call came from, as its shell sets it
+# (`durin.session.isolation.SHELL_ID`): spelt here too, since this file imports nothing of ours.
 SHELL_ID = "RMD_SHELL_ID"
 # What a client says on a call's connection once it has the result its reply handed over, where the
 # reply asked (``"read": false``): the one sign our end (the run's server side) takes for the

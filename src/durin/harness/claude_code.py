@@ -54,6 +54,7 @@ from durin.session.session_program import (
     Provider,
     Session,
     common_events,
+    decoder,
     shell,
     write_texts,
 )
@@ -532,7 +533,7 @@ def _text(content: Any) -> list[str]:
     ]
 
 
-def decode(records, *, source, state=None):
+def decode(records, *, source, state=None, tools=None):
     """The one decoder of a Claude Code session file, from wherever its records were read: the
     common view Codex's ``decode`` gives, with each record's place, and null for a fact Claude Code
     does not record (when a response's first item came, a command's process).
@@ -667,7 +668,7 @@ def decode(records, *, source, state=None):
                 yield {**base, "kind": "message", "role": "user", "text": "".join(words)}
             for block in content if isinstance(content, list) else ():
                 if isinstance(block, dict) and block.get("type") == "tool_result":
-                    yield from _result(row, base, block, state)
+                    yield from _result(row, base, block, state, tools)
         elif kind == "system" and row.get("subtype") == "api_error":
             error = row.get("error") or {}
             yield {
@@ -708,7 +709,11 @@ _EXIT = re.compile(r"Exit code (\d+)")
 
 
 def _result(
-    row: Mapping[str, Any], base: dict[str, Any], block: Mapping[str, Any], state: dict[str, Any]
+    row: Mapping[str, Any],
+    base: dict[str, Any],
+    block: Mapping[str, Any],
+    state: dict[str, Any],
+    tools,
 ):
     """A tool's result: its reply, and what the call it answers did, by its tool: a command the
     shell ran, an edit, or a grade tool's operation."""
@@ -743,7 +748,7 @@ def _result(
         }
         # Each verb of the lab's it ran, as a grade tool's call reads, by what it printed.
         for operation in lab_cli.operations(
-            command_line(arguments.get("command")), output, exit_code != 0
+            command_line(arguments.get("command")), output, exit_code != 0, tools
         ):
             yield {**timed, "kind": "operation", "call_id": identity, **operation}
     elif name in WRITERS and not failed:
@@ -787,11 +792,11 @@ def typed_commands(call: Mapping[str, Any]) -> list[str]:
     return [str(call.get("arguments") or "")] if call.get("name") in SHELLS else []
 
 
-def typed_posts(call: Mapping[str, Any]) -> list[str]:
+def typed_posts(call: Mapping[str, Any], tools=None) -> list[str]:
     """What a decoded call posted on the board: each ``post`` its command ran, or, in a session
     sealed before a lab's verbs were commands, a post call's text."""
     if call.get("name") in SHELLS:
-        return [post for command in typed_commands(call) for post in lab_cli.posted(command)]
+        return [post for command in typed_commands(call) for post in lab_cli.posted(command, tools)]
     if call.get("namespace") != _GRADE.removesuffix("__") or call.get("name") != "post":
         return []
     try:
@@ -824,7 +829,10 @@ def reply_part(part: str, call: Mapping[str, Any] | None) -> tuple[str, str]:
 
 def _events(directory: Path):
     """What a session's files say, through the one decoder."""
-    return common_events([(str(path.relative_to(directory)), path) for path in rollouts(directory)])
+    return common_events(
+        [(str(path.relative_to(directory)), path) for path in rollouts(directory)],
+        decode=decoder(directory),
+    )
 
 
 def _lab_resources(directory: Path) -> dict[str, Any]:

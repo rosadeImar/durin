@@ -5,15 +5,18 @@ A lab's session answers each verb on its socket, and lists them with their schem
 Before a lab's turns, ``configure`` asks for that listing, keeps it in the session's client's
 configuration (``LISTING``), which its shell's PATH holds, lays the client there for its shell's
 Python (``rmd.py``), and writes there a command of each verb's name that runs this file:
-``PYTHON -I lab_cli.py CONFIG VERB ARGUMENT...``. A verb's schema is its command (``parser``): its
-first required argument, or else the request_id it may take, is positional (``grade COMMIT``,
-``result REQUEST_ID``), every other a flag (``--why``), a yes-or-no one taking no value and a list
-one given once for each item, its items separated by commas or both (``--refs a,b`` is ``--refs a
---refs b``), and ``--help`` says the verb's description. A request_id it requires beside its first
-argument names the request it makes, and the tool names it and writes the name on stderr as its
-session accepts it, ``[grade] ID accepted`` or ``[work] ID runs on …``, by which a reader of its
-program's record names the request (``requests``). A commit a grade names, such as ``HEAD``, is its
-full hash in the lab's own clone, which the tool reads there.
+``PYTHON -I lab_cli.py CONFIG VERB ARGUMENT...``. A board that lays its own ``rmd.py`` and
+``lab_cli.py`` in the session's ``TOOLS`` has those laid and run in place of this release's, so run
+as a program this file uses the standard library and the ``rmd.py`` beside it alone.
+
+A verb's schema is its command (``parser``): its first required argument, or else the request_id it
+may take, is positional (``grade COMMIT``, ``result REQUEST_ID``), every other a flag (``--why``), a
+yes-or-no one taking no value and a list one given once for each item, its items separated by commas
+or both (``--refs a,b`` is ``--refs a --refs b``), and ``--help`` says the verb's description. A
+request_id it requires beside its first argument names the request it makes, and the tool names it
+and writes the name on stderr as its session accepts it, ``[grade] ID accepted`` or ``[work] ID runs
+on …``, by which a reader of its program's record names the request (``requests``). A commit a grade
+names, such as ``HEAD``, is its full hash in the lab's own clone, which the tool reads there.
 
 It prints the reply starting with what waits for the lab that it has not read (``waiting``), so that
 a ``| head`` keeps it, in the reply's own form: a board's text after its line, and the rest as JSON,
@@ -41,7 +44,8 @@ its time its job's own, and its job's status.
 
 ``operations`` reads the verbs a shell command ran back from what a program recorded of it, for a
 reader of transcripts: each verb with its arguments as the command typed them and the request it
-made, by the line it wrote. It uses the standard library and Durin's own modules alone.
+made, by the line it wrote. It reads them by the listing the session kept (``read_tools``), as
+``parser`` does, and so a verb this release has never heard of.
 """
 
 from __future__ import annotations
@@ -56,23 +60,19 @@ import sys
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if __name__ == "__main__":
-    # Durin's package, importable where this file is run alone with ``-I``: the one this file is in,
-    # loaded from its own folder. A search of the folder that holds it finds none in a sandbox that
-    # grants the package's folder alone, since Python lists a folder to find a package there. That
-    # folder is still searched for what lies beside the package.
-    package = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(package.parent))
-    spec = importlib.util.spec_from_file_location(
-        "durin", package / "__init__.py", submodule_search_locations=[str(package)]
-    )
+    # Run alone with ``-I``, where nothing else of Durin's need be: its client is the file beside
+    # it, loaded by its path, since Python lists a folder to find a module there, and a sandbox
+    # lists only what it grants.
+    beside = Path(__file__).resolve().with_name("rmd.py")
+    spec = importlib.util.spec_from_file_location("rmd", beside)
     assert spec is not None and spec.loader is not None
-    sys.modules["durin"] = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sys.modules["durin"])
-
-from durin.session import rmd
+    rmd = sys.modules["rmd"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rmd)
+else:
+    from durin.session import rmd
 
 if TYPE_CHECKING:
     from durin.session.session_program import Lab
@@ -81,6 +81,9 @@ if TYPE_CHECKING:
 # lab's island repository (the run's shared Git repository, of which each of its labs has a clone),
 # which Git runs for the `origin` a lab's clone names.
 CONFIG, GIT = "client", "git-remote-durin"
+# Where in a session's folder its board lays what it gives its lab's shell, its own client
+# (``rmd.py``) and this tool (``lab_cli.py``) among it, where it has them.
+TOOLS = "tools"
 ORIGIN = "durin::island"
 # The same helper by the name a run started before 2.0.0 gives its clones' `origin`
 # (`rosa-local::island`), from code of its own that it keeps to its end: laid too, so that its labs
@@ -93,8 +96,8 @@ ENDS = "refs/ends/"
 # What its client keeps in its configuration, and says and hears on its socket, which it owns.
 SETTINGS, LISTING, READ = rmd.SETTINGS, rmd.LISTING, rmd.READ
 PUSHED, ENDED, _SHELLS_OWN = rmd.PUSHED, rmd.ENDED, rmd._SHELLS_OWN
-# The verbs a reader of a transcript knows by name, each by its positional argument, and those
-# whose request the tool names.
+# The verbs a reader knows of a session that kept no listing (``read_tools``), each by its
+# positional argument, and those of them whose request the tool names.
 POSITIONAL: Mapping[str, str | None] = {
     "grade": "commit",
     "work": None,
@@ -107,7 +110,7 @@ POSITIONAL: Mapping[str, str | None] = {
 NAMES = frozenset({"grade", "work"})
 # A verb's name as the session's listing gives it, which names a command of its shell.
 _VERB = re.compile(r"[a-z][a-z0-9_-]*")
-# The flags a reader knows take no value.
+# The flags that take no value where a verb's listing does not say otherwise.
 _SWITCHES = frozenset({"wait", "diff", "detach", "help"})
 # Words before a command that leave it the command: a shell's reserved words and grouping.
 _BEFORE = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "time"})
@@ -123,19 +126,22 @@ def config(directory: Path) -> Path:
 
 def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
     """A session's client before its turns, written by trusted code: its configuration
-    (``config``). It holds the client itself, ``rmd.py``, which its shell's Python imports
-    (``_importable``), and its settings. They name the session's socket of a lab that has one and,
-    for a lab that has work (``Lab.cores``), what a work command reads: the lab's folder, the most
-    cores its work holds, the names of the lab's own variables its shell is given, its PATH among
-    them, which a work command's job takes as the shell has them, and of what else its shell holds,
-    those its job is not given: what the room gives it, its proxy's whatever its network, and what
-    its program sets there (``shell``, its record's, by name or by a prefix ending in ``*``).
+    (``config``), made afresh, so that nothing is written through a link found there. It holds
+    the client itself, ``rmd.py``, the one its board laid in ``TOOLS`` or else this release's, which
+    its shell's Python imports (``_importable``), and its settings. They name the session's
+    socket of a lab that has one and, for a lab that has work (``Lab.cores``), what a work command
+    reads: the lab's folder, the most cores its work holds, the names of the lab's own variables its
+    shell is given, its PATH among them, which a work command's job takes as the shell has them, and
+    of what else its shell holds, those its job is not given: what the room gives it, its proxy's
+    whatever its network, and what its program sets there (``shell``, its record's, by name or by a
+    prefix ending in ``*``).
     Beside them, for a lab with a socket, are ``GIT``, the program Git runs for the lab's clone's
     ``ORIGIN`` (and, as ``GIT_BEFORE``, for an older run's clone), which frames Git on the session's
     socket (``session_mcp --git``), so that the lab pushes to and fetches from the island repository
     through its session; and a command of each verb its session lists on the socket (``tools``),
-    with the listing, which run the lab's tool (``durin.session.lab_cli``). It asks on the socket,
-    so a caller that serves the socket's calls in its own loop runs it in a thread."""
+    with the listing, which run the lab's tool: the ``lab_cli.py`` its board laid, copied here
+    where its lab cannot write it, or else this file. It asks on the socket, so a caller that
+    serves the socket's calls in its own loop runs it in a thread."""
     from durin import _json as json
     from durin.session import session_mcp, session_program
 
@@ -156,8 +162,11 @@ def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
             "given": [*sorted(room - own), *shell],
         }
     folder = config(directory)
-    folder.mkdir(exist_ok=True)
-    shutil.copyfile(rmd.__file__, folder / "rmd.py")
+    if folder.is_symlink():
+        folder.unlink()
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir()
+    shutil.copyfile(_laid(directory, "rmd.py") or rmd.__file__, folder / "rmd.py")
     _importable(lab, directory)
     (folder / SETTINGS).write_text(json.dumps(document) + "\n", encoding="utf-8")
     if lab.socket is None:
@@ -167,15 +176,25 @@ def configure(directory: Path, lab: Lab, shell: Collection[str] = ()) -> Path:
     commands_ = {GIT: framer, GIT_BEFORE: framer}
     listing = session_mcp._call(str(lab.socket), "tools", {})["tools"]
     (folder / LISTING).write_text(json.dumps(listing) + "\n", encoding="utf-8")
-    tool_file = str(Path(__file__).resolve())
-    for tool in listing:
-        if not _VERB.fullmatch(str(tool["name"])):
-            raise ValueError(f"the session lists a verb no command may be named: {tool['name']!r}")
-        commands_[tool["name"]] = (*python, tool_file, str(folder), tool["name"])
+    laid = _laid(directory, "lab_cli.py")
+    tool = Path(__file__) if laid is None else shutil.copyfile(laid, folder / "lab_cli.py")
+    asks = (*python, str(tool.resolve()), str(folder))
+    for verb in listing:
+        if not _VERB.fullmatch(str(verb["name"])):
+            raise ValueError(f"the session lists a verb no command may be named: {verb['name']!r}")
+        commands_[verb["name"]] = (*asks, verb["name"])
     for name, words in commands_.items():
         (folder / name).write_text(f'#!/bin/sh\nexec {shlex.join(words)} "$@"\n')
         (folder / name).chmod(0o755)
     return folder
+
+
+def _laid(directory: Path, name: str) -> Path | None:
+    """The file of this name its board laid in a session's ``TOOLS``, or None; one that a link leads
+    out of the session's folder is none its board laid."""
+    path = directory / TOOLS / name
+    inside = path.is_file() and path.resolve().is_relative_to(directory.resolve())
+    return path if inside else None
 
 
 def _importable(lab: Lab, directory: Path) -> None:
@@ -199,11 +218,9 @@ def _importable(lab: Lab, directory: Path) -> None:
     ]
     lines = [str(config(directory).absolute())]
     overlay = config(directory) / "python"
-    if overlay.resolve().is_relative_to(top):
-        shutil.rmtree(overlay, ignore_errors=True)
     cfg = root / "pyvenv.cfg"
     exe = chosen / "python3" if lab.python else Path(sys.executable)
-    if not packages and cfg.is_file() and exe.is_file() and overlay.resolve().is_relative_to(top):
+    if not packages and cfg.is_file() and exe.is_file():
         base = exe.resolve()
         for raw in cfg.read_text(encoding="utf-8").splitlines():
             key, _, value = raw.partition("=")
@@ -250,13 +267,35 @@ def _command(
     return Command(prog=prog, description=description, usage=usage)
 
 
+class _Form(NamedTuple):
+    """How a verb's words are its arguments: the one that is positional, whether the tool names the
+    request it makes, and its flags that take no value."""
+
+    positional: str | None
+    names: bool
+    switches: Collection[str]
+
+
+def _form(tool: Mapping[str, Any]) -> _Form:
+    """A verb's form, from its listing: the one rule its lab types it by (``parser``) and a reader
+    of its transcript reads it by (``arguments``)."""
+    schema = tool["inputSchema"]
+    properties, required = schema.get("properties", {}), schema.get("required", ())
+    switches = {name for name, value in properties.items() if value.get("type") == "boolean"}
+    switches |= _SWITCHES - properties.keys()
+    if tool["name"] == "work":  # no form of its schema (``_work_parser``)
+        return _Form(None, True, switches)
+    first = required[0] if required else "request_id" if "request_id" in properties else None
+    return _Form(first, "request_id" in required and first != "request_id", switches)
+
+
 def parser(tool: Mapping[str, Any]):
     """A verb's command, from its listing: the parser, and the request_id the tool names, if the
     verb makes a request."""
     schema = tool["inputSchema"]
-    properties, required = schema["properties"], list(schema.get("required", ()))
-    first = required[0] if required else "request_id" if "request_id" in properties else None
-    names = "request_id" if "request_id" in required and first != "request_id" else None
+    properties, required = schema.get("properties", {}), schema.get("required", ())
+    first, makes, _ = _form(tool)
+    names = "request_id" if makes else None
     # What each flag is for, by its spellings as a refusal names it.
     meant: dict[str, str] = {}
 
@@ -536,6 +575,23 @@ def sent_back(said: Any) -> list[tuple[dict[str, Any], str, Iterable[str]]]:
     return [(said, place, said.get(names) or ())] if said.get(place) else []
 
 
+def read_tools(directory: Path) -> list[dict[str, Any]] | None:
+    """The verbs a session listed as its client was configured (``LISTING``), by which a reader
+    reads what its lab ran; None where the session's folder holds no listing."""
+    path = config(directory) / LISTING
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def _forms(tools: Sequence[Mapping[str, Any]] | None) -> dict[str, _Form]:
+    """The form of each verb a session listed, by its name; with no listing, of those a reader
+    knows by name (``POSITIONAL``)."""
+    if tools is None:
+        return {verb: _Form(first, verb in NAMES, _SWITCHES) for verb, first in POSITIONAL.items()}
+    return {
+        tool["name"]: _form(tool) for tool in tools if _VERB.fullmatch(str(tool.get("name", "")))
+    }
+
+
 # A here-document's start, and the word that ends it.
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
@@ -584,12 +640,15 @@ def invocations(command: str, names: Collection[str] = POSITIONAL) -> list[tuple
     return found
 
 
-def arguments(verb: str, words: Sequence[str]) -> dict[str, Any]:
+def arguments(
+    verb: str, words: Sequence[str], tools: Sequence[Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
     """A verb's arguments as its words typed them, for a reader: its positional argument by its
     name, each flag by its name, its value the word after it (a list flag's last) or true where
-    none follows or it takes none."""
+    none follows or it takes none. ``tools`` is its session's listing, where it kept one
+    (``read_tools``), here and in each reader below."""
     found: dict[str, Any] = {}
-    positional = POSITIONAL.get(verb)
+    positional, _, switches = _forms(tools).get(verb) or _Form(None, False, _SWITCHES)
     rest = list(words)
     while rest:
         word = rest.pop(0)
@@ -600,7 +659,7 @@ def arguments(verb: str, words: Sequence[str]) -> dict[str, Any]:
             name = name.replace("-", "_")
             if value or "=" in word:
                 found[name] = value
-            elif name in _SWITCHES or not rest or rest[0].startswith("--"):
+            elif name in switches or not rest or rest[0].startswith("--"):
                 found[name] = True
             else:
                 found[name] = rest.pop(0)
@@ -609,43 +668,48 @@ def arguments(verb: str, words: Sequence[str]) -> dict[str, Any]:
     return found
 
 
-def posted(command: str) -> list[str]:
+def posted(command: str, tools: Sequence[Mapping[str, Any]] | None = None) -> list[str]:
     """What a shell command posted on its lab's board: the text of each ``post`` it runs."""
     return [
-        str(arguments(verb, words).get("text") or "")
-        for verb, words in invocations(command)
+        str(arguments(verb, words, tools).get("text") or "")
+        for verb, words in invocations(command, _forms(tools))
         if verb == "post"
     ]
 
 
-# The line ``grade`` and ``work`` each write on stderr as their session accepts the request they
-# make (``main``, ``work``), by which a reader names the request of a command.
-_ACCEPTED = re.compile(r"^\[(grade|work)\] (\S+) (?:accepted\r?$|runs on )", re.MULTILINE)
+# The line each verb that makes a request writes on stderr as its session accepts it (``_asked``,
+# ``work``), by which a reader names the request of a command.
+_ACCEPTED = re.compile(rf"^\[({_VERB.pattern})\] (\S+) (?:accepted\r?$|runs on )", re.MULTILINE)
 
 
-def requests(output: str) -> dict[str, list[str]]:
-    """The requests a command's ``grade`` and ``work`` verbs made, by verb, in the order its output
-    holds the line each wrote as its session accepted it, each by the name its tool gave it
-    (``named``), its session's scope left out. A verb its session refused writes none."""
+def requests(output: str, names: Collection[str] = NAMES) -> dict[str, list[str]]:
+    """The requests a command's verbs of ``names`` made, by verb, in the order its output holds the
+    line each wrote as its session accepted it, each by the name its tool gave it (``named``), its
+    session's scope left out. A verb its session refused writes none."""
     found: dict[str, list[str]] = {}
     for verb, name in _ACCEPTED.findall(output):
-        found.setdefault(verb, []).append(name.rpartition(":")[2])
+        if verb in names:
+            found.setdefault(verb, []).append(name.rpartition(":")[2])
     return found
 
 
-def operations(command: str, output: str, failed: bool) -> list[dict[str, Any]]:
+def operations(
+    command: str, output: str, failed: bool, tools: Sequence[Mapping[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     """The verbs a shell call ran, as a reader of transcripts takes a grade tool's call: each
-    one's ``tool``, its ``arguments`` as typed with, for a ``grade`` or a ``work``, the request
-    it made, its ``result`` the call's whole output, and its ``error`` that output where the call
-    failed. Each request is named by the lines its verbs wrote as their session accepted them
-    (``requests``), a verb's in their order where its output holds one for each of its kind, and
-    else none, since a wrong name would join it to another's job."""
-    found = []
-    accepted, kinds = requests(output), Counter(verb for verb, _ in invocations(command))
+    one's ``tool``, its ``arguments`` as typed with, for a verb that makes a request, as ``grade``
+    and ``work`` do, the request it made, its ``result`` the call's whole output, and its
+    ``error`` that output where the call failed. Each request is named by the lines its verbs
+    wrote as their session accepted them (``requests``), a verb's in their order where its output
+    holds one for each of its kind, and else none, since a wrong name would join it to another's
+    job."""
+    found, forms = [], _forms(tools)
+    ran, names = invocations(command, forms), {verb for verb in forms if forms[verb].names}
+    accepted, kinds = requests(output, names), Counter(verb for verb, _ in ran)
     taken: Counter[str] = Counter()
-    for verb, words in invocations(command):
-        typed = arguments(verb, words)
-        if verb in NAMES:
+    for verb, words in ran:
+        typed = arguments(verb, words, tools)
+        if verb in names:
             if len(accepted.get(verb, ())) == kinds[verb]:
                 typed["request_id"] = accepted[verb][taken[verb]]
             taken[verb] += 1

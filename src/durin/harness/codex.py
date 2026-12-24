@@ -35,6 +35,7 @@ from durin.session.session_program import (
     Session,
     Unavailable,
     _common_events,
+    decoder,
     shell,
     write_texts,
 )
@@ -615,10 +616,10 @@ def typed_commands(call: Mapping[str, Any]) -> list[str]:
     return [_unescaped(found) for found in _COMMAND.findall(str(call.get("arguments") or ""))]
 
 
-def typed_posts(call: Mapping[str, Any]) -> list[str]:
+def typed_posts(call: Mapping[str, Any], tools=None) -> list[str]:
     """What a decoded call's script posted on the board: each ``post`` its commands ran, and in a
     session sealed before a lab's verbs were commands, each post tool it called."""
-    return [post for command in typed_commands(call) for post in lab_cli.posted(command)] + [
+    return [post for command in typed_commands(call) for post in lab_cli.posted(command, tools)] + [
         _unescaped(found) for found in _POST.findall(str(call.get("arguments") or ""))
     ]
 
@@ -647,16 +648,20 @@ def reply_part(part: str, call: Mapping[str, Any] | None) -> tuple[str, str]:
     return "text", part
 
 
+def _events(directory: Path, rollouts: list[Path]) -> Iterator[dict[str, Any]]:
+    """What a session's ``rollouts`` say, through the one decoder."""
+    return _common_events([(path.name, path) for path in rollouts], decode=decoder(directory))
+
+
 def assistant_text(directory: Path) -> str:
-    events = _common_events([(path.name, path) for path in _rollouts(directory)])
     return "".join(
         event["text"]
-        for event in events
+        for event in _events(directory, _rollouts(directory))
         if event["kind"] == "message" and event["role"] == "assistant"
     )
 
 
-def decode(records, *, source, state=None):
+def decode(records, *, source, state=None, tools=None):
     """The one decoder of a Codex session's records, from wherever they were read: the common
     visible view of what the model said, called and was told, with each record's place. A Codex
     record says all it means alone, but for a response's usage, whose model is its turn's: the
@@ -805,7 +810,10 @@ def decode(records, *, source, state=None):
                     # Each verb of the lab's it ran, as a grade tool's call reads, by what it
                     # printed.
                     for operation in lab_cli.operations(
-                        command_line(command), printed or "", item.get("exit_code") not in (None, 0)
+                        command_line(command),
+                        printed or "",
+                        item.get("exit_code") not in (None, 0),
+                        tools,
                     ):
                         yield {**timed, "kind": "operation", "call_id": item.get("id"), **operation}
                 elif item.get("type") == "McpToolCall":
@@ -953,7 +961,7 @@ def read_evidence(directory: Path, home: str = HOME) -> dict[str, Any]:
     # What the model's reasoning said is the decoder's: its summaries, joined here once.
     summaries = [
         event["text"]
-        for event in _common_events([(path.name, path) for path in rollouts])
+        for event in _events(directory, rollouts)
         if event["kind"] == "summary" and event["text"]
     ]
     usage = (
