@@ -16,7 +16,7 @@ import threading
 import time
 import venv
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -103,20 +103,31 @@ def session(
                     connection.sendall(b"\n")
                 heard.append((call["operation"], stream.readline(), *look()))
 
+        done = False
+
         def accept() -> None:
-            while True:
+            while not done:
                 try:
                     connection, _ = listener.accept()
                 except OSError:
+                    return
+                if done:
+                    connection.close()
                     return
                 threading.Thread(target=serve, args=(connection,), daemon=True).start()
 
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(address)
             listener.listen()
-            threading.Thread(target=accept, daemon=True).start()
-            yield heard
-            listener.shutdown(socket.SHUT_RDWR)
+            worker = threading.Thread(target=accept, daemon=True)
+            worker.start()
+            try:
+                yield heard
+            finally:
+                done = True
+                with suppress(OSError), socket.socket(socket.AF_UNIX) as wake:
+                    wake.connect(address)
+                worker.join(1)
 
 
 def test_it_imports_the_standard_library_alone(tmp_path):
