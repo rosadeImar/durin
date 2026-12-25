@@ -22,6 +22,7 @@ import pytest
 from durin.computer import resources
 from durin.computer.host import Cache
 from durin.session import jobs, mask
+from durin.session.frames import decoded
 from durin.session.isolation import Fence
 from durin.session.jobs import Runs
 
@@ -385,6 +386,107 @@ for path in ({str(grader / "private")!r}, {str(login)!r}):
     up = _ran(computer, _job([]), lambda _: None, fence)
     assert up[-1]["ended"]["status"]["state"] == "succeeded", up
     assert (computer.directory / "compute" / "one" / SHA).read_text() == SHA
+
+
+def test_a_jobs_command_reaches_its_labs_origin_and_not_the_computers_network(computer):
+    """A job runs what its lab wrote, so it has its lab's network, as the lab's own commands have:
+    what listens on this computer is out of its reach but by its proxy, where its clone's origin
+    is. It writes its own output by its name, as any does."""
+    from durin.session import isolation, session_program
+    from durin.session.doors import RoomDoors
+
+    if sys.platform != "darwin" and isolation.landlock() < 4:
+        pytest.skip("no agent sandbox that keeps a program from the network")
+    script = """
+import os, socket, urllib.request
+there = int(os.environ["THERE"])
+try:
+    socket.create_connection(("127.0.0.1", there), timeout=5)
+except OSError:
+    pass
+else:
+    raise AssertionError("reached the computer's own network")
+for name in ("no_proxy", "NO_PROXY"):
+    os.environ.pop(name, None)
+with open("/dev/stderr", "w") as said:
+    said.write(urllib.request.urlopen(f"http://127.0.0.1:{there}/", timeout=10).read().decode())
+"""
+    (computer.directory.parent / "tools" / "body.py").write_text(script)
+
+    async def answer(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\norigin")
+        await writer.drain()
+        writer.close()
+
+    fence = Fence(computer.tmp, session_program.installed(), (), isolated_network=True)
+    up = []
+
+    async def run():
+        site = await asyncio.start_server(answer, "127.0.0.1", 0)
+        port = site.sockets[0].getsockname()[1]
+        ended = asyncio.Event()
+
+        async def send(frame):
+            up.append(dict(frame))
+            if "ended" in frame:
+                ended.set()
+
+        python = SimpleNamespace(python=(Path(sys.executable).parent,))
+        session = SimpleNamespace(directory=computer.directory, lab=python)
+        reaches = RoomDoors(session_program.Network(()), ("127.0.0.1", port))
+        root, masks = computer.directory.parents[1], mask.Mask(computer.directory)
+        runs = Runs(session, root, send, masks, computer.cache, lambda: fence, reaches)
+        await runs.handle({**_job([]), "large": {}, "environment": {"THERE": str(port)}})
+        await asyncio.wait_for(ended.wait(), 60)
+        site.close()
+
+    asyncio.run(run())
+    logs = b"".join(decoded(frame["data"]) for frame in up if frame.get("log") == "stderr.log")
+    assert up[-1]["ended"]["status"]["state"] == "succeeded", logs
+    assert logs == b"origin" and not isolation.GROUPS
+
+
+@pytest.mark.parametrize(
+    ("limit", "said", "state"),
+    [
+        ({"WORK_WALL_SECONDS": 0}, {}, "timed_out"),
+        ({}, {"wall_seconds": 0}, "timed_out"),
+        ({"WORK_WALL_SECONDS": 0}, {"wall_seconds": 60}, "succeeded"),
+        ({"FREE_DISK_BYTES": 2**62}, {}, "disk_limit"),
+    ],
+)
+def test_a_job_ends_past_its_time_or_once_its_computers_disk_is_low(
+    computer, monkeypatch, limit, said, state
+):
+    """A job that hangs would hold its cores for good, and one that fills the disk its person's
+    whole computer: each ends, saying which, by its run's own time where that says one."""
+    monkeypatch.setattr(jobs, "LIVE_SECONDS", 0.05)
+    started = computer.tmp / "started"
+    waits = f"import time\nopen({str(started)!r}, 'w').close()\ntime.sleep({{}})\n"
+    seconds = 0.5 if state == "succeeded" else 600
+    (computer.directory.parent / "tools" / "body.py").write_text(waits.format(seconds))
+    full = jobs._full
+
+    def low(folder):
+        # The disk is low only once the job runs: before, it would not start.
+        for name, value in limit.items() if started.exists() else ():
+            monkeypatch.setattr(jobs, name, value)
+        return full(folder)
+
+    monkeypatch.setattr(jobs, "_full", low)
+    up = _ran(computer, {**_job([]), "large": {}, **said}, lambda asked: None)
+    ended = up[-1]["ended"]
+    assert ended["status"]["state"] == state, ended
+    assert ("error" in ended) == (state != "succeeded")
+
+
+def test_a_job_does_not_start_on_a_disk_that_is_nearly_full(computer, monkeypatch):
+    monkeypatch.setattr(jobs, "FREE_DISK_BYTES", 2**62)
+    up = _ran(computer, {**_job([]), "large": {}}, lambda asked: None)
+    ended = up[-1]["ended"]
+    assert ended["status"]["state"] == "failed" and "disk left" in ended["error"]
+    assert not (computer.directory / "compute" / "one").exists()
 
 
 def test_a_walled_lab_session_opens_with_no_local_job_python(tmp_path, monkeypatch):

@@ -11,13 +11,13 @@ plan: its tether ends it within ``GRACE_SECONDS``, sooner than a service starts 
 host that starts again finds none from before beside it.
 
 A process started ``fenced`` runs in a room, which holds the system's programs, what its ``Fence``
-names and the internet, and nothing else of the computer: on a Mac under ``sandbox-exec`` with the
-profile ``profile`` writes, and on Linux under this file as a program (``python -I isolation.py
-fence HOME ... -- COMMAND``), which makes the room by bubblewrap (``held``), or enters one that is
-held already, and holds its command to Landlock's ``rules`` before it starts, so that all it
-starts holds them too. A Linux that makes no room (``unsandboxed``) has the rules alone: its
-commands see its processes and reach its services. Which computers have a fence is
-``durin.computer.sandbox``'s."""
+names and, unless that says otherwise, the computer's network, and nothing else of the computer: on
+a Mac under ``sandbox-exec`` with the profile ``profile`` writes, and on Linux under this file as a
+program (``python -I isolation.py fence HOME ... -- COMMAND``), which makes the room by bubblewrap
+(``held``), or enters one that is held already, and holds its command to Landlock's ``rules`` before
+it starts, so that all it starts holds them too. A Linux that makes no room (``unsandboxed``) has
+the rules alone: its commands see its processes and reach its services. Which computers have a fence
+is ``durin.computer.sandbox``'s."""
 
 from __future__ import annotations
 
@@ -67,10 +67,12 @@ PS = ("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=")
 # What Linux reads of a process to choose which it kills as memory runs out, and the score of one it
 # kills first, which all that process starts has too.
 SCORE, FIRST = "oom_score_adj", 1000
-# A Mac's sandbox, and all it allows in any fence: the system's installed programs and the files of
-# /etc they read, its random and empty devices, a terminal of its own, where a link leads, signals
-# to what it started, the GPU through PyTorch, and the few facts of the computer ordinary work asks
-# for. ``profile`` says before it whether the fence has a ``network`` and its login's ``keychains``.
+# A Mac's sandbox, and all it allows in any fence: the system's installed programs, but not where
+# Homebrew keeps its person's databases and their servers' settings, only the certificates and the
+# Git settings its programs do not start without; the files of /etc they read, its random and empty
+# devices, a terminal of its own, where a link leads, signals to what it started, the GPU through
+# PyTorch, and the few facts of the computer ordinary work asks for. ``profile`` says before it
+# whether the fence has a ``network`` and its login's ``keychains``.
 SANDBOX = "/usr/bin/sandbox-exec"
 MAC_ROOM = """\
 (deny default)
@@ -78,8 +80,11 @@ MAC_ROOM = """\
 (deny process-info*)  ; which the default leaves open, each process's arguments and variables too
 (allow signal process-info* (target same-sandbox))
 (allow file-read* file-map-executable
-  (literal "/") (subpath "/bin") (subpath "/sbin") (subpath "/usr") (subpath "/opt")
-  (subpath "/nix")
+  (literal "/") (subpath "/bin") (subpath "/sbin") (subpath "/usr") (subpath "/nix")
+  (require-all (subpath "/opt") (require-not (subpath "/opt/homebrew/var"))
+    (require-not (subpath "/opt/homebrew/etc")))
+  (subpath "/opt/homebrew/etc/ca-certificates") (subpath "/opt/homebrew/etc/openssl@3")
+  (literal "/opt/homebrew/etc/gitconfig")
   (require-all (subpath "/System") (require-not (subpath "/System/Volumes")))
   (subpath "/System/Volumes/Preboot/Cryptexes")
   (subpath "/Library/Apple") (subpath "/Library/Developer") (subpath "/Library/Frameworks")
@@ -120,11 +125,18 @@ MAC_ROOM = """\
 # kills first, `FIRST`) and the temporary folders.
 FENCER, FENCE = __file__, "fence"
 LINUX_WRITES = ("/dev", "/proc", "/tmp", "/var/tmp")
-# What every room on Linux holds, where it is there, read-only: the system's programs and settings,
-# and where its names resolve, which may lie in no folder of these; and its graphics cards.
+# What every room on Linux holds, where it is there, read-only: the system's programs; of its
+# settings in /etc, those any program reads, who its users are, where its names resolve, its
+# libraries, its time and its certificates, and none of its services'; and its graphics cards.
 SYSTEM = (
-    *("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/sys"),
-    *("/home/linuxbrew/.linuxbrew", "/etc/resolv.conf"),
+    *("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/opt", "/nix", "/sys"),
+    "/home/linuxbrew/.linuxbrew",
+)
+ETC = (
+    *("passwd", "group", "nsswitch.conf", "hosts", "ld.so.cache", "ld.so.conf", "ld.so.conf.d"),
+    *("localtime", "timezone", "os-release", "alternatives", "inputrc", "gitconfig", "protocols"),
+    *("services", "ssl", "ca-certificates", "pki", "resolv.conf", "OpenCL", "vulkan", "glvnd"),
+    *("fonts", "R"),
 )
 CARDS = ("dri", "dxg", "kfd", "nvidia*")
 # The system's own bubblewrap, never one on an agent's PATH.
@@ -137,13 +149,15 @@ HOLDS = ("/bin/bash", "-c", "trap '' CHLD; echo; exec cat")
 # folders, the second version's; truncate one, the third's), of which a rule on a file that is no
 # folder grants a file's alone; and the least version a fence takes, which moves files at all.
 LANDLOCK_CREATE_RULESET, LANDLOCK_ADD_RULE, LANDLOCK_RESTRICT_SELF = 444, 445, 446
-PR_SET_NO_NEW_PRIVS, LANDLOCK_RULE_PATH_BENEATH, LANDLOCK_CREATE_RULESET_VERSION = 38, 1, 1
+PR_SET_NO_NEW_PRIVS, LANDLOCK_CREATE_RULESET_VERSION = 38, 1
+LANDLOCK_RULE_PATH_BENEATH, LANDLOCK_RULE_NET_PORT = 1, 2
 READS, CHANGES, OF_A_FILE = 0x000D, 0x7FF2, 0x4007
 KNOWN = {1: 0x1FFF, 2: 0x3FFF}
 LANDLOCK_LEAST = 2
-# Landlock 4 and later can refuse both binding and connecting TCP ports, and 6 connecting to a
-# socket that has a name and no file, unless a process of the same fence listens there.
-TCP, ABSTRACT = (1 << 0) | (1 << 1), 1 << 0
+# Landlock 4 and later can refuse both binding and connecting TCP ports, but one a rule names (0 any
+# the kernel picks), and 6 connecting to a socket that has a name and no file, unless a process of
+# the same fence listens there.
+BIND, CONNECT, ABSTRACT = 1 << 0, 1 << 1, 1 << 0
 # The kernel's calls that add, find and read keys (`add_key`, `request_key`, `keyctl`), which it
 # keeps for each user, whatever room they are in: by a computer's machine, its word for each kind of
 # program it runs and the first of the three there.
@@ -171,11 +185,16 @@ class Fence:
     """What a fenced process reaches of its person's ``home``: what it reads (``readable``) and
     what it reads and writes (``writable``), a name holding ``*`` standing for any name in its
     folder. A host's run and cache (``private``) have the same limits even outside the home.
-    A room (``deny_network``) gets only the named paths, system programs and /dev/null. On Linux
-    ``scratch`` is its /tmp, one of its own where none is named; and ``room`` is the room it runs
-    in where one is held for it (``held``). It writes neither a folder
-    of ``kept`` nor of ``empty``: it finds the first as it is, and nothing where there is none, and
-    the second empty, whatever lies there; a Mac refuses it the second."""
+    A grading room (``deny_network``) gets only the named paths, system programs and /dev/null.
+    A room of its own network (``isolated_network``) keeps all it reads and writes, and the sockets
+    of files there, and has none of the computer's addresses: on Linux a loopback of its own; on a
+    Mac, and on a Linux that makes no room, the one port of the computer's loopback where its proxy
+    listens (``proxy_port``) and, for a program that serves its starter, one to be asked at there
+    (``allow_local_bind``). On Linux ``scratch`` is its /tmp, one of its own where none is named;
+    and ``room`` is the room it runs in where one is held for it (``held``). It writes nothing at a
+    path of ``kept`` nor of ``empty``: it finds the first as it is, and nothing where there is none,
+    and the second empty, whatever lies there, or, where a file does, one it cannot open; a Mac
+    refuses it the second."""
 
     home: Path
     readable: tuple[Path, ...]
@@ -186,6 +205,9 @@ class Fence:
     room: int | None = None
     empty: tuple[Path, ...] = ()
     kept: tuple[Path, ...] = ()
+    isolated_network: bool = False
+    proxy_port: int | None = None
+    allow_local_bind: bool = False
 
 
 @dataclass(slots=True)
@@ -264,6 +286,14 @@ def first(pid: int) -> None:
         Path(f"/proc/{pid}/{SCORE}").write_text(str(FIRST))
 
 
+# What a fence says by a word alone, as Linux's program is told it.
+_FLAGS = {
+    "--offline": "deny_network",
+    "--isolated-network": "isolated_network",
+    "--local-bind": "allow_local_bind",
+}
+
+
 def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
     """``command`` as it runs within ``fence``: under a Mac's sandbox, or elsewhere this file's
     fence; as it is with none."""
@@ -272,7 +302,8 @@ def fenced(command: Sequence[str], fence: Fence | None) -> list[str]:
     if sys.platform == "darwin":
         return [SANDBOX, "-p", profile(fence), *command]
     named = [
-        *(["--offline"] if fence.deny_network else []),
+        *(flag for flag, says in _FLAGS.items() if getattr(fence, says)),
+        *(["--proxy-port", str(fence.proxy_port)] if fence.proxy_port else []),
         *(["--scratch", str(fence.scratch)] if fence.scratch else []),
         *(["--room", str(fence.room)] if fence.room else []),
         *(word for path in fence.private for word in ("--private", str(path))),
@@ -301,11 +332,12 @@ def can_grade() -> bool:
 
 
 def unsandboxed() -> str | None:
-    """Why this computer makes no room now, found by making one, or None where it does."""
+    """Why this computer makes no room now, found by making one as an agent's commands have, with a
+    network of its own, or None where it does."""
     if sys.platform == "darwin":
         return None
     try:
-        process, _ = _room(Fence(Path("/"), (), ()))
+        process, _ = _room(Fence(Path("/"), (), (), isolated_network=True))
     except OSError as error:
         return str(error)
     with process:
@@ -313,12 +345,14 @@ def unsandboxed() -> str | None:
 
 
 @contextlib.contextmanager
-def held(fence: Fence) -> Iterator[int | None]:
+def held(fence: Fence, directory: Path | None = None) -> Iterator[int | None]:
     """A room of ``fence`` for as long as this lasts, by its first process, which ends with this
-    one too; None where this computer makes none, and on a Mac, which makes one for each command.
-    One it makes for others and not for this fence raises."""
-    if sys.platform == "darwin":
-        yield None
+    one too; the one ``fence`` names, where another holds it; None where this computer makes none,
+    and on a Mac, which makes one for each command. One it makes for others and not for this fence
+    raises. What leaves the group of its command in it is the room's still, counted as what the
+    session in ``directory`` runs (``GROUPS``)."""
+    if fence.room is not None or sys.platform == "darwin":
+        yield fence.room
         return
     try:
         process, first = _room(fence)
@@ -328,7 +362,12 @@ def held(fence: Fence) -> Iterator[int | None]:
         yield None
         return
     with process:
-        yield first
+        if directory is not None:
+            GROUPS[first] = directory
+        try:
+            yield first
+        finally:
+            GROUPS.pop(first, None)
 
 
 def _room(fence: Fence) -> tuple[subprocess.Popen[bytes], int]:
@@ -341,7 +380,7 @@ def _room(fence: Fence) -> tuple[subprocess.Popen[bytes], int]:
         process = subprocess.Popen(
             [
                 *(program, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--new-session"),
-                *(("--unshare-net",) if fence.deny_network else ()),
+                *(("--unshare-net",) if fence.deny_network or fence.isolated_network else ()),
                 *("--as-pid-1", "--info-fd", str(tell), *_laid(fence), "--", *HOLDS),
             ],
             stdin=subprocess.PIPE,
@@ -377,7 +416,7 @@ def _laid(fence: Fence) -> list[str]:
         laid[at] = [option, str(at)]
 
     for option, paths in (
-        ("--ro-bind", (*map(Path, SYSTEM), *fence.readable)),
+        ("--ro-bind", (*map(Path, SYSTEM), *(Path("/etc", each) for each in ETC), *fence.readable)),
         ("--dev-bind", (card for name in CARDS for card in Path("/dev").glob(name))),
         ("--bind", fence.writable),
     ):
@@ -397,8 +436,9 @@ def _laid(fence: Fence) -> list[str]:
         if holds(at) == [""]:
             words += ["--symlink", target, str(at)]
     for path in (*fence.empty, *fence.kept):
-        if path in fence.kept and path.is_dir():
-            words += ["--ro-bind", str(path), str(path)]
+        kept = path in fence.kept
+        if path.is_file() or (kept and path.is_dir()):
+            words += ["--ro-bind", str(path) if kept else os.devnull, str(path)]
         else:
             words += ["--tmpfs", str(path), "--remount-ro", str(path)]
     return words
@@ -445,13 +485,16 @@ def apart(entry: Path, private: set[Path]) -> bool:
     return all(not (path.is_relative_to(target) or target.is_relative_to(path)) for path in private)
 
 
-def _restrict(granted: Sequence[tuple[Path, int]], version: int, offline: bool) -> None:
+def _restrict(
+    granted: Sequence[tuple[Path, int]], version: int, ports: Sequence[tuple[int, int]] | None
+) -> None:
     """This process, and all it starts from here on, reaches only what ``granted`` grants of what
-    Landlock's ``version`` knows; a path not there grants nothing. A kernel that refuses raises."""
+    Landlock's ``version`` knows, a path not there granting nothing, and, unless ``ports`` is None,
+    no TCP port but those it names, each with its right. A kernel that refuses raises."""
     libc, handled = _libc(), KNOWN.get(version, READS | CHANGES)
     attribute = struct.pack("Q", handled)
     if version >= 4:
-        attribute += struct.pack("Q", TCP if offline else 0)
+        attribute += struct.pack("Q", 0 if ports is None else BIND | CONNECT)
     if version >= 6:
         attribute += struct.pack("Q", ABSTRACT)
     ruleset = _checked(libc.syscall(LANDLOCK_CREATE_RULESET, attribute, len(attribute), 0))
@@ -470,6 +513,9 @@ def _restrict(granted: Sequence[tuple[Path, int]], version: int, offline: bool) 
                 )
         finally:
             os.close(descriptor)
+    for allowed, port in (ports or ()) if version >= 4 else ():
+        rule = struct.pack("QQ", allowed, port)
+        _checked(libc.syscall(LANDLOCK_ADD_RULE, ruleset, LANDLOCK_RULE_NET_PORT, rule, 0))
     _checked(libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
     _checked(libc.syscall(LANDLOCK_RESTRICT_SELF, ruleset, 0))
     filtered = ctypes.create_string_buffer(_keyless(KEYS.get(os.uname().machine, ())))
@@ -512,42 +558,53 @@ def _fence(words: Sequence[str]) -> NoReturn:
     """Run the command after ``--`` in the room of ``HOME`` and each option before it (``fenced``)
     and end as it ends; refusing to start it, with 126, where the fence does not hold."""
     split = words.index("--")
-    home, named, command = words[0], words[1:split], words[split + 1 :]
-    offline = named[:1] == ["--offline"]
-    if offline:
-        named = named[1:]
+    home, said, command = words[0], words[1:split], words[split + 1 :]
+    named = [word for word in said if word not in _FLAGS]
+
+    def each(option: str) -> list[str]:
+        return [value for flag, value in zip(named[::2], named[1::2]) if flag == option]
 
     def paths(option: str) -> tuple[Path, ...]:
-        return tuple(Path(path) for flag, path in zip(named[::2], named[1::2]) if flag == option)
+        return tuple(map(Path, each(option)))
 
     fence = Fence(
-        Path(home),
-        paths("--read"),
-        paths("--write"),
-        offline,
-        paths("--private"),
-        next(iter(paths("--scratch")), None),
-        next((int(str(first)) for first in paths("--room")), None),
-        paths("--empty"),
-        paths("--keep"),
+        home=Path(home),
+        readable=paths("--read"),
+        writable=paths("--write"),
+        private=paths("--private"),
+        scratch=next(iter(paths("--scratch")), None),
+        room=next(map(int, each("--room")), None),
+        empty=paths("--empty"),
+        kept=paths("--keep"),
+        proxy_port=next(map(int, each("--proxy-port")), None),
+        **{says: flag in said for flag, says in _FLAGS.items()},
     )
     version, folder = landlock(), os.getcwd()
     try:
         if version < LANDLOCK_LEAST:
             raise OSError(f"this kernel takes Landlock {version}, not {LANDLOCK_LEAST} or later")
-        if offline:
+        if fence.deny_network:
             soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
             if soft > 4096:
                 resource.setrlimit(resource.RLIMIT_NOFILE, (4096, hard))
-        with contextlib.nullcontext(fence.room) if fence.room else held(fence) as room:
+        with held(fence) as room:
+            # Where a room has a network of its own, its loopback is its commands' to use.
+            ports = () if fence.deny_network else None
             if room is not None:
                 spaces = os.CLONE_NEWUSER | os.CLONE_NEWNS | os.CLONE_NEWPID | os.CLONE_NEWIPC
-                os.setns(os.pidfd_open(room), spaces | (os.CLONE_NEWNET if offline else 0))
+                if fence.deny_network or fence.isolated_network:
+                    spaces |= os.CLONE_NEWNET
+                os.setns(os.pidfd_open(room), spaces)
                 with contextlib.suppress(OSError):  # it is no folder of the room
                     os.chdir(folder)
+            elif fence.isolated_network:
+                ports = (
+                    *(((CONNECT, fence.proxy_port),) if fence.proxy_port else ()),
+                    *(((BIND, 0),) if fence.allow_local_bind else ()),
+                )
             # In the command's own process, since what a rule grants of /proc (its children, which
             # a grade's driver reads) is that process's alone.
-            held_to = functools.partial(_restrict, rules(fence, version), version, offline)
+            held_to = functools.partial(_restrict, rules(fence, version), version, ports)
             code = _relayed(subprocess.Popen(command, preexec_fn=held_to))
     except (OSError, subprocess.SubprocessError) as error:
         print(f"durin: it did not start in its sandbox: {error}", file=sys.stderr)
@@ -565,9 +622,11 @@ def profile(fence: Fence) -> str:
     """The Mac sandbox's profile of ``fence``, closed but for ``MAC_ROOM`` and what the fence names:
     it reads and runs what is readable, writes what is writable, sees that the folders above them
     are there, and binds and reaches a socket of this computer only under them. The Keychain's
-    services are a harness's whose login is there, and a grading room has no network. Its paths
+    services are a harness's whose login is there. A grading room has no socket, and a room of its
+    own network no address but its proxy's and, where it serves, one of its own. Its paths
     are as the sandbox sees them, links resolved."""
-    keychains, network = _has_keychains(fence), not fence.deny_network
+    keychains = _has_keychains(fence)
+    network = not (fence.deny_network or fence.isolated_network)
     lines = [
         "(version 1)",
         f"(define keychains {'#t' if keychains else '#f'})",
@@ -578,9 +637,14 @@ def profile(fence: Fence) -> str:
         held = _filter(path)
         lines.append(f"(allow file-read* file-map-executable {held})")
         lines.append(f"(allow file-read-metadata (path-ancestors {_quoted(str(path.resolve()))}))")
-        if network:
+        if not fence.deny_network:
+            # A path's filter is of the sockets of files alone, never of an address.
             lines.append(f"(allow network-bind network-outbound {held})")
     lines += [f"(allow file-write* {_filter(path)})" for path in fence.writable]
+    if fence.proxy_port is not None:
+        lines.append(f'(allow network-outbound (remote tcp "localhost:{fence.proxy_port}"))')
+    if fence.allow_local_bind:
+        lines.append('(allow network-bind network-inbound (local tcp "localhost:*"))')
     for path in (*fence.empty, *fence.kept):
         # Its disk may hold a name in letters of either case as one.
         name = "".join(f"[{each.lower()}{each.upper()}]" for each in path.name)

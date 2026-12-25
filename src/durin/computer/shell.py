@@ -182,13 +182,12 @@ async def prefix(directory, room, shell, exclude):
         os.chmod(holder, 0o700)
         folder = Path(holder)
         bounded = None if room is None else replace(room, private=(*room.private, folder))
-        with contextlib.nullcontext() if bounded is None else isolation.held(bounded) as first:
+        holding = contextlib.nullcontext() if room is None else isolation.held(bounded, directory)
+        with holding as first:
             inside = bounded
             if first is not None:
                 has_pidns = True
                 inside = replace(bounded, room=first)
-                # What leaves the group of its command is the room's still.
-                isolation.GROUPS[first] = directory
             secret, address = folder / "caller", folder / SOCKET
             listener.bind(str(address))
             listener.listen()
@@ -202,7 +201,6 @@ async def prefix(directory, room, shell, exclude):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(accepting, *tasks, return_exceptions=True)
-                isolation.GROUPS.pop(first, None)
 
 
 if __name__ == "__main__":

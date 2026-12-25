@@ -11,8 +11,12 @@ not say what its login is, and whose person did not either, runs in none, as doe
 computer whose sandbox Durin does not make (``MADE``: a Mac's, and Linux's where its kernel takes
 Landlock, ``isolation.LANDLOCK_LEAST`` or later).
 
-Its commands run in a room of their own, without its login, where its facts say how (``room``) and
-this computer makes one: elsewhere ``unsandboxed`` says why not, and it runs all the same.
+In each folder it works in, an agent finds the names by which a checkout would set a harness up
+(``harnesses.WORKSPACE_CONTROL_MASK``) empty, and its Git's hooks as they were laid.
+
+Its commands run in a room of their own, without its login or this computer's network, where its
+facts say how (``room``) and this computer makes one: elsewhere ``unsandboxed`` says why not, and it
+runs all the same.
 """
 
 from __future__ import annotations
@@ -88,10 +92,13 @@ def fence(
     private: tuple[Path, ...] = (),
     scratch: Path | None = None,
     agent: bool = False,
+    sandbox_required: bool = False,
 ) -> isolation.Fence | None:
     """The fence an agent of ``harness`` runs in here, on its person's login or its ``account``,
     writing ``writable`` and reading ``readable`` beside what every agent of it reaches on that
-    login; or, for its ``agent``'s commands, beside what serves them. None where it runs in
+    login; or, for its ``agent``'s commands, beside what serves them, with no network of this
+    computer's (``durin.session.doors``). An agent of a run whose ``sandbox_required``, as a public
+    board's, reads none of what its person added for their own (``reads``). None where it runs in
     none."""
     reached = harnesses.reach(harness, account)
     if not on() or reached is None or _unmade() is not None:
@@ -103,9 +110,12 @@ def fence(
     lab_home = () if agent or scratch is None else (scratch.parent / "tmp/home",)
     shut = tuple(
         path / name.removeprefix("~/")
-        for name in room.get("empty", ())
+        for name in dict.fromkeys((*harnesses.WORKSPACE_CONTROL_MASK, *room.get("empty", ())))
         for path in (lab_home if name.startswith("~/") else works)
     )
+    # Git runs what lies there, the harness's too. One there is none of is as shut as one there is.
+    clones = [work / ".git" for work in works]
+    hooks = tuple(git / "hooks" for git in clones if git.is_dir() and not git.is_symlink())
     if agent:
         # Even an explicit read grant cannot reopen a login or an account outside the home.
         protected = (
@@ -121,7 +131,8 @@ def fence(
     # An installation, a PATH entry or a personal grant above a run or the cache must not
     # reopen either. Only the host names paths inside them.
     roots = {path.resolve() for path in private}
-    common = (*session_program.installed(), *reaches, *reads())
+    added = () if sandbox_required else reads()
+    common = (*session_program.installed(), *reaches, *added)
     return isolation.Fence(
         home=Path.home(),
         readable=tuple(
@@ -130,14 +141,16 @@ def fence(
         writable=(*writable, *(p for p in login if isolation.apart(p, roots))),
         private=private,
         scratch=scratch,
-        **{"kept" if agent else "empty": shut},
+        empty=() if agent else shut,
+        kept=(*shut, *hooks) if agent else hooks,
+        isolated_network=agent,
     )
 
 
 def filled(fence: isolation.Fence) -> list[Path]:
-    """What lies where ``fence`` lays a folder and is none: a file, or a link, which would lead past
+    """Each link that lies where ``fence`` lays what its room finds there, which would lead past
     it."""
-    return [path for path in (*fence.empty, *fence.kept) if path.is_symlink() or path.is_file()]
+    return [path for path in (*fence.empty, *fence.kept) if path.is_symlink()]
 
 
 def checked(

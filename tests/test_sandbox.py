@@ -5,7 +5,9 @@ what the profile says, and that each turn and job runs in it, is ours."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import getpass
 import os
 import shutil
 import socket
@@ -54,6 +56,72 @@ def test_a_mac_fence_opens_only_what_it_names_and_the_keychain_only_to_a_login_t
             depth += code.count("(") - code.count(")")
             assert depth >= 0
         assert depth == 0 and found_at == 0
+
+
+def test_a_mac_room_of_its_own_network_keeps_its_files_sockets_and_its_proxy_alone(tmp_path):
+    """An agent's commands on a Mac keep all they read and write and the sockets of files there, as
+    their session's bridge, and lose every address: but the one port their proxy is at, and, for a
+    server its harness asks, one to be asked at."""
+    fence = Fence(tmp_path, (), (tmp_path / "work",), isolated_network=True)
+    held = f'(subpath "{tmp_path / "work"}")'
+    dials = '(allow network-outbound (remote tcp "localhost:4321"))'
+    binds = '(allow network-bind network-inbound (local tcp "localhost:*"))'
+    said = isolation.profile(fence)
+    assert "(define network #f)" in said
+    assert f"(allow network-bind network-outbound {held})" in said
+    assert f"(allow file-write* {held})" in said
+    assert dials not in said and binds not in said and "trustd.agent)" not in said
+    proxied = isolation.profile(dataclasses.replace(fence, proxy_port=4321))
+    assert dials in proxied and '(global-name "com.apple.trustd.agent")' in proxied
+    assert binds in isolation.profile(dataclasses.replace(fence, allow_local_bind=True))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's fence is told in words")
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"deny_network": True},
+        {"isolated_network": True, "proxy_port": 4321, "allow_local_bind": True, "room": 7},
+        {"empty": (Path("/a"),), "kept": (Path("/b"), Path("/c")), "scratch": Path("/d")},
+    ],
+)
+def test_linuxs_program_reads_the_fence_it_was_told(monkeypatch, given):
+    """A word of a fence lost on its way would open what it shuts, with nothing said."""
+    fence = Fence(Path("/home/person"), (Path("/r"),), (Path("/w"),), **given)
+    read = []
+
+    @contextlib.contextmanager
+    def held(told):
+        read.append(told)
+        raise OSError("read")
+        yield
+
+    monkeypatch.setattr(isolation, "held", held)
+    words = isolation.fenced(["/bin/true"], fence)
+    with pytest.raises(SystemExit):
+        isolation._fence(words[words.index(isolation.FENCE) + 1 :])
+    assert read == [fence]
+
+
+def test_a_room_holds_none_of_the_computers_own_services_files(tmp_path):
+    """Of /etc and of Homebrew's folder a room holds what programs read, their certificates and
+    their users' names, and not what its person's services keep there."""
+    for shut in ("/opt/homebrew/var", "/opt/homebrew/etc"):
+        assert f'(require-not (subpath "{shut}"))' in isolation.MAC_ROOM
+    assert '(subpath "/opt") (subpath' not in isolation.MAC_ROOM
+    if sys.platform != "linux" or isolation.unsandboxed() is not None:
+        return
+    work = tmp_path / "work"
+    work.mkdir()
+    fence = Fence(tmp_path, python_roots(), (work,))
+    look = "import getpass, os, ssl; ssl.create_default_context(); "
+    look += "print(getpass.getuser(), *os.listdir('/etc'))"
+    done = subprocess.run(
+        isolation.fenced([sys.executable, "-I", "-c", look], fence), capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    user, *found = done.stdout.split()
+    assert user == getpass.getuser() and {"passwd", "hosts"} <= set(found) <= set(isolation.ETC)
 
 
 def test_sandbox_required_refuses_unsandboxed_turn_every_time(tmp_path, monkeypatch):
@@ -331,6 +399,12 @@ def test_an_agent_is_fenced_unless_its_person_turned_it_off_or_its_login_is_unkn
     declared = dataclasses.replace(mine, login=login)
     fence = sandboxes.fence(declared)
     assert fence is not None and fence.writable == (logins.folder("mine"), tmp_path / "d")
+    # On a public board it reads none of what its person added for their own runs.
+    for agent in (False, True):
+        fence = sandboxes.fence(CODEX, writable=(run,), agent=agent, sandbox_required=True)
+        assert fence is not None and tmp_path / "toolchains" not in fence.readable
+        # Its commands alone have no network of this computer's: the harness calls its model.
+        assert fence.isolated_network is agent
     sandboxes.turn(False)
     assert sandboxes.fence(CODEX) is None
     sandboxes.turn(True)
@@ -642,6 +716,11 @@ def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(
     session = Session(agent, None, None, "try", lab=lab, harness="codex")
     fence = host._fence(session, root, cache, agent=room)
     assert fence is not None
+    monkeypatch.setattr(sandboxes, "reads", lambda: (tmp_path / "added",))
+    for required in (False, True):
+        board = dataclasses.replace(lab, sandbox_required=required)
+        its = host._fence(dataclasses.replace(session, lab=board), root, cache, agent=room)
+        assert (tmp_path / "added" in its.readable) is not required
     program = """
 import sys
 from pathlib import Path

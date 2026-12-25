@@ -3,6 +3,29 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.8.1
+
+- **What an agent's commands run no longer reaches your network.** The commands of a sandboxed
+  Codex, Claude Code or Antigravity, and any sandboxed agent's `work` jobs on your computer, could
+  reach your local network and whatever listens on your computer's own address, as a database or a
+  notebook does. Now they reach only the hosts their run names, or any public host where its
+  network is open, by a proxy Durin runs beside them, and none where the run gives them no network.
+  Programs that take a proxy from `HTTPS_PROXY`, as `pip`, `uv`, `git`, `npm` and `curl` do, need no
+  change; one that dials an address by itself finds none. On Linux commands have a `localhost` of
+  their own, for programs that speak to each other there; on a Mac they have none. Work on the CPU
+  and the GPU is as fast as before, and the harness itself uses your network as before.
+- **A checkout no longer sets your harness up.** Every sandboxed harness finds `.claude`, `.codex`,
+  `.gemini`, `.cursor`, `.agents`, `.opencode`, `.hermes`, `.mcp.json`, `.envrc` and the like empty
+  in the folders it works in, and its commands can read and not change them, nor the hooks in
+  `.git/hooks`. Before, this held for Antigravity's own folders alone.
+- **The sandbox holds less of your computer.** On Linux it has the few files of `/etc` that programs
+  read, not all of them; on a Mac, not what the servers you installed by Homebrew keep. An agent on
+  a public board does not read the folders you added to `sandbox-reads`.
+- **An agent cannot use your computer up.** A command that is over 2048 processes is ended, as one
+  that fills the memory is. A `work` job ends after two hours unless its run says otherwise, and
+  once your disk has under 2 GiB left, below which none starts. On Linux the service and all it runs
+  are 16384 processes and threads at most.
+
 ## 2.8.0
 
 - **A run can lay its own client and commands for its agents.** When a session folder holds

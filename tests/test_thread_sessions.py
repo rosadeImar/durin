@@ -114,6 +114,42 @@ def test_a_turn_says_what_its_agent_says_then_its_session_and_usage(person, tmp_
     assert not (work / ".git").exists()
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux" or isolation.unsandboxed() is not None, reason="no room here"
+)
+def test_a_sandboxed_turn_leaves_nothing_of_its_own_in_its_persons_folder(
+    person, tmp_path, monkeypatch
+):
+    """A thread may work in a project of its person's, where their own harnesses read the names its
+    sandbox shuts: what it made there to shut them goes as the turn ends, and what was there, or
+    the turn made, stays."""
+    project = person / "project"
+    (project / ".claude").mkdir(parents=True)
+    (project / ".mcp.json").write_text("theirs")
+
+    def fence(harness, login, writable):
+        return isolation.Fence(
+            person,
+            (*session_program.installed(), tmp_path / "scripted"),
+            (*writable, tmp_path / "agent"),
+            empty=tuple(project / name for name in harnesses.WORKSPACE_CONTROL_MASK),
+        )
+
+    def script(request, turn):
+        if turn == 0:
+            return [messages.tool("shell", {"command": "ls -A > found.txt"})]
+        return [messages.text("Done.")]
+
+    (tmp_path / "agent").mkdir(exist_ok=True)
+    with _mine(tmp_path, monkeypatch, script):
+        events = _ran(_turn(cwd="project"), tmp_path / "root", fence=fence)
+    assert _kinds(events)[-1] == "done", events
+    found = (project / "found.txt").read_text().split()
+    assert set(harnesses.WORKSPACE_CONTROL_MASK) <= set(found)
+    assert {path.name for path in project.iterdir()} == {".claude", ".mcp.json", "found.txt"}
+    assert (project / ".mcp.json").read_text() == "theirs"
+
+
 def test_a_later_turn_goes_on_with_its_session_where_this_computer_holds_it(
     person, tmp_path, monkeypatch
 ):

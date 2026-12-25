@@ -69,8 +69,9 @@ using `--yes` to allow an unfamiliar program.
   login, and nothing else of your computer but its network (`rosadelmar computer sandbox`), on a
   Mac and on Linux, where it needs `bubblewrap`; any other runs with no container around it.
 - Beside that sandbox, Codex, Claude Code and Antigravity run shell commands in a separate one
-  without the harness’s login. Local `work` jobs and Git commands Durin runs on the checkout have the
-  same limits. The agent can still spend your plan. See [Security](SECURITY.md) for how
+  without the harness’s login or your network: they reach the hosts the run names for them, by a
+  proxy of Durin's, and nothing on your computer's or your local network's addresses. Local `work`
+  jobs and Git commands Durin runs on the checkout have the same limits. The agent can still spend your plan. See [Security](SECURITY.md) for how
   file tools, other harnesses and older systems differ.
 - A harness you signed in yourself runs on your login: Durin keeps a copy of each of its login's
   files under `~/.local/state/durin/logins`, which its agents use and its service keeps in step

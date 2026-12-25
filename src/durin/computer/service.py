@@ -14,7 +14,8 @@ serves a version on trial once, so that it updates itself (``durin.rosadelmar.up
   allow it (lingering), its arguments kept in ``~/.config/durin/host.env``. What it runs, its
   agents and all they start, holds at most ``MEMORY`` of the computer's memory together, and what is
   killed at that ends alone, the service and its agents going on: an agent's commands and jobs are
-  killed before it (``durin.session.isolation.FIRST``). An update's first start writes the unit as
+  killed before it (``durin.session.isolation.FIRST``). It is at most ``TASKS`` processes and
+  threads, past which none of it starts another. An update's first start writes the unit as
   it is now (``serve``).
 - On a Mac, a LaunchAgent, ``com.rosadelmar.durin`` in ``~/Library/LaunchAgents``, its
   arguments in its file, which launchd starts again after any end in error: so it runs the
@@ -61,6 +62,9 @@ _MAC_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 MAC = sys.platform == "darwin"
 # The most of the computer's memory that what a Linux service runs holds, the rest its person's.
 MEMORY = "80%"
+# The most processes and threads it is at once, so that none it runs takes all its person's system
+# has.
+TASKS = 16384
 # What `launchctl bootstrap` ended with when the service was turned on from an agent's sandboxed
 # shell, where a terminal's worked.
 _SANDBOXED = 5
@@ -108,6 +112,7 @@ Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus={host.UNPAIRED}
 MemoryMax={MEMORY}
+TasksMax={TASKS}
 OOMPolicy=continue
 
 [Install]
@@ -170,8 +175,9 @@ def serve(argv: list[str]) -> None:
     if not MAC and launched() and unit_file.read_text() != (text := unit(program())):
         unit_file.write_text(text)
         _systemctl("daemon-reload", check=False)
-        # A reload holds a running unit to no limit of memory it did not start with.
-        _systemctl("set-property", "--runtime", UNIT, f"MemoryMax={MEMORY}", check=False)
+        # A reload holds a running unit to no limit it did not start with.
+        limits = (f"MemoryMax={MEMORY}", f"TasksMax={TASKS}")
+        _systemctl("set-property", "--runtime", UNIT, *limits, check=False)
     try:
         host.main(argv)
     except SystemExit as end:

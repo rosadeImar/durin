@@ -162,7 +162,15 @@ import urllib.request
 import uuid
 import venv
 from collections import deque
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, NoReturn
@@ -191,12 +199,14 @@ from durin.rosadelmar.relay import (
 )
 from durin.session import isolation, jobs, lab_cli, mask, session_mcp, session_program, threads
 from durin.session.clone import ENVIRONMENT
+from durin.session.doors import RoomDoors, origin
 from durin.session.frames import BEFORE_UP, Frames, decoded, encoded, lab_git, up_files
 from durin.session.session_program import (
     GRADER,
     SENT,
     Grader,
     Message,
+    Network,
     Provider,
     Session,
     below,
@@ -233,8 +243,8 @@ END_SECONDS = 300
 # root unless given.
 CACHE = ".cache"
 # Where a computer keeps how each session it holds stands, under the run's root: one file each,
-# `END/NAME.json` by the names the relay gives it, empty while it runs and holding the frame that
-# says how it ended once it has.
+# `END/NAME.json` by the names the relay gives it, holding while it runs no more than its clone's
+# `origin` over HTTPS, where it has one, and the frame that says how it ended once it has.
 HELD = ".held"
 # The file of a cache whose lock each making there holds (``Cache``), and the end of the name of a
 # toolchain's own, beside it.
@@ -925,7 +935,36 @@ def _fence(
         private=(run.parent, cache),
         scratch=scratch,
         agent=agent,
+        sandbox_required=lab.sandbox_required,
     )
+
+
+@contextlib.asynccontextmanager
+async def _commands(
+    doors: RoomDoors,
+    harness: harnesses.Harness,
+    environment: dict[str, str],
+    work: Path,
+    directory: Path,
+    room: isolation.Fence,
+    lab_shell: Mapping[str, str],
+    account: logins.Account | None,
+) -> AsyncIterator[harnesses.RoomContract]:
+    """One turn's commands (``harnesses.tools``) in ``room``, its ``doors`` open while they last."""
+    async with (
+        doors.opened(room, directory) as (inside, reached),
+        harnesses.tools(
+            harness,
+            environment,
+            work,
+            directory,
+            inside,
+            {**lab_shell, **reached},
+            shell.prefix,
+            account,
+        ) as contract,
+    ):
+        yield contract
 
 
 def _seated(session: Session, row: setups.Setup | None) -> Session:
@@ -1519,7 +1558,11 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-async def _push_end(session: Session, room: isolation.Fence | None = None) -> None:
+async def _push_end(
+    session: Session,
+    room: isolation.Fence | None = None,
+    reached: Mapping[str, str] | None = None,
+) -> None:
     """A lab's ``HEAD`` pushed as it ends to its own end in its island's repository,
     ``lab_cli.ENDS`` and its session's folder's name, its proposal id, through its clone's
     ``origin``, the session's socket (``git-remote-durin``): the tree the run keeps of a folder
@@ -1529,7 +1572,8 @@ async def _push_end(session: Session, room: isolation.Fence | None = None) -> No
     works in no repository of the run's, has no end to push, and nothing is said. What Git says of
     a push that fails, as of a clone with no commit, is printed, and the lab ends as it would have.
     Its helper calls back into this loop through the session's bridge, so that it waits on the
-    loop, holding none of its threads."""
+    loop, holding none of its threads. It runs in ``room``, with the variables that say how an
+    ``origin`` over HTTPS is ``reached`` from there."""
     assert session.lab is not None
     git, configured = lab_git(session), lab_cli.config(session.directory)
     if git is None or not git.exists():
@@ -1540,7 +1584,7 @@ async def _push_end(session: Session, room: isolation.Fence | None = None) -> No
     command += ["push", "--quiet", "--no-verify", "origin", ref]
     pushing = await asyncio.create_subprocess_exec(
         *isolation.fenced(command, room),
-        env={**ENVIRONMENT, "PATH": f"{configured}:{system_path(session.lab)}"},
+        env={**ENVIRONMENT, **(reached or {}), "PATH": f"{configured}:{system_path(session.lab)}"},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
@@ -1890,6 +1934,18 @@ async def _serve(
                 _provision, lab, session.directory, tree, opened.get("world") or {}, store
             )
         session = replace(session, lab=lab)
+    # What its rooms reach: what its network names, and its clone's origin as its run laid it, kept
+    # from before its first turn, since its agent writes the clone from then on.
+    doors, clone = RoomDoors(Network(())), lab_git(session)
+    if clone is not None and not session.lab.walled:
+        have = {} if kept is None else dict(kept)
+        if fresh or "origin" not in have:
+            laid = await asyncio.to_thread(origin, clone)
+            if held is not None:
+                held.write_text(json.dumps({**have, "origin": laid}))
+        else:
+            laid = have["origin"]
+        doors = RoomDoors(session.lab.network, None if laid is None else tuple(laid))
     if first and (unready := await isolation.run_unpooled(_unready, named, row, session)):
         if bridge is not None:
             bridge.close()
@@ -1930,14 +1986,14 @@ async def _serve(
             return contextlib.nullcontext()
         for path in sandbox.filled(bound):
             path.unlink()
-        return harnesses.tools(
+        return _commands(
+            doors,
             harness,
             environment,
             (now.directory / "lab").resolve(),
             now.directory,
             bound,
             session_program.shell(now.lab, now.directory),
-            shell.prefix,
             harnesses.account(harness, now.account),
         )
 
@@ -1961,7 +2017,7 @@ async def _serve(
     runs = (
         None
         if session.lab is None or session.lab.walled
-        else jobs.Runs(session, root, frames.send, sender.mask, store, room)
+        else jobs.Runs(session, root, frames.send, sender.mask, store, room, doors)
     )
     if runs is not None and not fresh:
         await runs.resume()
@@ -1984,7 +2040,7 @@ async def _serve(
 
     if bridge is not None:
         bridge.room = room
-        bridge.before, bridge.mask, bridge.git = up, sender.mask, lab_git(session)
+        bridge.before, bridge.mask, bridge.git = up, sender.mask, clone
 
     # Set as a turn starts, so that what its program first writes goes up after ``TURN_SECONDS``.
     turned = asyncio.Event()
@@ -2080,7 +2136,10 @@ async def _serve(
             except harnesses.Refused:
                 pass
             else:
-                await _push_end(session, push_room)
+                # To its origin alone, whatever else its agent reached.
+                own = RoomDoors(Network(()), doors.origin)
+                async with own.opened(push_room, session.directory) as (push_room, reached):
+                    await _push_end(session, push_room, reached)
         frame = {"kind": "ended", **ended}
         if isinstance(frame.get("error"), str):
             frame["error"] = sender.mask.text(frame["error"], "ended")
@@ -2416,17 +2475,15 @@ class _Control:
             if room is None:
                 raise ValueError("the sandbox changed while starting the thread")
             if filled := sandbox.filled(room):
-                raise ValueError(
-                    f"{filled[0]} is no folder: move it for {harness.name} to work here"
-                )
-            return harnesses.tools(
+                raise ValueError(f"{filled[0]} is a link: move it for {harness.name} to work here")
+            return _commands(
+                RoomDoors(Network()),
                 harness,
                 environment,
                 work,
                 directory,
                 room,
                 {"PATH": system_path(None), "GIT_CONFIG_GLOBAL": os.devnull},
-                shell.prefix,
                 login,
             )
 
