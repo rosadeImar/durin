@@ -28,6 +28,7 @@ the next."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import queue
 import re
@@ -335,14 +336,21 @@ def _once(
             turn_fence,
         )
 
-    if not tools or not reach or not harness.facts or not harness.facts.room:
-        return run()
-
     async def served():
         async with tools(harness, login, directory, work, environment) as contract:
             return await asyncio.to_thread(run, contract)
 
-    return asyncio.run(served())
+    # Linux makes an empty folder where a room shuts what is not there: its person's keeps none.
+    shut = () if reach is None else (*reach.empty, *reach.kept)
+    made = [path for path in shut if not path.exists()]
+    try:
+        if not tools or not reach or not harness.facts or not harness.facts.room:
+            return run()
+        return asyncio.run(served())
+    finally:
+        for path in made:
+            with contextlib.suppress(OSError):  # one that holds something, or none
+                path.rmdir()
 
 
 def _prompt(turn, directory, work, record, session, said, cancel, command, environment, reach):

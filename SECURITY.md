@@ -24,16 +24,24 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   harness’s facts or your `--login` paths, it runs that harness in a sandbox: on Linux made by
   bubblewrap and the kernel's Landlock, version 2 or later (Linux 5.19), and on a Mac by the Mac's
   own (`sandbox-exec`). The sandbox starts empty, and holds what Durin puts in it: the system's
-  programs and settings (`/usr`, `/etc`, `/opt` and the like) to read; its session, checkout and
+  programs (`/usr`, `/opt` and the like) and, of its settings, those any program reads, such as its
+  certificates and its users' names, to read; its session, checkout and
   harness login to write; its shared files, installed task tools, Durin, its harness's programs, the
   folders of its PATH and each folder you add, one a line, to `~/.config/durin/sandbox-reads`, to
-  read; your graphics card; and your network. The rest of your files, your other programs and your
-  system's services are not there. On Linux its `/tmp` is a folder of its own;
+  read; your graphics card; and, for the harness, your network. The rest of your files, your other
+  programs and your system's services are not there, nor, on a Mac, what the servers you installed
+  by Homebrew keep in `/opt/homebrew/var` and `/opt/homebrew/etc`. An agent of a run that sets
+  `sandbox_required`, such as a public board's, reads none of the folders in `sandbox-reads`.
+  On Linux its `/tmp` is a folder of its own;
   a Mac refuses it `/tmp`, and temporary files go to a scratch folder.
   The sandbox excludes the run's grader and the cache
   of downloaded files even when you add their parent folder. Its
   home shows it nothing else of yours, so none of your harnesses' settings reach it: no MCP
-  server, hook, plugin or rule you set up for yourself.
+  server, hook, plugin or rule you set up for yourself. Nor does what a checkout holds to set a
+  harness up, which a repository or another agent may have written: in the folders it works in, a
+  sandboxed harness finds `.claude`, `.codex`, `.gemini`, `.cursor`, `.agents`, `.agent`,
+  `_agents`, `_agent`, `.opencode`, `.hermes`, `.mcp.json` and `.envrc` empty. On Linux Durin leaves
+  an empty folder in a run's checkout where it had none by such a name, which Git does not see.
   OpenCode keeps its login in a database with every session of yours,
   so it can read and write them all. `rosadelmar computer sandbox` reports where each
   harness runs. `rosadelmar computer sandbox off` turns the sandbox off from the next turn.
@@ -43,7 +51,9 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   programs, the login copy, your login and account folders, and the host-side runner's mode-`0700`
   temporary socket/key folder outside the session are not in it, nor are programs you
   installed in your home, unless you add their folder to `sandbox-reads` (whose permitted `PATH`
-  entries carry into the room shell last). Local `work` jobs also get
+  entries carry into the room shell last). Commands find what a checkout holds by the names above as
+  it is, and cannot change it, nor the hooks in its `.git/hooks`. They can change its other Git
+  settings, which can name programs for Git to run. Local `work` jobs also get
   their own inputs, scratch and output. Git commands Durin runs on an agent’s checkout run in such a
   sandbox too, because the checkout can tell Git what to run. What a command leaves running,
   including descendant process groups, ends with the turn. A run that sets `sandbox_required`
@@ -51,15 +61,33 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   and refuses the turn otherwise. Other harnesses still run
   their own tools with the harness’s access, bounded by our ACP client's fence permission checks
   when sandboxed.
-- **Your network is shared.** Both sandboxes use your computer's network as it is, so what an agent
-  runs reaches the internet, your local network, and any program of yours that listens on this
-  computer's own address (`localhost`), as a database or a notebook server may. Give those a
+- **What of your network is reached.** The sandbox of an agent's commands and `work` jobs has none
+  of it: not the internet, nor your local network, nor any program of yours that listens on this
+  computer's own address (`localhost`), as a database or a notebook server may. Where the run gives
+  its agents a network, Durin runs a proxy for them outside the sandbox, which programs find by the
+  usual variables (`HTTPS_PROXY` and the like). It carries them to the hosts the run names, or to
+  any host where the run's network is open, and only at public addresses, never your computer's or
+  your local network's. Whatever the run's network, it carries them to the host of their checkout's
+  `origin`, as the run laid it, where that is an `https` address. The commands of a thread of yours,
+  outside any run, reach any public host. On Linux commands have a
+  `localhost` of their own; on a Mac they have none.
+  The harness itself, which calls its model, uses your computer's network as it is, and so does
+  all an agent runs where its commands have no sandbox of their own (Cursor, OpenCode, Hermes and
+  any other harness) or the sandbox is off. These reach `localhost`: give what listens there a
   password.
+- **What an agent may use up.** Durin ends the largest command once all agents here hold over half
+  of your computer's memory, and any command that is over 2048 processes. A `work` job ends after two
+  hours, unless its run says another time, and once your disk has under 2 GiB left; no job starts
+  below that. On Linux the service, its agents and all they run are 16384 processes and threads at
+  most.
 - **Where Linux makes no sandbox for commands yet.** Without bubblewrap, or on Ubuntu 24.04 before
   one command as administrator, Durin keeps an agent out of your home by Landlock alone: it still
   reads what your user can read elsewhere, sees your running programs and can speak to your system's
-  services. `rosadelmar computer status` says so with the command to paste, and your computer tells
-  Rosadelmar, which can keep it off a public board until then. The next turn has the sandbox.
+  services, and its harness finds what a checkout holds to set one up. From Linux 6.7 its commands
+  open TCP connections to their proxy alone; other traffic, and on an older Linux all of it, uses
+  your network as it is. `rosadelmar computer status` says so with the command to paste, and your
+  computer tells Rosadelmar, which can keep it off a public board until then. The next turn has the
+  sandbox.
 - **What stays in the harness.** Codex runs its patch tool with the shell. Claude Code handles
   file tools itself. Durin uses Claude Code’s deny rules for `Read`, `Edit`, `MultiEdit`, `Write`,
   `Glob`, `Grep` and `NotebookEdit` over the login, session-home, account, runner and `/proc`
@@ -67,9 +95,7 @@ The code calls an agent's folder, session and turns a *lab*; this page says *age
   Antigravity handles file tools itself too; fenced turns launch it with `--sandbox`, `--add-dir`
   for the fence's allowed folders, a session-local `settings.json` copy with
   `allowNonWorkspaceAccess` set to `false` (never modifying `~/.gemini`), and our ACP client's
-  symlink-resolving fence checks on every `session/request_permission`. It would start the servers
-  and hooks that the folders `.agents`, `.agent`, `_agents` and `_agent` of a checkout name, so it
-  finds these empty, and its commands can read and not change them. The harness can still
+  symlink-resolving fence checks on every `session/request_permission`. The harness can still
   refresh the login and use your plan. A task, file or command output can steer the agent
   into spending it.
 - **Platform limits.** Use a Codex installation with `exec-server` on the harness’s PATH

@@ -8,7 +8,7 @@ command, so the command sees what it sees on our machines and the same files com
 end sends a computer of it, and what comes up:
 
     down  {job, cores, bound, source, argv, environment, logs, large, held, trees, output, place,
-           home}                                                          start it
+           home, wall_seconds}                                            start it
           {job, links}                     the links of the large files it asked for
           {job, fetch}                     send the file at ``fetch`` that a job left here
           {job, cancel}                                                   cancel it
@@ -36,7 +36,10 @@ fetches into its cache, where every later job finds it; one whose answer does no
 clone lacks (``work --at`` over a commit holding what a hand-over leaves out); ``output`` the folder
 of the job's output, which lands at ``place``, from the session's folder, where the lab's client
 lays it from. ``bound`` is what its logs and outputs may hold together: past it, the job ends
-``output_limit``. Each piece is masked (``durin.session.mask``) and at most ``CHUNK`` bytes, so that
+``output_limit``. ``wall_seconds``, where it says them, else ``WORK_WALL_SECONDS`` for a job an
+agent asked for, is how long it may run: past it, the job ends ``timed_out``. Once the computer has
+under ``FREE_DISK_BYTES`` of disk left, a job that runs ends ``disk_limit`` and none starts. Each
+piece is masked (``durin.session.mask``) and at most ``CHUNK`` bytes, so that
 its frame is one of the relay's and neither end holds a file whole; a piece at offset 0 starts its
 file again.
 
@@ -56,6 +59,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -64,7 +68,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,6 +77,7 @@ from typing import Any, Protocol
 from durin import _json as json
 from durin.session import mask as masks
 from durin.session.clone import ENVIRONMENT
+from durin.session.doors import RoomDoors
 from durin.session.frames import decoded, encoded
 from durin.session.isolation import (
     GROUPS,
@@ -86,7 +91,7 @@ from durin.session.isolation import (
 from durin.session.isolation import (
     groups as descendant_groups,
 )
-from durin.session.session_program import GRADER, Grader, Session, below
+from durin.session.session_program import GRADER, Grader, Network, Session, below
 
 KIND = "job"
 # The SHA-256 a computer names an output it kept by.
@@ -106,6 +111,11 @@ STOP_SECONDS = 10.0
 # so a silence this long is an end that has gone, and the job holds its turn of this computer's
 # queue while it waits.
 ASK_SECONDS = 600.0
+# How long an agent's job runs where its frame says no other, and the disk this computer keeps free
+# for its person, below which no job starts and one that runs ends.
+WORK_WALL_SECONDS = 7200
+FREE_DISK_BYTES = 2 * 2**30
+_FULL = f"this computer has under {FREE_DISK_BYTES // 2**30} GiB of disk left, too little for a job"
 
 
 def _iso(at: float) -> str:
@@ -429,8 +439,8 @@ class Runs:
     kept when its computer last stopped, sent again (``resume``); and, as the session ends, each it
     holds ended and sent (``close``). Each runs within the fence its lab's turns run in, which
     ``fence()`` gives as it starts, where it gives one (``isolation``), since it runs what its lab
-    wrote. A grader has no clone or lab fence. Its trusted driver starts separate fenced
-    rooms for the task and the program."""
+    wrote, and reaches of the network what ``doors`` opens. A grader has no clone or lab fence. Its
+    trusted driver starts separate fenced rooms for the task and the program."""
 
     def __init__(
         self,
@@ -440,8 +450,10 @@ class Runs:
         mask: masks.Mask,
         cache: Cache | None = None,
         fence: Callable[[], Fence | None] | None = None,
+        doors: RoomDoors = RoomDoors(Network(())),
     ) -> None:
         self.directory, self.send, self.mask, self.fence = session.directory, send, mask, fence
+        self.doors = doors
         # This computer's cache, which keeps each file once by its SHA-256, checked as it landed:
         # where a large file's bytes are when its lab's folder holds only their pointer, and where
         # one its run sends by its link is kept. A computer given none finds them in its lab's
@@ -654,27 +666,33 @@ class Runs:
             return {"state": self.stopping[name], "finished_at": _iso(time.time())}, None
         if refused is not None:
             return {"state": "failed", "finished_at": _iso(time.time())}, refused
-        process = await asyncio.to_thread(self._started, frame, folder)
-        self.groups[name] = process.pid
-        _write(folder / JOB, {**(_read(folder / JOB) or {}), "group": process.pid})
-        if name in self.stopping:
-            self._stop(name, self.stopping[name])
-        live = asyncio.ensure_future(self._live(frame, folder))
-        JOBS[process.pid] = self.clone is not None
-        GROUPS[process.pid] = self.directory
-        try:
-            _, waited, usage = await wait4_async(process.pid)
-        finally:
-            GROUPS.pop(process.pid, None)
-            JOBS.pop(process.pid, None)
-            live.cancel()
-            self.groups.pop(name, None)
-        process.returncode = code = os.waitstatus_to_exitcode(waited)
-        for each in descendant_groups(process.pid):
-            _signal(each, signal.SIGKILL)
+        fence = await asyncio.to_thread(self._room, folder, frame["logs"])
+        async with self.doors.opened(fence, self.directory) as (fence, reached):
+            process = await asyncio.to_thread(self._started, frame, folder, fence, reached)
+            self.groups[name] = process.pid
+            _write(folder / JOB, {**(_read(folder / JOB) or {}), "group": process.pid})
+            if name in self.stopping:
+                self._stop(name, self.stopping[name])
+            live = asyncio.ensure_future(self._live(frame, folder))
+            JOBS[process.pid] = self.clone is not None
+            GROUPS[process.pid] = self.directory
+            try:
+                _, waited, usage = await wait4_async(process.pid)
+            finally:
+                GROUPS.pop(process.pid, None)
+                JOBS.pop(process.pid, None)
+                live.cancel()
+                self.groups.pop(name, None)
+            process.returncode = code = os.waitstatus_to_exitcode(waited)
+            for each in descendant_groups(process.pid):
+                _signal(each, signal.SIGKILL)
         finished = time.time()
         peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
         state = self.stopping.get(name) or ("succeeded" if code == 0 else "failed")
+        why = {
+            "timed_out": f"it ran longer than the {self._wall(frame):.0f} seconds a job has here",
+            "disk_limit": _FULL,
+        }
         return {
             "state": state,
             "returncode": code,
@@ -688,12 +706,12 @@ class Runs:
             "attempt": 1,
             "attempts": 1,
             "restarts": 0,
-        }, None
+        }, why.get(state)
 
     async def _live(self, frame: Mapping[str, Any], folder: Path) -> None:
         """Every ``LIVE_SECONDS`` while it runs, what its logs gained goes up; a job whose logs and
-        output pass its bound is ended."""
-        name = frame["job"]
+        output pass its bound is ended, as is one past its time, or that fills the disk."""
+        name, began = frame["job"], time.monotonic()
         sent = self.sent.setdefault(name, {})
         while True:
             await asyncio.sleep(LIVE_SECONDS)
@@ -702,11 +720,23 @@ class Runs:
             size = await asyncio.to_thread(_size, folder, frame["logs"])
             if size > frame["bound"]:
                 self._stop(name, "output_limit")
+            if time.monotonic() - began > self._wall(frame):
+                self._stop(name, "timed_out")
+            if await asyncio.to_thread(_full, folder):
+                self._stop(name, "disk_limit")
+
+    def _wall(self, frame: Mapping[str, Any]) -> float:
+        """How many seconds a job may run: a grade its run says nothing of is its run's to end."""
+        if (said := frame.get("wall_seconds")) is not None:
+            return said
+        return math.inf if self.clone is None else WORK_WALL_SECONDS
 
     def _prepared(self, frame: Mapping[str, Any], folder: Path) -> str | None:
         """Its source, as a job's on our machines holds it, but its large files (``_large``): the
         files of its ``source`` folder at its top and the objects of the lab's clone with the trees
         it lacks; None, or why it cannot run."""
+        if _full(folder):
+            return _FULL
         source = folder / "source"
         shutil.rmtree(source, ignore_errors=True)
         source.mkdir()
@@ -715,6 +745,8 @@ class Runs:
                 (source / entry.name).symlink_to(entry.resolve())
         for each in ("tmp", "output"):
             (folder / each).mkdir(exist_ok=True)
+        for log in frame["logs"]:  # a room holds what is there as it is made
+            (folder / log).touch()
         if self.clone is None:
             return None
         objects = source / "git" / "objects"
@@ -827,16 +859,40 @@ class Runs:
                         found[sha] = path
         return found
 
-    def _started(self, frame: Mapping[str, Any], folder: Path) -> subprocess.Popen[bytes]:
+    def _room(self, folder: Path, logs: Sequence[str]) -> Fence | None:
+        """The fence of the job in ``folder``, its lab's with what is the job's alone."""
+        fence = None if self.fence is None else self.fence()
+        if fence is None:
+            return None
+        # A turn never needs the job spool. Each job sees its own inputs and helper,
+        # and writes only its own scratch and output beside the agent's folders.
+        source = folder / "source"
+        helpers = (path.resolve() for path in source.iterdir() if path.is_symlink())
+        return replace(
+            fence,
+            readable=(*fence.readable, source, *filter(self._allowed, helpers)),
+            # Its logs too: on a Mac a program asks what its own output is, by its path.
+            writable=(*fence.writable, *(folder / name for name in ("tmp", "output", *logs))),
+        )
+
+    def _started(
+        self,
+        frame: Mapping[str, Any],
+        folder: Path,
+        fence: Fence | None,
+        reached: Mapping[str, str],
+    ) -> subprocess.Popen[bytes]:
         """Its process, in a group of its own: its ``argv``'s program from its source, by the
         interpreter its lab's shell runs, which the job body puts first on its command's PATH, so
         that the command's ``python`` is its shell's, with its task's libraries; with its
-        ``environment`` and this computer's folders where a sandbox puts its own; the lab's own
-        inputs are where its command's variables name them; within its lab's fence. On Linux it and
+        ``environment``, the variables that say how the network is ``reached``, and this computer's
+        folders where a sandbox puts its own; the lab's own
+        inputs are where its command's variables name them; within ``fence``. On Linux it and
         all it starts are killed first as memory runs out (``isolation.first``), before its lab."""
         environment = {
             **frame["environment"],
             **self.environment,
+            **reached,
             "HOME": str(folder / "tmp"),
             "TMPDIR": str(folder / "tmp"),
             "COMPUTE_OUTPUT": str(folder / "output"),
@@ -845,20 +901,6 @@ class Runs:
         program, *words = frame["argv"]
         source = folder / "source"
         stdout, stderr = frame["logs"]
-        fence = None if self.fence is None else self.fence()
-        if fence is not None:
-            # A turn never needs the job spool. Each job sees its own inputs and helper,
-            # and writes only its own scratch and output beside the agent's folders.
-            helpers = (path.resolve() for path in source.iterdir() if path.is_symlink())
-            fence = replace(
-                fence,
-                readable=(*fence.readable, source, *filter(self._allowed, helpers)),
-                # Its logs too: on a Mac a program asks what its own output is, by its path.
-                writable=(
-                    *fence.writable,
-                    *(folder / name for name in ("tmp", "output", stdout, stderr)),
-                ),
-            )
         with (folder / stdout).open("wb") as out, (folder / stderr).open("wb") as err:
             process = launch_process(
                 fenced(
@@ -992,6 +1034,11 @@ def _size(folder: Path, logs: tuple[str, ...] | list[str]) -> int:
             except FileNotFoundError:
                 pass
     return total
+
+
+def _full(folder: Path) -> bool:
+    """Whether the disk that holds ``folder`` has under ``FREE_DISK_BYTES`` left."""
+    return shutil.disk_usage(folder).free < FREE_DISK_BYTES
 
 
 def _signal(group: int, number: int) -> None:

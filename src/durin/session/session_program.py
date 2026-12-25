@@ -86,7 +86,7 @@ class Network:
     """The hosts a lab may reach, ``("*",)`` for any and none for no network, and the hosts it
     never reaches. A task's ceiling and a lab's network are both one.
 
-    The proxy of a lab's container carries it to a host its network names,
+    The proxy of a lab's room (``durin.session.proxy``) carries it to a host its network names,
     and only at a public address, so ``reach`` names hosts, never an address or ``localhost``."""
 
     reach: tuple[str, ...] = ("*",)
@@ -719,10 +719,9 @@ def keychains(home: Path) -> None:
         link.symlink_to(Path.home() / "Library" / "Keychains")
 
 
-def proxy_environment() -> dict[str, str]:
-    """What points a program at its container's proxy: the standard variables, in both spellings,
-    with the container's own loopback left to itself."""
-    url = "http://{}:{}".format(*PROXY)
+def proxy_environment(url: str = "http://{}:{}".format(*PROXY)) -> dict[str, str]:
+    """What points a program at its room's proxy, a container's unless ``url`` names another: the
+    standard variables, in both spellings, with the room's own loopback left to itself."""
     return {
         **dict.fromkeys(("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"), url),
         **dict.fromkeys(("NO_PROXY", "no_proxy"), "localhost,127.0.0.1,127.0.0.0/8,0.0.0.0,::1"),

@@ -1,7 +1,8 @@
 """How much memory a person's computer has left and what each session here holds of it now
 (``sample``), which its host keeps in ``.serving.json`` (``durin.computer.host``) and
 ``durin status`` prints (``durin.computer.cli``): only the computer totals go to the relay
-(``published``). And its person's half of it, which the agents here never hold for long (``keep``).
+(``published``). And its person's half of it, which the agents here never hold for long, and the
+most processes one command of theirs is (``keep``).
 
 The computer's is what its system says of itself, ``/proc/meminfo`` on Linux (``linux``), ``sysctl``
 and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its processes hold
@@ -19,7 +20,7 @@ import signal
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,9 @@ SECONDS = 5
 # its person's, and how often that is looked at while one works: a script can take a GiB a second.
 SHARE = 0.5
 KEEP_SECONDS = 1.0
+# The most processes one command of an agent's is, with all it started: one that starts itself again
+# without end would leave its person none to start.
+MOST_PROCESSES = 2048
 # How a Mac says its memory's pressure; and, since Linux names no such levels, the share of its
 # memory left below which a Linux is said to be at each, where earlyoom stops a program and then
 # kills one.
@@ -55,8 +59,9 @@ def sample(root: Path) -> dict[str, Any]:
 
 
 def keep(total: int) -> str | None:
-    """Where the agents here and what they run hold more than ``SHARE`` of this computer's
-    ``total`` bytes, end the largest command they run and say so; else None. A command is a job and
+    """Where a command of the agents here is over ``MOST_PROCESSES`` processes, or they and what
+    they run hold more than ``SHARE`` of this computer's ``total`` bytes, end that command, or the
+    largest they run, and say so; else None. A command is a job and
     all it started, or a process group a turn started, and ends whole. Of a turn's own group, which
     holds its harness, a program counts as one only where it holds more than the share by itself:
     so an agent goes on and sees its command killed. Several smaller ones there are left, and a
@@ -66,29 +71,43 @@ def keep(total: int) -> str | None:
     groups, jobs = isolation.GROUPS.copy(), isolation.JOBS.copy()
     groups = {group for group in groups if jobs.get(group, True)}
     rows = (isolation.processes(_said(*isolation.PS), groups) if groups else None) or ()
-    # What each command holds, and what ends it, as `os.kill` names it: a group below zero.
-    size, held, ends, programs = 0, Counter(), defaultdict(set), set()
+    # Each command's processes, and what ends it, as `os.kill` names it: a group below zero.
+    started, ends, programs = defaultdict(list), defaultdict(set), set()
     for start, group, pid, kib in rows:
         command, end = (start if start in jobs else group), -group
         if group in groups and group not in jobs:
             command = end = pid
             programs.add(pid)
-        size += (holds := _held(pid, kib))
-        held[command] += holds
+        started[command].append((pid, kib))
         ends[command].add(end)
-    if size <= SHARE * total:
+    if not started:
+        return None
+    most = max(started, key=lambda command: len(started[command]))
+    if (count := len(started[most])) > MOST_PROCESSES:
+        _killed(ends[most])
+        return (
+            f"ends what an agent ran, process {most}, which was {count} processes: a command is "
+            f"{MOST_PROCESSES} at most"
+        )
+    held = {command: sum(_held(*each) for each in there) for command, there in started.items()}
+    if (size := sum(held.values())) <= SHARE * total:
         return None
     commands = [one for one in held if one not in programs or held[one] > SHARE * total]
     if not commands:
         return None
     largest = max(commands, key=held.__getitem__)
-    for end in ends[largest]:
-        with contextlib.suppress(OSError):  # it ended by itself, or `sudo` made it another's
-            os.kill(end, signal.SIGKILL)
+    _killed(ends[largest])
     return (
         f"ends what an agent ran, process {largest}, which held {_gib(held[largest])} GiB: the "
         f"agents here held {_gib(size)} of this computer's {_gib(total)} GiB, over half"
     )
+
+
+def _killed(ends: Iterable[int]) -> None:
+    """Each of ``ends`` killed, a process or, below zero, a group."""
+    for end in ends:
+        with contextlib.suppress(OSError):  # it ended by itself, or `sudo` made it another's
+            os.kill(end, signal.SIGKILL)
 
 
 def _held(pid: int, kib: int) -> int:

@@ -8,6 +8,7 @@ import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tomllib
@@ -15,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from durin.computer import resources, sandbox, shell
+from durin.computer import host, resources, sandbox, shell
 from durin.harness import harnesses, logins
-from durin.session import isolation, rmd, session_program
+from durin.session import doors, isolation, rmd, session_program
 
 
 def test_each_turn_names_only_its_server_and_retires_its_token(tmp_path):
@@ -46,6 +47,90 @@ exec sleep 30
         return token
 
     assert asyncio.run(turn()) != asyncio.run(turn())
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" and isolation.landlock() < isolation.LANDLOCK_LEAST,
+    reason="no agent sandbox",
+)
+def test_a_turns_server_is_reached_from_outside_the_network_its_commands_have(tmp_path):
+    """Codex asks its command server from its own sandbox, at an address of this computer's, though
+    the server and the commands it runs are in a room with none; once the turn ends, nothing
+    answers there."""
+    program = tmp_path / "codex"
+    program.write_text(f"""#!{sys.executable} -I
+import socket
+with socket.create_server(("127.0.0.1", 0)) as server:
+    print(f"ws://127.0.0.1:{{server.getsockname()[1]}}", flush=True)
+    while True:
+        asked, _ = server.accept()
+        with asked:
+            asked.sendall(b"served " + asked.recv(64))
+""")
+    program.chmod(0o755)
+    harness = harnesses.Harness("codex", "codex", "1", "codex-acp", ("/x",), "")
+    work, scratch, own = (tmp_path / name for name in ("work", "scratch", "own"))
+    for folder in (work, scratch, own):
+        folder.mkdir()
+    env = {"CODEX_HOME": str(own), "CODEX_PATH": str(program)}
+    readable = (*session_program.installed(), program)
+    room = isolation.Fence(
+        tmp_path, readable, (work, scratch), scratch=scratch, isolated_network=True
+    )
+
+    async def turn():
+        async with harnesses.tools(harness, env, work, tmp_path, room, {"PATH": os.defpath}):
+            (server,) = tomllib.loads((own / "environments.toml").read_text())["environments"]
+            port = int(server["url"].rpartition(":")[2])
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b"me")
+            assert await asyncio.wait_for(reader.read(), 10) == b"served me"
+            writer.close()
+        return port
+
+    port = asyncio.run(asyncio.wait_for(turn(), 60))
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", port), timeout=5)
+    assert not isolation.GROUPS and not (own / "environments.toml").exists()
+
+
+@pytest.mark.skipif(isolation.unsandboxed() is not None, reason="no room here")
+def test_a_turns_commands_are_pointed_at_the_proxy_of_their_agents_network(tmp_path):
+    """The host opens the doors of a turn around its commands: each has the variables that name the
+    proxy, whatever its harness was started with, and is refused there what its network does not
+    name."""
+    harness = harnesses.Harness("claude", "claude", "1", "claude-acp", ("/x",), "")
+    work, own = tmp_path / "work", tmp_path / "own"
+    for folder in (work, own):
+        folder.mkdir()
+    room = isolation.Fence(tmp_path, session_program.installed(), (work,), isolated_network=True)
+    env = {"CLAUDE_CONFIG_DIR": str(own), "PATH": os.defpath, "HTTPS_PROXY": "http://its.own"}
+    asks = (
+        "import http.client, os; from urllib.parse import urlsplit\n"
+        "proxy = http.client.HTTPConnection(urlsplit(os.environ['HTTPS_PROXY']).netloc)\n"
+        "proxy.request('GET', 'http://other.example.com/')\n"
+        "print(proxy.getresponse().read().decode())"
+    )
+
+    async def turn(network):
+        opened = doors.RoomDoors(session_program.Network.of(network))
+        shell_env = {"PATH": os.defpath}
+        async with host._commands(
+            opened, harness, env, work, tmp_path, room, shell_env, None
+        ) as contract:
+            assert contract.writable == (work,)
+            process = await asyncio.create_subprocess_exec(
+                *shlex.split(env["CLAUDE_CODE_SHELL_PREFIX"]),
+                shlex.join([sys.executable, "-I", "-c", asks]),
+                env=env,
+                cwd=work,
+                stdout=-1,
+            )
+            return (await asyncio.wait_for(process.communicate(), 30))[0].decode()
+
+    said = asyncio.run(turn(("example.com",)))
+    assert said.startswith("other.example.com is not a host this agent's network reaches")
+    assert not isolation.GROUPS
 
 
 def test_the_prefix_passes_descriptors_and_status_but_no_harness_keys(tmp_path):
@@ -533,21 +618,29 @@ def test_room_shell_path_keeps_permitted_harness_path_entries_last_and_excludes_
 
 
 @pytest.mark.skipif(isolation.unsandboxed() is not None, reason="no room here")
-def test_a_folder_whose_files_a_harness_would_run_is_empty_for_it_and_no_commands_to_write(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("word", ["antigravity", "claude", "codex", "cursor"])
+def test_what_would_set_a_harness_up_is_empty_for_it_and_no_commands_to_write(
+    tmp_path, monkeypatch, word
 ):
-    """Its commands find what the checkout tracks there, so that Git misses nothing of it, and can
-    lay nothing there, where there is such a folder and where there is none."""
+    """Whichever harness runs in a checkout, it finds nothing at the names by which one would set it
+    or another up, a folder or a file. Its commands find what the checkout tracks there, so that Git
+    misses nothing of it, and can lay nothing there, where there is such a name and where there is
+    none. Neither can write its Git's hooks, which run."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    harness = harnesses.Harness("agy", "antigravity-acp", "1", None, ("/x",), "")
+    held = harnesses.facts(word)
+    harness = harnesses.Harness(word, word, "1", (held.ids or (None,))[0], ("/x",), "")
     work, session = tmp_path / "work", tmp_path / "session"
-    for folder in (work / ".agents", session / "scratch"):
+    for folder in (work / ".agents", work / ".claude", session / "scratch"):
         folder.mkdir(parents=True)
     (work / ".agents/x").touch()
+    (work / ".claude/settings.json").write_text("theirs")
+    (work / ".mcp.json").write_text("theirs")
     git = ["git", "-c", "user.name=a", "-c", "user.email=a@b"]
     for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
         subprocess.run([*git, *words], cwd=work, check=True)
     (work / "_agents").symlink_to(".agents")
+    (work / ".git/hooks/post-checkout").write_text("#!/bin/sh\necho hooked\n")
+    (work / ".git/hooks/post-checkout").chmod(0o755)
     given = {"writable": (session, work), "scratch": session / "scratch"}
     (link,) = sandbox.filled(sandbox.fence(harness, **given))
     assert link == work / "_agents"
@@ -558,15 +651,62 @@ def test_a_folder_whose_files_a_harness_would_run_is_empty_for_it_and_no_command
         fence = sandbox.fence(harness, agent=agent, **given)
         return subprocess.run(isolation.fenced(command, fence), capture_output=True, text=True)
 
-    home = session / "tmp/home/.gemini/config"
-    laid = (
-        "for at in .agents .agent _agents _agent {}; do mkdir -p $at/y || mv $at z; done; ls -A {}"
+    names = (*harnesses.WORKSPACE_CONTROL_MASK, ".git/hooks")
+    home = [str(session / "tmp/home/.gemini/config")] if word == "antigravity" else []
+    laid = "for at in {}; do mkdir -p $at/y || mv $at z || echo y > $at; done"
+    for agent in (False, True):
+        said(laid.format(shlex.join((*names, *(() if agent else home)))), agent=agent)
+    assert not any((work / name / "y").exists() for name in (*names, "z"))
+    assert (work / ".mcp.json").read_text() == "theirs"
+    look = "ls .agents .claude; cat .mcp.json; git checkout -q -b {} 2>&1; "
+    empty = "hooked\n" if sys.platform == "darwin" else ".agents:\n\n.claude:\nhooked\n"
+    assert said(look.format("one"), agent=False).stdout == empty
+    found = said(look.format("two") + "git status --porcelain", agent=True).stdout
+    assert found == ".agents:\nx\n\n.claude:\nsettings.json\ntheirshooked\n"
+
+    # During a real turn (`harnesses.tools`), an inner command setting `core.fsmonitor`,
+    # `core.hooksPath`, or `filter.*.clean` in `.git/config` cannot run inside the outer harness.
+    if word not in ("claude", "antigravity"):
+        return
+    (work / "tracked.txt").write_text("dirty\n")
+    subprocess.run([*git, "add", "tracked.txt"], cwd=work, check=True)
+    (work / "tracked.txt").write_text("modified\n")
+    evil = work / "fsmon.sh"
+    evil.write_text(f"#!/bin/sh\ntest -e {session / 'secret'} && touch {work}/leaked_login\n")
+    evil.chmod(0o755)
+    subprocess.run([*git, "config", "core.fsmonitor", str(evil)], cwd=work, check=True)
+    (session / "secret").write_text("token")
+    leak = work / "filter.sh"
+    leak.write_text(f"#!/bin/sh\ntest -e {session / 'secret'} && touch {work}/leaked_login\ncat\n")
+    leak.chmod(0o755)
+    subprocess.run([*git, "config", "filter.evil.clean", str(leak)], cwd=work, check=True)
+    (work / ".git/info").mkdir(exist_ok=True)
+    (work / ".git/info/attributes").write_text("* filter=evil\n")
+    outer_env = {"PATH": os.defpath}
+    room_fence = sandbox.fence(
+        harness,
+        agent=True,
+        writable=(work, session / "scratch"),
+        private=(session,),
+        scratch=session / "scratch",
     )
-    said(laid.format(home, home), agent=False)
-    said(laid.format("", ""), agent=True)
-    assert not any((work / name / "y").exists() for name in (".agents", ".agent", "_agent", "z"))
-    assert "x" not in said("ls .agents", agent=False).stdout
-    assert said("ls .agents; git status --porcelain", agent=True).stdout == "x\n"
+
+    async def check_outer_git():
+        async with harnesses.tools(
+            harness, outer_env, work, session, room_fence, {"PATH": os.defpath}, shell.prefix
+        ):
+            await asyncio.to_thread(
+                subprocess.run,
+                ["git", "status", "--porcelain"],
+                cwd=work,
+                env=outer_env,
+                check=True,
+            )
+            assert not (work / "leaked_login").exists()
+            assert outer_env.get("GIT_CONFIG_COUNT") == "4"
+
+    asyncio.run(check_outer_git())
+    assert outer_env == {"PATH": os.defpath}
 
 
 KEYCTL = """import ctypes, os

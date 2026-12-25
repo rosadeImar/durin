@@ -11,8 +11,8 @@ what `tests/test_durin_walls.py` allows:
   (`adapter.Adapter`), the harnesses added on this computer (`harnesses`), the facts of a few, as
   data (`facts/`), and our client of the Agent Client Protocol (`acp_client`). Nothing outside
   this part names a harness.
-- `durin.session` is where the two meet: one agent's session, its turns, and the shell that holds
-  the run's commands. It knows a harness only as a record and the harnesses added here.
+- `durin.session` is where the two meet: one agent's session, its turns, the shell that holds
+  the run's commands, and what they reach of the network. It knows a harness only as a record and the harnesses added here.
 - `durin.computer` is this computer as a place agents run: the host that serves a run's sessions,
   the setups it offers, its service and its doctor. It is the one part that uses all three.
 - `durin.cli` is the command, `rosadelmar`. Its `durin.pull` saves a graded program through the
@@ -45,7 +45,9 @@ folder, its session and its turns.
    Locally, the host records how much memory is left here and each agent holds
    (`durin.computer.resources`) in `.serving.json` for `durin status` to print. While an agent
    works, it looks every second at what all agents here and their commands hold together, and
-   ends the largest command once that is over half of the computer's memory (`resources.keep`).
+   ends the largest command once that is over half of the computer's memory, and any that is over
+   `resources.MOST_PROCESSES` processes (`resources.keep`). On Linux its unit holds the service and
+   all it runs to a share of the memory and a number of tasks (`durin.computer.service`).
 3. **A run opens a session.** Rosadelmar's end of the run sends an `open` frame through the relay:
    the agent's model and effort, the harness it runs on, its folders and the files they hold, its
    network and its texts. Frames carry a session's files both ways (`durin.session.frames`).
@@ -71,7 +73,8 @@ folder, its session and its turns.
    (`durin.session.rmd`) and a command on the shell's PATH that asks through it
    (`durin.session.lab_cli`): `grade` grades a commit the agent pushed, `work` runs a command as a
    job over a commit, on Rosadelmar's machines or, as the run says, on this computer
-   (`durin.session.jobs`), and `post` and `board` share what it tried with the run's other agents.
+   (`durin.session.jobs`, which ends one past its time, or once the disk is nearly full), and
+   `post` and `board` share what it tried with the run's other agents.
    The client is one file of the standard library alone, laid in the session beside its settings,
    where the agent's Python finds it (`import rmd`) whatever its `PYTHONPATH`. It asks the
    session's socket, which the host carries to Rosadelmar, and owns a job from end to end: the
@@ -184,9 +187,32 @@ lists and the fence names. Where a Linux
 makes no room, the same rules hold without it, and `sandbox.unsandboxed` says so, with the line that
 mends it, to the doctor and to the relay.
 
+A room of commands or of a job has none of the computer's network (`Fence.isolated_network`): on
+Linux bubblewrap gives it a network of its own, with a loopback and nothing else, and a Mac's profile
+allows it no address. The sockets of files its fence names stay, its session's among them. What it
+may reach comes by its doors (`durin.session.doors.RoomDoors`), which stand from before its first
+command until its turn or its job ends: where the agent's network names hosts, or its checkout's
+`origin` is over HTTPS, the host serves an HTTP proxy (`durin.session.proxy`) in its own process,
+which carries a connection to a host the network grants, only at a public address it has checked,
+or to that origin; and the commands' environment names it (`proxy_environment`). The origin is read
+before the agent's first turn, since its clone's settings are the agent's to write after. On Linux
+the proxy is at the room's own loopback: `durin.session.door`, run as a program, enters the room's
+network and nothing else of it, so that no command sees it or can end it, and carries what comes
+there to a Unix socket in a folder of the host's. On a Mac, and on a Linux that makes no room, it is
+at one port of the computer's loopback, the one address the sandbox allows. Where there is nothing
+to reach there is no proxy. The door and the proxy use the standard library alone, and a wall (below)
+may be made of the same two.
+
+One list, `harnesses.WORKSPACE_CONTROL_MASK`, names what a checkout would set any harness up by. In
+each folder it works in, `sandbox.fence` makes these empty for the harness (`Fence.empty`) and
+read-only for its commands (`Fence.kept`), where there is such a name and where there is none; a
+checkout's `.git/hooks` are read-only for both. What a harness reads so in its home its facts name.
+
 - Codex’s `environments.toml` names just that turn’s `exec-server` on loopback, with
   `include_local = false`. The server gets the digest of a one-turn token. Only the harness
   gets the file with the token. When the turn ends Durin removes the file and stops the server.
+  On Linux the server listens in the commands' room, and the file names a port of the computer's
+  that a door carries there (`doors.served`); on a Mac it may listen, and dial nothing.
   The server is the `codex` on the harness's PATH, else the one its adapter came with (its facts'
   `bundled`), which the doctor starts too.
 - Claude Code’s `CLAUDE_CODE_SHELL_PREFIX` calls `computer.shell`, which holds one room for the
@@ -206,14 +232,13 @@ mends it, to the doctor and to the relay.
   fence's allowed directories, and a session-local `settings.json` copy with
   `allowNonWorkspaceAccess = false` (never mutating `~/.gemini`), in a folder of links to its login's
   files; one it renews there by a rename goes back to its login's folder as the turn ends, unless a
-  newer one is there (`harnesses._return_logins`). The folders whose files it would
-  run by itself, which its facts name (`empty`), are empty in its own room (`Fence.empty`), and in
-  its commands' as they are, or empty, and read-only (`Fence.kept`), so that none can be made or
-  moved there.
+  newer one is there (`harnesses._return_logins`). The folder of its home whose files it would run
+  by itself, which its facts name (`empty`), is empty in its room.
 - All three harnesses share one `RoomContract` (`harnesses.tools` / `apply_contract`), which keeps
   the command room's `PATH` reconciled with permitted system and `sandbox-reads` folders from the
   harness's `PATH`, enforces `session/request_permission` paths in `acp_client`, and checks
-  `Lab.sandbox_required` on every turn so public boards never run unsandboxed.
+  `Lab.sandbox_required` on every turn so public boards never run unsandboxed. A run that requires
+  it has no `sandbox-reads` folder in its agents' sandboxes either.
 
 The limit on memory (`resources.keep`) counts what both sandboxes hold. Codex's server is spared
 as its harness is, and each command it runs has a group of its own. Each command of Claude Code's
@@ -241,7 +266,8 @@ and answers as it goes, every text masked as what leaves the computer is:
   harness, outside any run, run as a lab's turn is (our ACP client around its command, its facts,
   a home that shows its login alone, the sandbox), in a folder of the thread's own under the
   host's root, which keeps its sessions so that a later turn goes on with one, and working in a
-  folder of its person's home the turn names, or the thread's own. It says the agent's words and
+  folder of its person's home the turn names, or the thread's own, its commands' network open. It
+  says the agent's words and
   tools as they come and its session and usage at its end, goes on on another account as one's
   plan's limit is met, and stops as it is cancelled (`thread_cancel`). One turn of each thread
   runs at a time.

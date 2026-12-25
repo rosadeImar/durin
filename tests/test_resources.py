@@ -153,6 +153,43 @@ def test_a_job_over_half_the_memory_ends_whole(agent, monkeypatch):
     assert len(started) == 2 and left == []
 
 
+def test_a_command_of_too_many_processes_ends_whole_and_its_agent_goes_on(monkeypatch):
+    """A script that starts itself again without end leaves its computer's person no process to
+    start, long before it fills the memory. It is ended with all it started, the turn that ran it
+    and what else runs there going on; a grade is no agent's."""
+    monkeypatch.setattr(resources, "MOST_PROCESSES", 5)
+    sleeps = "import subprocess, sys, time; "
+    sleeps += "[subprocess.Popen(['sleep', '60']) for _ in range({})]; "
+    sleeps += "print('all', flush=True); time.sleep(60)"
+
+    def started(count):
+        words = [sys.executable, "-c", sleeps.format(count)]
+        process = subprocess.Popen(words, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        assert process.stdout.readline() == "all\n"
+        return process
+
+    turn, small, bomb = started(8), started(4), started(5)
+    try:
+        groups = {each.pid: None for each in (turn, small, bomb)}
+        monkeypatch.setattr(isolation, "GROUPS", groups)
+        monkeypatch.setattr(isolation, "JOBS", {small.pid: True, bomb.pid: False})
+        assert resources.keep(2**60) is None
+        isolation.JOBS[bomb.pid] = True
+        said = str(resources.keep(2**60))
+        assert f"process {bomb.pid}, which was 6 processes" in said
+        assert bomb.wait(10) == -signal.SIGKILL
+        until = time.monotonic() + 10
+        while _runs(bomb.pid) and time.monotonic() < until:
+            time.sleep(0.05)
+        assert not _runs(bomb.pid) and small.poll() is turn.poll() is None
+        assert resources.keep(2**60) is None
+    finally:
+        for each in (turn, small, bomb):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(each.pid, signal.SIGKILL)
+            each.communicate()
+
+
 def _runs(group: int) -> bool:
     try:
         os.killpg(group, 0)

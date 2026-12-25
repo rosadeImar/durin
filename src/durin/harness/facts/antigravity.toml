@@ -45,11 +45,11 @@ login = [
 
 # It starts each command by the `bash` it finds on its PATH, on a Mac `zsh`, each hook by `sh`, and `git` to see how a checkout stands
 # (1.6.3, 23 December 2026: `durin.harness.programs`). Its own file tools refuse its login's folder, by any path. It has no
-# setting against the servers and hooks that these folders of a checkout and of its home name, which it starts by itself, again
-# as they change.
+# setting against the servers and hooks that this folder of its home names, which it starts by itself, again as they change; nor
+# against those of a checkout's, which every harness finds empty (`durin.harness.harnesses.WORKSPACE_CONTROL_MASK`).
 [room]
 sandbox = "--sandbox"
 add_dir = "--add-dir"
 settings = ".gemini/antigravity-cli/settings.json"
-empty = [".agents", ".agent", "_agents", "_agent", "~/.gemini/config"]
+empty = ["~/.gemini/config"]
 keys = ["GEMINI_API_KEY", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS"]

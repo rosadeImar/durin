@@ -140,8 +140,8 @@ class Facts:
     ending in ``/``, which a sandbox lets them reach (``login``: ``reach``);
     how to send commands to a separate sandbox (the ``server`` it asks, or the variable of what it
     puts before each, ``prefix``, else by ``PROGRAMS``), which ``keys`` stay behind, and which
-    folders of its checkout and its home, whose files it would run, are ``empty`` for it and none of
-    its commands' to write (``room``);
+    folders of its home, whose files it would run, are ``empty`` for it, beside those of every
+    checkout (``WORKSPACE_CONTROL_MASK``) (``room``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); the words of a turn that failed on its plan's limit (``limited``, else
     ``LIMITED``); and the program of its own that says its plan's limits, and the method it is asked
@@ -1735,6 +1735,14 @@ def _logins(harness: Harness, account: logins.Account | None) -> dict[Path, Path
     return {} if named is None else logins.places(harness.word, named)
 
 
+# What a checkout would set a harness up by, whichever runs there: its settings, servers, hooks,
+# rules and variables, which a repository commits or an agent's command writes, and a harness that
+# holds a login would run. In each folder it works in a fenced harness finds each empty, and its
+# commands find it as it is and cannot write it (``durin.computer.sandbox.fence``).
+WORKSPACE_CONTROL_MASK = (
+    *(".claude", ".codex", ".gemini", ".cursor", ".agents", ".agent", "_agents", "_agent"),
+    *(".opencode", ".hermes", ".mcp.json", ".envrc"),
+)
 # What a harness starts its commands by, where it takes them from its PATH: each program runs its
 # own name in the commands' room without shell ``eval``, using these wrapper variables.
 PROGRAMS = Path(__file__).resolve().parent / "programs"
@@ -2072,6 +2080,30 @@ def apply_contract(
     return updated, fence
 
 
+_OUTER_GIT_SAFE = (
+    ("core.hooksPath", os.devnull),
+    ("core.fsmonitor", "false"),
+    ("core.sshCommand", "false"),
+    ("diff.external", "false"),
+)
+
+
+def _git_safe_env(environment: Mapping[str, str]) -> tuple[dict[str, str], tuple[str, ...]]:
+    """Git config variables that stop an outer harness's own ``git`` calls from running hooks,
+    ``fsmonitor`` or ``sshCommand`` configured inside the untrusted checkout's ``.git/config``."""
+    try:
+        base = int(environment.get("GIT_CONFIG_COUNT") or 0)
+    except ValueError:
+        base = 0
+    added: dict[str, str] = {"GIT_CONFIG_COUNT": str(base + len(_OUTER_GIT_SAFE))}
+    names = ["GIT_CONFIG_COUNT"]
+    for offset, (key, value) in enumerate(_OUTER_GIT_SAFE):
+        k_var, v_var = f"GIT_CONFIG_KEY_{base + offset}", f"GIT_CONFIG_VALUE_{base + offset}"
+        added[k_var], added[v_var] = key, value
+        names.extend((k_var, v_var))
+    return added, tuple(names)
+
+
 @contextlib.asynccontextmanager
 async def tools(
     harness: Harness,
@@ -2086,11 +2118,15 @@ async def tools(
     """One turn's commands, launched by the host with only the lab's environment, each counted as
     what the session in ``directory`` runs (``isolation.GROUPS``), yielding the turn's
     ``RoomContract``."""
+    from durin.session.doors import served
+
     held, scratch = harness.facts, directory / "scratch"
     assert held and held.room
     own = held.own["variable"] if held.own else None
+    given = environment.copy()
+    git_safe, git_vars = _git_safe_env(environment) if room is not None else ({}, ())
     shell = dict(shell)
-    for key in held.room["keys"]:
+    for key in (*held.room["keys"], *git_vars):
         shell.pop(key, None)
     shell.update(dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(scratch)))
     # Where zsh, a Mac's shell, writes a heredoc, which is /tmp else, whatever TMPDIR says.
@@ -2101,16 +2137,30 @@ async def tools(
         base_path = [entry for entry in shell.get("PATH", "").split(os.pathsep) if entry]
         shell["PATH"] = os.pathsep.join(dict.fromkeys((*base_path, *extra_path)))
     if "server" not in held.room:
-        given, variable = environment.copy(), held.room.get("prefix")
+        variable = held.room.get("prefix")
         isolated = None
-        exclude = {*held.room["keys"], *harness.env, *held.env, *held.runs, *WRAPPER_ENV, "SHELL"}
+        exclude = {
+            *held.room["keys"],
+            *git_vars,
+            *harness.env,
+            *held.env,
+            *held.runs,
+            *WRAPPER_ENV,
+            "SHELL",
+        }
         exclude |= {name for name in (variable, own) if name}
         assert prefix is not None
         async with prefix(directory, room, shell, exclude) as caller:
+            environment.update(git_safe)
             if variable:
                 program = caller.folder / "prefix"
                 program.write_text(f'#!/bin/sh\nexec {shlex.join(caller.argv)} /bin/bash -c "$1"\n')
                 program.chmod(0o700)
+                git_program = caller.folder / "git"
+                git_program.write_text(f'#!/bin/sh\nexec {shlex.join(caller.argv)} git "$@"\n')
+                git_program.chmod(0o700)
+                base_path = environment.get("PATH", os.defpath)
+                environment["PATH"] = f"{caller.folder}{os.pathsep}{base_path}"
                 environment[held.room["temporary"]] = str(scratch)
                 environment[variable] = shlex.quote(str(program))
             else:
@@ -2162,30 +2212,45 @@ async def tools(
         hashlib.sha256(token.encode()).hexdigest(),
     ]
     settings = Path(environment[own]) / "environments.toml"
-    process = await isolation.launch_async(
-        isolation.fenced(command, room),
-        environment={**shell, own: str(scratch / ".codex")},
-        cwd=work,
-        tied=True,
-        stdin=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    isolation.first(process.pid)
-    # The server is no command, as its harness is none: each it runs has a group of its own.
-    isolation.GROUPS[process.pid] = directory
-    try:
-        url = (await asyncio.wait_for(process.stdout.readline(), CHECK_SECONDS)).decode().strip()
-        if not re.fullmatch(r"ws://127[.]0[.]0[.]1:[0-9]+", url):
-            raise Refused("Codex could not start its command server in the agent's room")
-        settings.write_text(
-            'default = "agent"\ninclude_local = false\n[[environments]]\n'
-            f'id = "agent"\nurl = "{url}"\nauth_bearer_token = "{token}"\n'
+    async with contextlib.AsyncExitStack() as stack:
+        first = None
+        if room is not None and room.isolated_network:
+            # The harness asks it from outside: at a door of its room, or, where none is held,
+            # where it listens.
+            first = stack.enter_context(isolation.held(room, directory))
+            room = dataclasses.replace(room, room=first, allow_local_bind=first is None)
+        process = await isolation.launch_async(
+            isolation.fenced(command, room),
+            environment={**shell, own: str(scratch / ".codex")},
+            cwd=work,
+            tied=True,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
-        yield contract(harness, directory, room, account)
-    finally:
-        isolation.GROUPS.pop(process.pid, None)
-        settings.unlink(missing_ok=True)
-        await isolation.stop_async(process, process.pid)
+        isolation.first(process.pid)
+        # The server is no command, as its harness is none: each it runs has a group of its own.
+        isolation.GROUPS[process.pid] = directory
+        try:
+            url = (
+                (await asyncio.wait_for(process.stdout.readline(), CHECK_SECONDS)).decode().strip()
+            )
+            if not re.fullmatch(r"ws://127[.]0[.]0[.]1:[0-9]+", url):
+                raise Refused("Codex could not start its command server in the agent's room")
+            if first is not None:
+                port = int(url.rpartition(":")[2])
+                url = f"ws://127.0.0.1:{await stack.enter_async_context(served(first, port))}"
+            settings.write_text(
+                'default = "agent"\ninclude_local = false\n[[environments]]\n'
+                f'id = "agent"\nurl = "{url}"\nauth_bearer_token = "{token}"\n'
+            )
+            environment.update(git_safe)
+            yield contract(harness, directory, room, account)
+        finally:
+            environment.clear()
+            environment.update(given)
+            isolation.GROUPS.pop(process.pid, None)
+            settings.unlink(missing_ok=True)
+            await isolation.stop_async(process, process.pid)
 
 
 def _meta(

@@ -306,8 +306,13 @@ def test_an_update_writes_the_unit_an_older_durin_wrote_as_it_is_now(tmp_path, m
     assert (tmp_path / service.UNIT).read_text() == now
     assert asked == [
         ("daemon-reload",),
-        ("set-property", "--runtime", service.UNIT, f"MemoryMax={service.MEMORY}"),
+        (
+            *("set-property", "--runtime", service.UNIT),
+            *(f"MemoryMax={service.MEMORY}", f"TasksMax={service.TASKS}"),
+        ),
     ]
+    # Each limit a running service is held to is one its unit starts with.
+    assert all(f"\n{limit}\n" in now for limit in asked[1][3:])
 
 
 @pytest.mark.parametrize(
