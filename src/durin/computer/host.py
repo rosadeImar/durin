@@ -371,11 +371,11 @@ def _remove_tree(path: Path) -> None:
         if not stat.S_ISDIR(os.lstat(path).st_mode):
             path.unlink(missing_ok=True)
             return
+        _writable(path)
         claimed = path.with_name(f"{_GONE}{uuid.uuid4().hex}")
         os.replace(path, claimed)
     except FileNotFoundError:
         return
-    _writable(claimed)
     for folder, names, _files_there in os.walk(claimed):
         # Before the walk goes into each.
         for name in names:
