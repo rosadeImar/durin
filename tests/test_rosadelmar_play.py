@@ -407,3 +407,94 @@ def answer_request(program, request):
 """)
     status, out, _ = played(capsys, str(folder))
     assert status == 0 and "starter.py: 0 ± 0 over 20 seeds" in out, out
+
+
+# A task whose grading reads the program as data: one number, and how near it is to each seed's.
+DIRECT_TOML = """name = "near"
+
+[score]
+title = "How near"
+compare = "near"
+
+[target]
+try = ["better.txt", "words.txt"]
+
+[program]
+file = "number.txt"
+"""
+DIRECT = """import os
+
+from verifier import Invalid
+
+
+def prepare(program, ctx):
+    try:
+        return float(program.read_text())
+    except ValueError:
+        raise Invalid("the program is one number", public={"bytes": program.stat().st_size})
+
+
+def evaluate_unit(unit, prepared, ctx):
+    print("a unit was played")
+    return {"near": 1 / (1 + abs(prepared - unit.seed % 2)), "worker": os.getpid()}
+
+
+def score(rows):
+    assert len({row["worker"] for row in rows}) == 2
+    return sum(row["near"] for row in rows) / len(rows)
+"""
+
+
+def test_a_grading_that_reads_the_program_plays_on_the_workers_it_is_given(tmp_path, capsys):
+    """`prepare` refuses a program before any unit is played, and so names no seed."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name, text in {
+        "task.toml": DIRECT_TOML,
+        "grading.py": DIRECT,
+        "starter.txt": "7",
+        "better.txt": "0.5",
+        "words.txt": "a half",
+    }.items():
+        (tmp_path / name).write_text(text)
+    toml = tmp_path / "task.toml"
+    toml.write_text(toml.read_text().replace("[target]", '[target]\nstarter = "starter.txt"'))
+    status, out, err = played(capsys, str(tmp_path), "--workers", "2")
+    lines = {line.split(":")[0].strip(): line for line in out.splitlines()}
+    assert status == 0, out + err
+    assert 0 < score(lines["starter.txt"]) < 0.2
+    assert lines["better.txt"].endswith(f": {1 / 1.5:.6g} ± 0 over 20 seeds")
+    assert lines["words.txt"] == '  words.txt: refused: the program is one number {"bytes": 6.0}'
+    assert "a unit was played" not in out
+    status, out, _ = played(capsys, str(tmp_path), "--workers", "0")
+    assert (status, out) == (2, "")
+
+
+def test_an_audit_says_what_difference_so_many_seeds_can_show(repository, capsys):
+    """By the improved program's gain on the seeds both played, seed by seed."""
+    toml = repository / "rosadelmar/task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            'try = ["examples/greedy.py", "examples/overfull.py"]',
+            'improved = ["examples/greedy.py"]',
+        )
+    )
+    status, out, _ = played(capsys, str(repository / "rosadelmar"), "--audit", "--workers", "2")
+    assert status == 0, out
+    [power] = [line for line in out.splitlines() if line.startswith("  audit power: ")]
+    number = r"([0-9.e-]+)"
+    gain, error = re.search(
+        rf"examples/greedy.py gains {number} ± {number} share, paired", power
+    ).groups()
+    assert float(gain) > float(error) > 0
+    assert float(re.search(rf"pairing divides the variance by {number}", power)[1]) > 0
+    # The least difference found four times in five, at the 5% level, shrinks with the seeds' root.
+    least = float(re.search(rf"20 units find {number} four times in five", power)[1])
+    assert least == pytest.approx(2.4865 * float(error), rel=0.02)
+    of_all = float(re.search(rf"all of holdout finds {number}", power)[1])
+    assert of_all == pytest.approx(least / 10**0.5, rel=0.02)
+
+
+def test_a_task_with_no_grader_has_nothing_to_play(tmp_path, capsys):
+    (tmp_path / "task.toml").write_text('name = "open"\n')
+    status, out, _ = played(capsys, str(tmp_path))
+    assert (status, out) == (0, "open has no grader, so there is nothing to score\n")

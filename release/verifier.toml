@@ -1,0 +1,9 @@
+# The verifier, written in rosadeImar/verifier, as Durin carries it: src/verifier/ is the bytes of
+# that repository's src/verifier/ at commit, and tree the Git tree of them, which is the same id in
+# any repository. `rosadelmar play` grades with it. release/verifier_pin.py alone lays the folder
+# and writes the table below, and neither is edited here (tests/test_durin_walls.py). With
+# local = true the files are a checkout's own, of no commit, for work on both at once: no such pin
+# is ever merged.
+[verifier]
+commit = "b18181a1e7fa0052db69b02260f52119bc6f86ac"
+tree = "5ca3518eb0eff9426796d4cdd509035b10c159a2"

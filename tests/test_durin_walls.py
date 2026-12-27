@@ -5,9 +5,15 @@ those inside a function and under ``TYPE_CHECKING`` too, so the test needs nothi
 from __future__ import annotations
 
 import ast
+import re
+import subprocess
+import sys
+import tomllib
 import warnings
 from importlib.util import resolve_name
 from pathlib import Path
+
+import pytest
 
 import durin
 
@@ -25,23 +31,17 @@ WALLS = {
     # The command dispatches pull, which uses its paired site client to read the source.
     "durin.cli": ("durin.rosadelmar", "durin.computer", "durin.play", "durin.pull"),
     "durin.pull": ("durin.cli",),
-    # The play launcher uses the session fence and the same child sweep as a room.
-    # The task's own Python still runs the room with the standard library alone.
-    "durin.play": (
-        "durin.cli",
-        "durin.task_audit",
-        "durin.session.isolation",
-        "durin.scenario_process",
-    ),
-    "durin.task_audit": (),
-    # How a task's grading calls a program, which ``play`` runs by its path, as research's rooms
-    # run their copy of it.
-    "durin.scenario_process": (),
+    # The play launcher runs none of a task's code: the verifier Durin carries does, on the task's
+    # own Python with the standard library alone.
+    "durin.play": ("durin.cli", "durin.session.isolation"),
 }
 # The harnesses' rows, which no part but the harness's names.
 ROWS = ("durin.harness.acp", "durin.harness.codex", "durin.harness.claude_code")
-# What Durin carries of this repository and does not own: nothing.
-CARRIED = ()
+# What Durin carries of this repository and does not own: the verifier, which is written in a
+# repository of its own, and its pin, which `release/verifier_pin.py` alone writes.
+CARRIED = ("verifier",)
+TREE = Path(__file__).resolve().parents[1]
+PIN = TREE / "release/verifier.toml"
 
 
 def _modules() -> dict[str, Path]:
@@ -125,6 +125,45 @@ def test_durin_imports_of_this_repository_only_what_it_carries():
         and target not in {carried.split(".")[0] for carried in CARRIED}
     ]
     assert reached == []
+
+
+def test_the_verifier_imports_the_standard_library_alone():
+    """A task's own Python runs it from where it lies, with nothing of Durin's installed."""
+    sources = sorted((TREE / "src/verifier").rglob("*.py"))
+    reached = []
+    for path in sources:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = ["." * node.level + (node.module or "")]
+            else:
+                continue
+            reached += [
+                f"{path.name}:{node.lineno} imports {name}"
+                for name in names
+                if name.split(".")[0] not in sys.stdlib_module_names | {"verifier"}
+            ]
+    assert sources and reached == []
+
+
+def test_the_verifier_is_of_a_commit_and_no_checkouts_own():
+    pin = tomllib.loads(PIN.read_text())["verifier"]
+    assert pin.keys() == {"commit", "tree"}
+    assert re.fullmatch(r"[0-9a-f]{40}", pin["commit"])
+
+
+@pytest.mark.skipif(not (TREE / ".git").exists(), reason="this tree is no Git checkout")
+def test_the_verifier_is_the_bytes_its_pin_names():
+    """No file of it is edited here: it changes in its own repository, and the pin moves."""
+
+    def git(*words: str) -> str:
+        done = subprocess.run(["git", "-C", TREE, *words], check=True, capture_output=True)
+        return done.stdout.decode().strip()
+
+    pin = tomllib.loads(PIN.read_text())["verifier"]
+    assert git("rev-parse", "HEAD:src/verifier") == pin["tree"]
+    assert git("status", "--porcelain", "--", "src/verifier") == ""
 
 
 def test_only_a_launcher_imports_the_command():

@@ -33,8 +33,9 @@ build-backend = "hatchling.build"
 path = "src/durin/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-# The one package, with every file under it: its harnesses' facts among them.
-packages = ["src/durin"]
+# Durin, with every file under it, its harnesses' facts among them, and the verifier it carries,
+# which `rosadelmar play` grades with (`release/verifier.toml`).
+packages = ["src/durin", "src/verifier"]
 
 [tool.pytest.ini_options]
 # Durin, its release tools, and the tests' helpers (`tests/support`, imported as `support`).
@@ -43,8 +44,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
-# Written so that any Python from 3.11 reads it: `rosadelmar play` runs play.py and
-# scenario_process.py on a task's own Python, 3.11 or newer.
+# Written so that any Python from 3.11 reads it: `rosadelmar play` runs the verifier it carries on a
+# task's own Python, 3.11 or newer.
 target-version = "py311"
 # The example task `rosadelmar play` is tested on is a task's own code, as its team writes it.
 extend-exclude = ["tests/support/task-repo"]

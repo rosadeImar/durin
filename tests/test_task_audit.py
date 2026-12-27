@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from durin.task_audit import audit_played, audit_static
+from verifier.audit import audit_played, audit_static
 
 
 def test_only_absolute_third_party_imports_missing_from_the_rooms_libraries_are_named():

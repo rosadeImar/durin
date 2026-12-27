@@ -22,11 +22,11 @@ Git and, to serve as a service, its user manager (``durin.computer.service``).
 Its version is Durin's (``durin.__version__``), read from the built tar's own Durin.
 
 Run it in a clone, with the network: ``uv run --no-project python release/build.py --out DIR``.
-It checks that every launcher starts with no tree on the path and that every module of Durin
-imports there, then prints the tar's entry of the website's document but its URL and signature:
-its platform, file, version, size and SHA-256 (``release/sign.py`` adds the signature). Its date,
-the tar's and the wheel's, is ``SOURCE_DATE_EPOCH`` where that is set, else the tree's last
-commit's, so the same commit makes the same bytes.
+It checks that every launcher starts with no tree on the path and that every module of Durin and of
+the verifier it carries imports there, then prints the tar's entry of the website's document but its
+URL and signature: its platform, file, version, size and SHA-256 (``release/sign.py`` adds the
+signature). Its date, the tar's and the wheel's, is ``SOURCE_DATE_EPOCH`` where that is set, else
+the tree's last commit's, so the same commit makes the same bytes.
 """
 
 from __future__ import annotations
@@ -67,11 +67,14 @@ PLATFORMS = {
 # What an installer writes beside a library it installed from a file of this build, of where and
 # when it was: no part of the release.
 INSTALLERS = ("direct_url.json", "uv_cache.json")
-# Every module of Durin the package holds imported, and the file of every module that then is.
+# Every module of Durin the package holds imported, and of the verifier it carries but its
+# `__main__`, which runs its command, and the file of every module that then is.
 IMPORTS = """
-import durin, importlib, json, pkgutil, sys
-for each in pkgutil.walk_packages(durin.__path__, "durin."):
-    importlib.import_module(each.name)
+import durin, importlib, json, pkgutil, sys, verifier
+for root, prefix in ((durin, "durin."), (verifier, "verifier.")):
+    for each in pkgutil.walk_packages(root.__path__, prefix):
+        if not each.name.endswith(".__main__"):
+            importlib.import_module(each.name)
 files = (getattr(module, "__file__", None) for module in sys.modules.values())
 print(json.dumps(sorted(filter(None, files))))
 """
@@ -166,7 +169,7 @@ def launchers(package: Path) -> dict[str, str]:
 
 def check(work: Path, package: Path, names: list[str]) -> None:
     """The launchers start, from a folder with no tree, on nothing but the package; and every
-    module of Durin it holds imports there."""
+    module of Durin and of the verifier it holds imports there."""
     python = package / "python/bin/python3"
     environment = {"PATH": "/usr/bin:/bin", "HOME": str(work)}
     for name in names:
