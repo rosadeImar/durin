@@ -431,6 +431,10 @@ class Cache(Protocol):
         """Each of ``wanted``, ``{SHA: {"file"}}``, fetched by its link and kept."""
         ...
 
+    def hold_file(self, sha: str) -> None:
+        """The file of ``sha`` held for its run, which uses it."""
+        ...
+
 
 class Runs:
     """A session's jobs on this computer: each it is sent, run in its turn of the computer's queue,
@@ -847,6 +851,7 @@ class Runs:
                 continue
             kept = None if self.cache is None else self.cache.path(sha)
             if kept is not None and kept.is_file():
+                self.cache.hold_file(sha)
                 found[sha] = kept
             elif (
                 self.clone is not None

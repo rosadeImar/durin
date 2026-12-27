@@ -95,6 +95,9 @@ using `--yes` to allow an unfamiliar program.
 - Where the run's task names toolchains, a compiler and its tools, that shell holds them too: on
   Linux on x86-64 the task's own, elsewhere each downloaded from its vendor, checked by its
   SHA-256 and kept once under `~/durin/cache/toolchains`. Durin runs no script to install one.
+- It clears up after itself. An agent's folder goes once the agent has ended, a run's once the run
+  has, and what `~/durin/cache` keeps of a task five days after your last run that used it. A paused
+  run keeps all of its own. Take what you want of an agent's folder before the agent ends.
 - What the agent writes in its folder goes up to the run, every login token and key whose shape
   Durin knows masked first.
 

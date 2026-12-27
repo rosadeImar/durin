@@ -294,6 +294,10 @@ class _Theirs:
         self.held, frame = await self.inbox.get()
         return frame
 
+    async def flushed(self) -> None:
+        """At once: each frame is written to the run's machine's own socket as it is sent."""
+        return
+
     async def close(self) -> None:
         """No more frames: what it holds and what waits for it are acted on, and what comes for it
         from now on is dropped."""

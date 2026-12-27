@@ -49,14 +49,16 @@ website's document names unless one is given, ``durin.rosadelmar.site.read``) li
 person's computer, and, for a member, their organisation's. It dials the relay for each run as it is
 listed (``durin.rosadelmar.relay``), with the computer's key, which a file holds (``--token-file``)
 and no argument does, and stops serving it ``ENDING_SECONDS`` after the list says it ended, so that
-our end ends its labs first. A run whose machine has not dialled the relay yet waits, its connection
-dialling again by itself as the relay asks (503); a run the relay refuses, as it does while another
-computer holds it (409), is tried again at the next list; and a run the list leaves out goes on as
-it stood. Where the website's document names the relay's second wire
-(``durin.rosadelmar.relay.DIAL``), it dials the relay once (``durin.rosadelmar.relay.Computer``) and
-holds each run on that one connection, which brings the list as it changes in place of its asking
-for it; a run refused for now (503) is asked for again by itself, and one refused otherwise is tried
-again at the next list, as on the first. Every lab our end starts it starts the one way
+our end ends its labs first, or once the list has left it out for ``ABSENT_SECONDS``, since a list
+may come short for a while; then the run's folder goes, as does that of any other run of its root
+the list says so of (``_retired``). A run whose machine has not dialled the relay
+yet waits, its connection dialling again by itself as the relay asks (503); a run the relay refuses,
+as it does while another computer holds it (409), is tried again at the next list. Where the
+website's document names the relay's second wire (``durin.rosadelmar.relay.DIAL``), it dials the
+relay once (``durin.rosadelmar.relay.Computer``) and holds each run on that one connection, which
+brings the list as it changes in place of its asking for it; a run refused for now (503) is asked
+for again by itself, and one refused otherwise is tried again at the next list, as on the first.
+Every lab our end starts it starts the one way
 (``Session.one_launch``, an ``open`` of ``relay.LABS`` or later): it runs the harness its setup
 names, as its person added it there (``durin.harness.harnesses``), given its charter and brief as
 its first message (``session_program.one_launch``), and a computer whose harness does not start
@@ -64,10 +66,13 @@ rests it with why (``_unready``); a lab an older end opens, of a run whose labs 
 way, rests with why (``_spoken``), and that end's sessions it never wakes are served.
 Each run's sessions' folders are under ``ROOT/RUN``, and what it
 fetches in its cache (``--cache``, ``ROOT/.cache`` unless given, which every run of the computer
-shares). Its setups are one row for each harness its person added, each started with no model call
-as it starts, as one is added and every ``LISTING_SECONDS`` (``durin.computer.setups.persons``); it
-says them, which of them it can run a lab on now and why not each other, what each harness says of
-itself, its models among it, and that it holds its labs in no room of ours
+shares). A lab's folder goes once it has ended (``_served``), its run's with the run, and what the
+cache holds ``CACHE_TTL_SECONDS`` after the last run that used it (``Cache.collect``); nothing of a
+run that is listed goes before, however long it is paused. Its setups are one row for each harness
+its person added, each started with no model call as it starts, as one is added and every
+``LISTING_SECONDS`` (``durin.computer.setups.persons``); it says them, which of them it can run a
+lab on now and why not each other, what each harness says of itself, its models among it, and that
+it holds its labs in no room of ours
 (``durin.computer.setups.word``), on each run's connection, or once up its one connection, as each
 opens and again as they change. Its setups are its person's own login of each harness and each
 account of it they added (``durin.harness.harnesses.accounts``), and it keeps until when each
@@ -144,6 +149,7 @@ import contextlib
 import fcntl
 import gzip
 import hashlib
+import math
 import os
 import platform
 import queue
@@ -151,6 +157,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -249,6 +256,18 @@ HELD = ".held"
 # The file of a cache whose lock each making there holds (``Cache``), and the end of the name of a
 # toolchain's own, beside it.
 MAKING = ".making"
+# What a run holds of the cache, under the run's root: an empty file for each entry, `KIND/SHA` as
+# the cache names it, from before the run first uses it until the run's folder goes; and, in the
+# cache, when each entry was last seen held (``Cache.collect``).
+HELD_CACHE = ".held-cache"
+CACHE_USED = ".used.json"
+CACHE_KINDS = ("files", "images", "libraries", "toolchains")
+# How long the cache keeps an entry once no run holds it, and how often it is looked through where
+# no run has gone.
+CACHE_TTL_SECONDS = 5 * 86400
+COLLECT_SECONDS = 3600.0
+# The start of the name a tree takes as it is removed (``_remove_tree``).
+_GONE = ".gone-"
 # Where a computer keeps how it stands, under its root (``_Standing``).
 SERVING = ".serving.json"
 # The mark, under ROOT, of a host the floor ended that waits for its service to start it again,
@@ -274,6 +293,11 @@ FAILOVERS = 64
 # from our end, as a drain's do, and their ends come up before the run is let go: else a leaver's
 # computer cuts its labs before our end knows.
 ENDING_SECONDS = 120.0
+# How long a run the list neither wants nor says ended is kept, its folder and what serves it. As
+# the relay's end of the list starts again it brings its runs a piece at a time, so that for a few
+# lists one that is paused may be missing from both; one that ended more than a day ago is in
+# neither for good.
+ABSENT_SECONDS = 900.0
 # How long a sign-in its person started from afar may take before it is stopped (``_Control``).
 SIGN_IN_SECONDS = 600.0
 STANDING_SECONDS = 1.0
@@ -338,34 +362,121 @@ class _Clock:
             raise TimeoutError("the session's clock has run out")
 
 
+def _remove_tree(path: Path) -> None:
+    """``path`` removed, if it is there: renamed beside itself first, so that what is left at its
+    name is never half of it, then deleted. A folder that lets no one write it, as an image's and a
+    session's client's do, is made writable; never a file, which may be the cache's own by a hard
+    link, and never through a link, which goes and leaves what it names."""
+    try:
+        if not stat.S_ISDIR(os.lstat(path).st_mode):
+            path.unlink(missing_ok=True)
+            return
+        claimed = path.with_name(f"{_GONE}{uuid.uuid4().hex}")
+        os.replace(path, claimed)
+    except FileNotFoundError:
+        return
+    _writable(claimed)
+    for folder, names, _files_there in os.walk(claimed):
+        # Before the walk goes into each.
+        for name in names:
+            _writable(Path(folder, name))
+    shutil.rmtree(claimed, ignore_errors=True)
+
+
+def _writable(folder: Path) -> None:
+    """``folder`` made its owner's to list and empty, where it is a folder and no link to one."""
+    # One that is not this user's, as a container may leave, stays as it is.
+    with contextlib.suppress(OSError):
+        mode = os.lstat(folder).st_mode
+        if stat.S_ISDIR(mode):
+            os.chmod(folder, stat.S_IMODE(mode) | 0o700)
+
+
+def _sweep_gone(folder: Path) -> None:
+    """What a removal in ``folder`` left as its process stopped, removed; one that cannot be is
+    said, and tried again at the next look."""
+    for left in list(folder.glob(f"{_GONE}*")):
+        try:
+            _remove_tree(left)
+        except OSError:
+            traceback.print_exc()
+
+
+def _holds(run: Path) -> set[tuple[str, str]]:
+    """What the run whose folder is ``run`` holds of the cache, each by its kind and SHA-256."""
+    return {
+        (kind, held.name)
+        for kind in CACHE_KINDS
+        for held in (run / HELD_CACHE / kind).glob("*")
+        if _SHA256.fullmatch(held.name)
+    }
+
+
+def _runs(root: Path) -> list[Path]:
+    """The folder of each run under ``root``."""
+    return [
+        entry
+        for entry in (root.iterdir() if root.is_dir() else ())
+        if _RUN.fullmatch(entry.name) and entry.is_dir() and not entry.is_symlink()
+    ]
+
+
+def _known_runs(root: Path) -> set[str]:
+    """Each run a host served under ``root``, by its id: a folder named as a run's that holds what a
+    host keeps there. What a removal there left as its process stopped goes."""
+    _sweep_gone(root)
+    return {run.name for run in _runs(root) if (run / HELD).is_dir() or (run / HELD_CACHE).is_dir()}
+
+
 class Cache:
     """What this computer fetched of its runs' stores and of the files of their tasks' libraries
-    and toolchains, under ``root``: each file once by its SHA-256 (``files/SHA``), checked as it
-    lands, so that a file it holds is never fetched again; and what is made of them once: an
-    image's tree (``images/SHA``), a task's libraries for a Mac (``libraries/SHA``) and a toolchain
-    for this computer's platform (``toolchains/SHA``), one making at a time under the one lock of
-    the folder (``MAKING``), or a toolchain's own, whatever holds it: every session of a host, and
-    every process on the folder. Whoever waits finds it made."""
+    and toolchains, under ``root``: each file of a run once by its SHA-256 (``files/SHA``), checked
+    as it lands, so that a file it holds is never fetched again; and what is made once of files it
+    does not keep: an image's tree (``images/SHA``), a task's libraries for a Mac
+    (``libraries/SHA``) and a toolchain for this computer's platform (``toolchains/SHA``), one
+    making at a time under the one lock of the folder (``MAKING``), or a toolchain's own, whatever
+    holds it: every session of a host, and every process on the folder. Whoever waits finds it made.
+    Given ``hold``, a run's ``HELD_CACHE``, each entry is held there from before it is used, and
+    ``collect`` keeps it for as long as the run's folder is there."""
 
-    def __init__(self, root: Path) -> None:
-        self.root, self.files = root, root / "files"
+    def __init__(self, root: Path, *, hold: Path | None = None) -> None:
+        self.root, self.files, self.hold = root, root / "files", hold
         # Jobs of one session can both ask for a missing input before either link arrives.
         self._fetching = threading.Lock()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.files.mkdir(exist_ok=True)
+        if hold is not None:
+            # There from the first, whatever the run comes to use: a run without one is of a durin
+            # before 2.8.2 (``collect``).
+            hold.mkdir(parents=True, exist_ok=True)
 
     @contextlib.contextmanager
     def _making(self, lock: Path | None = None) -> Iterator[None]:
         # A lock of its own open file, so that two holders in one process wait on each other too.
-        with (lock or self.root / MAKING).open("a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            yield
+        while True:
+            with (lock or self.root / MAKING).open("a") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                # A toolchain's lock goes with it (``_drop``): one that went while it was waited for
+                # holds no one else.
+                if os.fstat(held.fileno()).st_nlink:
+                    yield
+                    return
 
     def path(self, sha: str) -> Path:
         """The file of ``sha``, refused, with ``ValueError``, where it is no SHA-256."""
         if not _SHA256.fullmatch(sha):
             raise ValueError(f"{sha!r} is no SHA-256")
         return self.files / sha
+
+    def hold_entry(self, kind: str, sha: str) -> None:
+        """The entry ``kind``/``sha`` held by this cache's run, where it has one."""
+        if self.hold is not None:
+            (self.hold / kind).mkdir(parents=True, exist_ok=True)
+            (self.hold / kind / sha).touch()
+
+    def hold_file(self, sha: str) -> None:
+        """The file of ``sha`` held by this cache's run, where it has one."""
+        self.hold_entry("files", self.path(sha).name)
 
     def fetch(self, wanted: Mapping[str, Mapping[str, Any]]) -> None:
         """Each file of ``wanted``, ``{SHA: {"file"}}`` by the link our end handed down, that this
@@ -381,69 +492,82 @@ class Cache:
     def _land(self, wanted: Mapping[str, Any], move: Callable[[Mapping[Path, Any]], None]) -> None:
         """Each file of ``wanted``, ``{SHA: SOURCE}``, that this cache lacks, moved from its source
         by ``move``, ``{PATH: SOURCE}``, and kept once it is the file its SHA-256 names."""
+        for sha in wanted:
+            self.hold_file(sha)
         lacking = {sha: source for sha, source in wanted.items() if not self.path(sha).is_file()}
         if not lacking:
             return
         with tempfile.TemporaryDirectory(prefix=".incoming-", dir=self.root) as incoming:
             landed = {Path(incoming) / sha: source for sha, source in lacking.items()}
-            move(landed)
+            _moved(landed, move)
             for path in landed:
-                if links.digest(path) != path.name:
-                    raise ValueError(f"what arrived for {path.name} is another file")
                 path.chmod(0o444)
                 os.replace(path, self.path(path.name))
 
     def image(self, entry: Mapping[str, Any]) -> Path:
         """The tree of an image, ``{"sha256", "file", "gzip"}``, made once from its file, inflated
         first where it is a gzip, as a run's machine mounts it: this computer mounts nothing, so it
-        is extracted (``durin.computer.erofs``)."""
-        sha = entry["sha256"]
-        tree = self.root / "images" / self.path(sha).name
+        is extracted (``durin.computer.erofs``), and its file is not kept."""
+        # Where a durin before 2.8.2 kept the image's file.
+        kept = self.path(entry["sha256"])
+        tree = self.root / "images" / kept.name
+        self.hold_entry("images", kept.name)
         with self._making():
             if tree.is_dir():
                 return tree
-            self.fetch({sha: entry})
             with tempfile.TemporaryDirectory(prefix=".image-", dir=self.root) as scratch:
-                image = self.path(sha)
+                packed = kept
+                if not kept.is_file():
+                    packed = Path(scratch) / kept.name
+                    _moved({packed: entry["file"]}, links.fetch)
+                image = packed
                 if entry["gzip"]:
                     image = Path(scratch) / "image.erofs"
-                    with gzip.open(self.path(sha)) as source, image.open("wb") as target:
+                    with gzip.open(packed) as source, image.open("wb") as target:
                         shutil.copyfileobj(source, target, 1 << 20)
                 made = Path(scratch) / "tree"
                 erofs.extract(image, made)
                 tree.parent.mkdir(exist_ok=True)
                 made.rename(tree)
+            if kept.is_file() and kept.stat().st_nlink == 1:
+                kept.unlink()
         return tree
 
     def libraries(self, wheels: Mapping[str, list[Mapping[str, Any]]]) -> Path:
         """A task's libraries for this computer's platform, ``{"program": [ROW...], "lab":
         [ROW...]}`` as its image's file of each platform's wheels holds them, installed once at
         ``libraries/SHA``, named by the SHA-256 of those rows, each part in a folder of its name:
-        each wheel downloaded by its row's URL and kept once it is the file its SHA-256 names, then
+        each wheel downloaded by its row's URL, taken once it is the file its SHA-256 names, and
         installed with no index and no dependency by the pip of this process's base interpreter,
         durin's own, whose Python the rows were chosen for; each console script then starts
         with the Python first on its reader's PATH, as in the task's image. The wheels come before
-        the folder's lock, which the install alone holds, so that a first install's downloads hold
-        no other session's open: two that fetch one file at once each land it whole, by its
-        SHA-256."""
+        the install takes the folder's lock, so that a first install's downloads hold no other
+        session's open: two that install one task's at once each download its wheels, and
+        the second finds the first's installed. No wheel is kept."""
         rows = [row for part in PARTS for row in wheels.get(part, ())]
         named = hashlib.sha256(json.dumps_bytes([wheels.get(p, []) for p in PARTS])).hexdigest()
         folder = self.root / "libraries" / named
-        if folder.is_dir():
-            return folder
-        self._land({row["sha256"]: row["url"] for row in rows}, _download)
+        self.hold_entry("libraries", named)
+        # Under the lock ``collect`` removes under, so that what is found stays.
         with self._making():
             if folder.is_dir():
                 return folder
-            with tempfile.TemporaryDirectory(prefix=".libraries-", dir=self.root) as scratch:
+        with tempfile.TemporaryDirectory(prefix=".libraries-", dir=self.root) as scratch:
+            downloads = Path(scratch) / "downloads"
+            downloads.mkdir()
+            urls = {self.path(row["sha256"]).name: row["url"] for row in rows}
+            _moved({downloads / sha: url for sha, url in urls.items()}, _download)
+            with self._making():
+                if folder.is_dir():
+                    return folder
                 made = Path(scratch) / "libraries"
                 for part in PARTS:
                     (made / part).mkdir(parents=True)
                     found = Path(scratch) / f"{part}-wheels"
                     found.mkdir()
                     for row in wheels.get(part, ()):
-                        # pip reads a wheel's tags from its name, which the cache's file lacks.
-                        os.link(self.path(row["sha256"]), found / Path(row["path"]).name)
+                        # pip reads a wheel's tags from its name, which its download lacks.
+                        os.link(downloads / row["sha256"], found / Path(row["path"]).name)
                     if wheels.get(part):
                         subprocess.run(
                             [
@@ -474,13 +598,13 @@ class Cache:
         of it a shell's PATH takes, in order, and the variables its environment takes. Each row is
         fetched from its vendor's URL as a file of a run's is from its store (``fetch``,
         ``durin.rosadelmar.links``): by its range, so that it is the bytes it is said to hold and
-        no more, an answer cut short asked for again from where it was cut; and kept once it is
-        the file its SHA-256 names. It is then laid in the toolchain's one root, in the rows'
-        order, a later row's file over an earlier one's: an archive's members under its
-        ``folder``, relative to it, in whatever compression ``tarfile`` reads and by its ``data``
-        filter, which lays no member outside the root; or a plain ``file`` at its path, made
-        executable. Nothing of a row is run. It is made in a scratch folder and renamed into place,
-        so that a half-made one is never found. Its rows are fetched under a lock of its own
+        no more, an answer cut short asked for again from where it was cut; and taken once it is
+        the file its SHA-256 names, for this making alone. It is then laid in the toolchain's one
+        root, in the rows' order, a later row's file over an earlier one's: an archive's members
+        under its ``folder``, relative to it, in whatever compression ``tarfile`` reads and by its
+        ``data`` filter, which lays no member outside the root; or a plain ``file`` at its path,
+        made executable. Nothing of a row is run. It is made in a scratch folder and renamed into
+        place, so that a half-made one is never found. Its rows are fetched under a lock of its own
         (``SHA.making`` beside it), not before it as a wheel is, nor under the folder's: every
         session of a run opens at once, and each would fetch the same hundreds of megabytes, which
         under the folder's lock every other making, of any run, would wait for. So whoever waits
@@ -495,44 +619,119 @@ class Cache:
         laying = msgspec.convert(document, _Toolchain)
         places = [[row.sha256, row.folder, row.file] for row in laying.rows]
         root = self.root / "toolchains" / hashlib.sha256(json.dumps_bytes(places)).hexdigest()
-        if not root.is_dir():
-            root.parent.mkdir(exist_ok=True)
-            asked = root, tuple((row.url, row.size) for row in laying.rows)
-            with self._making(root.with_name(root.name + MAKING)):
-                if not root.is_dir():
-                    lacked = _LACKED.get(asked)
-                    if lacked is not None and time.monotonic() - lacked[0] < _AGAIN_SECONDS:
-                        raise lacked[1].with_traceback(None)
-                    try:
-                        self._lay(laying, root)
-                    except Exception as error:
-                        # Kept without what led to it, which holds its vendor's answer open.
-                        error.__context__ = None
-                        _LACKED[asked] = time.monotonic(), error
-                        raise
+        self.hold_entry("toolchains", root.name)
+        root.parent.mkdir(exist_ok=True)
+        asked = root, tuple((row.url, row.size) for row in laying.rows)
+        # Looked for under the lock ``collect`` removes it under, so that what is found stays.
+        with self._making(root.with_name(root.name + MAKING)):
+            if not root.is_dir():
+                lacked = _LACKED.get(asked)
+                if lacked is not None and time.monotonic() - lacked[0] < _AGAIN_SECONDS:
+                    raise lacked[1].with_traceback(None)
+                try:
+                    self._lay(laying, root)
+                except Exception as error:
+                    # Kept without what led to it, which holds its vendor's answer open.
+                    error.__context__ = None
+                    _LACKED[asked] = time.monotonic(), error
+                    raise
         if missing := [folder for folder in laying.path if not (root / folder).is_dir()]:
             raise ValueError(f"its files lay no {', '.join(missing)}")
         return [root / folder for folder in laying.path], laying.variables
 
     def _lay(self, laying: _Toolchain, root: Path) -> None:
         """``laying``'s rows fetched and laid as ``root`` (``toolchain``)."""
-        self.fetch({row.sha256: {"file": row.linked} for row in laying.rows})
         with tempfile.TemporaryDirectory(prefix=".toolchain-", dir=self.root) as scratch:
+            downloads = Path(scratch) / "downloads"
+            downloads.mkdir()
+            linked = {self.path(row.sha256).name: row.linked for row in laying.rows}
+            _moved({downloads / sha: file for sha, file in linked.items()}, links.fetch)
             # By the name it will have, so that a link that names its own root holds once it is
             # in place.
             made = Path(scratch) / root.name
             made.mkdir()
             for row in laying.rows:
                 if row.folder is not None:
-                    with tarfile.open(self.path(row.sha256)) as archive:
+                    with tarfile.open(downloads / row.sha256) as archive:
                         members = _under(archive, row.folder)
                         archive.extractall(made, members=members, filter="data")
                 else:
                     assert row.file is not None
                     (made / row.file).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(self.path(row.sha256), made / row.file)
+                    shutil.copyfile(downloads / row.sha256, made / row.file)
                     (made / row.file).chmod(0o755)
             made.rename(root)
+
+    def collect(
+        self,
+        runs_root: Path,
+        *,
+        released: Collection[tuple[str, str]] = (),
+        now: float | None = None,
+        ttl: float = CACHE_TTL_SECONDS,
+    ) -> None:
+        """What no run under ``runs_root`` holds, and none has for ``ttl`` seconds, removed.
+        ``CACHE_USED`` keeps when each entry was last seen held, which is now for one a run holds
+        (``HELD_CACHE``), for one ``released`` names, held by a run whose folder has just gone, and
+        for a file laid in a folder by a hard link. While a run opened by a durin before 2.8.2,
+        which held nothing, waits here to be opened again, as one that is paused may for days, what
+        it uses is not known, and every entry counts as held. An entry never seen held counts from
+        the first look that finds it: its own time may be its author's, as an image's is. A
+        toolchain being made stays."""
+        now = time.time() if now is None else now
+        with self._making():
+            _sweep_gone(self.root)
+            try:
+                used = json.loads((self.root / CACHE_USED).read_bytes())
+            except (OSError, ValueError):
+                used = {}
+            runs = _runs(runs_root)
+            legacy = any((run / HELD).is_dir() and not (run / HELD_CACHE).is_dir() for run in runs)
+            held = {*released, *(hold for run in runs for hold in _holds(run))}
+            kept: dict[str, float] = {}
+            for kind in CACHE_KINDS:
+                folder = self.root / kind
+                _sweep_gone(folder)
+                for entry in list(folder.glob("*")):
+                    if kind == "toolchains" and entry.name.endswith(MAKING):
+                        # The lock of one that could not be made, or that has gone.
+                        tree = entry.with_name(entry.name.removesuffix(MAKING))
+                        if not tree.is_dir():
+                            self._drop(kind, tree, runs_root)
+                        continue
+                    if not _SHA256.fullmatch(entry.name):
+                        continue
+                    key = f"{kind}/{entry.name}"
+                    linked = kind == "files" and entry.lstat().st_nlink > 1
+                    if linked or legacy or (kind, entry.name) in held:
+                        kept[key] = now
+                        continue
+                    last = used.get(key, now)
+                    if now - last < ttl or not self._drop(kind, entry, runs_root):
+                        kept[key] = last
+            if kept:
+                written = self.root / f"{CACHE_USED}.{os.getpid()}"
+                written.write_text(json.dumps(kept))
+                os.replace(written, self.root / CACHE_USED)
+            else:
+                (self.root / CACHE_USED).unlink(missing_ok=True)
+
+    def _drop(self, kind: str, entry: Path, runs_root: Path) -> bool:
+        """``entry`` removed, a toolchain with its lock; or False, for one that is being made or
+        that a run has come to hold since ``collect`` began, as one that opens meanwhile does."""
+        lock = entry.with_name(entry.name + MAKING)
+        with lock.open("a") if kind == "toolchains" else contextlib.nullcontext() as making:
+            if making is not None:
+                try:
+                    fcntl.flock(making, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            if any((run / HELD_CACHE / kind / entry.name).exists() for run in _runs(runs_root)):
+                return False
+            _remove_tree(entry)
+            if making is not None:
+                lock.unlink(missing_ok=True)
+        return True
 
 
 class _Row(msgspec.Struct):
@@ -618,6 +817,15 @@ def _scripts(folder: Path) -> None:
             script.write_bytes(b"#!/usr/bin/env python3\n" + text.split(b"\n", 1)[1])
 
 
+def _moved(wanted: Mapping[Path, Any], move: Callable[[Mapping[Path, Any]], None]) -> None:
+    """Each file of ``wanted``, ``{PATH: SOURCE}``, moved from its source by ``move`` to its path,
+    which its SHA-256 names, and refused, with ``ValueError``, where it is another file."""
+    move(wanted)
+    for path in wanted:
+        if links.digest(path) != path.name:
+            raise ValueError(f"what arrived for {path.name} is another file")
+
+
 def _written(files: Mapping[Path, str]) -> None:
     """Each file of ``files``, ``{PATH: BYTES}`` as a frame carries them, written to its path."""
     for path, data in files.items():
@@ -665,6 +873,10 @@ def lay(
             or entry["path"] in over
             or not os.path.lexists(root / entry["path"])
         ]
+    if cache is not None:
+        for entry in entries:
+            if "sha256" in entry:
+                cache.hold_file(entry["sha256"])
     linked = {entry["sha256"]: entry for entry in entries if "file" in entry}
     sent = {entry["sha256"]: entry["data"] for entry in entries if {"data", "sha256"} <= set(entry)}
     if linked or sent:
@@ -1716,6 +1928,9 @@ async def _asked(
     over. It lacks none it holds at its path but those, which stays as it is, nor one its cache
     holds by the SHA-256 our end names it by, which is laid from there."""
     files = [entry for entry in listed if entry["type"] == "file"]
+    for entry in files:
+        if "sha256" in entry:
+            cache.hold_file(entry["sha256"])
     stale = {entry["path"] for entry in files if _stale(entry, root, cache)}
     lacking = {
         entry["path"]
@@ -1855,7 +2070,8 @@ async def _serve(
         # again, and our end opens it again as it first did.
         held.parent.mkdir(parents=True, exist_ok=True)
         held.write_text(json.dumps({"opening": True}))
-    store = Cache(root / CACHE if cache is None else cache)
+    # Held by the run, under its own root, for a grader too.
+    store = Cache(root / CACHE if cache is None else cache, hold=root / HELD_CACHE)
     document = opened["session"]
     try:
         grader = Grader.of(document, root) if document.get("kind") == "grader" else None
@@ -2652,10 +2868,24 @@ async def _served(
     held as its last process stopped, each made before ``connection`` sends what waited for it,
     then each our end opens. ``told`` gives what is told where each stands, and ``gone`` is told
     each that ends; ``holding``, set while a newer durin waits here, holds each new turn, and
-    ``newer`` is set by one whose run speaks a newer wire (``serve``)."""
+    ``newer`` is set by one whose run speaks a newer wire (``serve``). A lab that has ended goes
+    from the disk, its folder and its jobs', once the relay has all it said, however long the relay
+    is out of reach; how it ended stays under ``HELD`` with its run, for our end to be told again.
+    One that had ended as this process started keeps its folder until its run goes: the last process
+    may have stopped before the relay had all of it."""
     held = root / HELD
+    # What the last process was removing as it stopped.
+    for folder in (root, root / jobs.KEEP):
+        await asyncio.to_thread(_sweep_gone, folder)
+
+    def ended(kept: Path) -> bool:
+        try:
+            return "ended" in json.loads(kept.read_text())
+        except (OSError, ValueError):  # none, or one its process stopped as it wrote
+            return False
 
     async def one(frames, kept: Path) -> None:
+        had_ended = ended(kept)
         try:
             await serve(
                 frames,
@@ -2676,6 +2906,15 @@ async def _served(
                 gone(frames.name)
         # Not as this process stops, which leaves what waits for the session to the next one.
         await frames.close()
+        # The run's graders share one folder, which goes with the run.
+        if had_ended or frames.name.startswith(GRADER) or not ended(kept):
+            return
+        if hasattr(frames, "flushed"):
+            await frames.flushed()
+        try:
+            await asyncio.to_thread(_retire_session, root, frames.name)
+        except (OSError, ValueError):  # its run's folder goes later, and it with that
+            traceback.print_exc()
 
     async with asyncio.TaskGroup() as group:
         # The sessions this computer held as its last process stopped, each made before the
@@ -2691,6 +2930,39 @@ async def _served(
                 continue
             kept = held / frames.end / f"{quote(frames.name, safe='')}.json"
             group.create_task(one(frames, kept))
+
+
+def _retire_session(root: Path, name: str) -> None:
+    """The folder of the lab ``name`` of the run under ``root``, and its jobs', removed."""
+    folder = root / below(name)
+    _remove_tree(folder)
+    _remove_tree(root / jobs.KEEP / folder.name)
+
+
+def _retired(root: Path, over: Collection[str]) -> set[tuple[str, str]] | None:
+    """The folder of each run of ``over`` removed from ``root``: what they held of the cache, or
+    None where none went. One that cannot be removed is said and stays, to be tried again."""
+    released: set[tuple[str, str]] | None = None
+    for run in _runs(root):
+        if run.name not in over:
+            continue
+        try:
+            held = _holds(run)
+            _remove_tree(run)
+        except OSError:
+            traceback.print_exc()
+        else:
+            released = held | (released or set())
+    return released
+
+
+async def _collected(cache: Cache, root: Path, released: Collection[tuple[str, str]]) -> None:
+    """``cache`` looked through once (``Cache.collect``), beside the list, which an image being
+    extracted there would else hold up; a look that failed, as on a full disk, is said."""
+    try:
+        await asyncio.to_thread(cache.collect, root, released=released)
+    except OSError:
+        traceback.print_exc()
 
 
 async def _run(
@@ -2746,11 +3018,15 @@ async def _carried(arguments: argparse.Namespace) -> None:
 
 async def _serving(arguments: argparse.Namespace, trying: Path | None = None) -> None:
     """Every run the relay lists for this computer's person, each served as it comes and stopped
-    ``ENDING_SECONDS`` after the list says it ended; one the relay refused, tried again at the next
-    list. A version on trial, its releases under ``trying``, keeps itself at its first list, and
-    ends ``TRIED`` where none comes within ``durin.rosadelmar.update.TRIAL_SECONDS``. On the
-    relay's second wire (``arguments.wire``), the list is the one the computer's one connection
-    last brought, and each run is held on that connection."""
+    ``ENDING_SECONDS`` after the list says it ended, or once each list for ``ABSENT_SECONDS`` has
+    left it out, its folder then removed, as is that of each other run under the root, by the same
+    waits. A list that did not come removes nothing, and each wait begins again at the next. The
+    cache is looked through at the first list, as a run goes and every ``COLLECT_SECONDS``. One the
+    relay refused, tried again at the next list. A version on trial, its releases under ``trying``,
+    keeps itself at its first list, and ends ``TRIED`` where none comes within
+    ``durin.rosadelmar.update.TRIAL_SECONDS``. On the relay's second wire (``arguments.wire``), the
+    list is the one the computer's one connection last brought, and each run is held on that
+    connection."""
     token = arguments.token_file.read_text(encoding="utf-8").strip()
     # Its runs' folders are its person's alone.
     arguments.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -2764,8 +3040,12 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
         computer.control = standing.control.take
     connection = None if computer is None else asyncio.ensure_future(computer.run())
     served: dict[str, asyncio.Task[None]] = {}
-    # Each run the list says ended that is still served, and when it is let go.
+    # Each run, served or on the disk, that the list says ended or leaves out, and when it goes.
     ending: dict[str, float] = {}
+    cache = Cache(getattr(arguments, "cache", None) or arguments.root / CACHE)
+    # The look through the cache under way, when the last began, and what the runs that have gone
+    # since held of it.
+    collecting, collected, released = None, None, None
     keeping = asyncio.ensure_future(standing.keep())
     trial_ends = time.monotonic() + update.TRIAL_SECONDS
     # When this host asks for a newer release next, and the asking and laying of one, which goes
@@ -2820,6 +3100,8 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                 said = await _listed(arguments, token, computer)
             except (OSError, ValueError) as error:
                 standing.unlisted = f"{type(error).__name__}: {error}"
+                # What a run left out of the last list is in now is not known.
+                ending.clear()
                 if trying is not None and time.monotonic() > trial_ends:
                     print(
                         f"durin {__version__} is set aside: it listed no runs within "
@@ -2855,14 +3137,51 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                         served[row["id"]] = asyncio.create_task(
                             _run(arguments, token, row["id"], standing, computer)
                         )
-                now = time.monotonic()
-                for row in said["ended"]:
-                    if row["id"] in served:
-                        ending.setdefault(row["id"], now + ENDING_SECONDS)
+                # Every run this computer is in is listed, one that is paused too.
+                active = {row["id"] for row in said["runs"]}
+                listed_ended = {row["id"] for row in said["ended"]}
+                on_disk = await asyncio.to_thread(_known_runs, arguments.root)
+                now, over = time.monotonic(), []
+                for run in (served.keys() | on_disk) - active:
+                    if run in listed_ended:
+                        ending[run] = min(ending.get(run, math.inf), now + ENDING_SECONDS)
+                    else:
+                        ending.setdefault(run, now + ABSENT_SECONDS)
+                for run in ending.keys() - served.keys() - on_disk:
+                    del ending[run]
                 for run, at in list(ending.items()):
-                    if at <= now or served[run].done():
-                        del ending[run]
-                        served.pop(run).cancel()
+                    task = served.get(run)
+                    # One that ended and serves nothing more waits for nothing. One the list only
+                    # leaves out waits, though the relay refused it meanwhile.
+                    stopped = run in listed_ended and task is not None and task.done()
+                    if at > now and not stopped:
+                        continue
+                    if task is not None:
+                        # Once: another would cut short how its sessions stop what they run.
+                        if not task.cancelling():
+                            task.cancel()
+                        await asyncio.wait({task}, timeout=jobs.STOP_SECONDS)
+                        if not task.done():
+                            # Its folder goes at a later list, once they have.
+                            ending[run] = now
+                            continue
+                        del served[run]
+                        standing.sessions.pop(run, None)
+                    del ending[run]
+                    over.append(run)
+                gone = await asyncio.to_thread(_retired, arguments.root, over) if over else None
+                if gone is not None:
+                    released = gone | (released or set())
+                told = active | served.keys() | listed_ended
+                for run in standing.runs.keys() - told:
+                    del standing.runs[run]
+                if (collecting is None or collecting.done()) and (
+                    collected is None or released is not None or now - collected >= COLLECT_SECONDS
+                ):
+                    collecting = asyncio.ensure_future(
+                        _collected(cache, arguments.root, released or ())
+                    )
+                    collected, released = now, None
             releases = _updating(arguments)
             # The newer version laid here, by this host or its person's `durin update`.
             ready = None if releases is None else update.waiting(releases)
@@ -2926,6 +3245,8 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
         copying.cancel()
         quoting.cancel()
         sharing.cancel()
+        if collecting is not None:
+            collecting.cancel()
         for task in served.values():
             task.cancel()
         if standing.control is not None:

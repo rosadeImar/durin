@@ -574,6 +574,35 @@ def test_a_computer_sends_on_its_one_connection_no_more_than_a_window_the_relay_
     assert len(sent) == 6
 
 
+def test_a_list_goes_with_the_connection_that_brought_it():
+    """A computer removes the folder of a run its lists leave out for long: one brought before the
+    connection dropped says nothing of the runs since."""
+    listed = {"computer": {"id": "c" * 32, "name": "mac"}, "login": "wren", "runs": [], "ended": []}
+
+    async def scripted():
+        again = asyncio.Event()
+
+        async def handler(count, socket):
+            if count == 1:
+                await socket.send(_text(listed))
+                return
+            again.set()
+            await socket.wait_closed()
+
+        server, address = await _listening(handler)
+        computer = Computer(address, "key")
+        running = asyncio.ensure_future(computer.run())
+        await asyncio.wait_for(computer.changed.wait(), 5)
+        brought = computer.listed
+        await asyncio.wait_for(again.wait(), 5)
+        since = computer.listed
+        running.cancel()
+        server.close()
+        return brought, since
+
+    assert asyncio.run(scripted()) == (listed, None)
+
+
 def test_a_computer_beats_on_its_one_connection_as_it_opens_and_while_it_is_open(monkeypatch):
     """A computer says its beat up its one connection, in exactly the text the relay answers by
     itself, as it opens and every ``BEAT_SECONDS`` after: the relay takes one that has beaten and

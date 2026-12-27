@@ -341,6 +341,11 @@ class _Session:
     async def receive(self) -> dict[str, Any]:
         return await self.relay._here(self._receive())
 
+    async def flushed(self) -> None:
+        """Once the relay has all this end has sent until now on the session's ``end``, however long
+        it is out of reach."""
+        await self.relay._here(self.relay._flushed(self.end))
+
     async def close(self) -> None:
         """No more frames: what it holds and what waits for it are acted on, and what comes for it
         from now on is dropped."""
@@ -515,6 +520,14 @@ class _Run:
             self._receipted.clear()
             if sum(len(text) for kept in self._unsent.values() for text in kept.values()) < UP:
                 return
+            await self._receipted.wait()
+
+    async def _flushed(self, end: str) -> None:
+        """Until the relay's receipt covers every frame kept on ``end`` now."""
+        unsent = self._unsent.get(end, {})
+        last = max(unsent, default=0)
+        while any(count <= last for count in unsent):
+            self._receipted.clear()
             await self._receipted.wait()
 
     async def _kept(self, end: str, body: Mapping[str, Any]) -> None:
@@ -791,8 +804,8 @@ class Computer:
         self._token = token
         # The runs it serves, by their ids.
         self._runs: dict[str, _Held] = {}
-        # The relay's last list of the runs that want this computer, None until one has come; set
-        # each time one comes.
+        # The relay's last list of the runs that want this computer, None until one has come on the
+        # connection that is up; set each time one comes.
         self.listed: dict[str, Any] | None = None
         self.changed = asyncio.Event()
         # Why the relay last turned this connection away while it dials again by itself.
@@ -873,6 +886,8 @@ class Computer:
                     self._socket = None
                     for held in self._runs.values():
                         held._socket = None
+                # What it listed may change before it is up again, which brings the list anew.
+                self.listed = None
 
     @staticmethod
     async def _beat(socket: ClientConnection) -> None:
