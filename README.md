@@ -126,8 +126,10 @@ source:
 
       v=$(rosadelmar --version)
       git checkout "v$v"
-      diff -r --exclude=__pycache__ src/durin \
-        ~/.local/share/durin/$v/python/lib/python3.14/site-packages/durin
+      for each in durin verifier; do
+        diff -r --exclude=__pycache__ src/$each \
+          ~/.local/share/durin/$v/python/lib/python3.14/site-packages/$each
+      done
 
 ## The source
 
@@ -139,8 +141,10 @@ source:
       session/            where the two meet: one agent's session, its turns, its shell's commands
       computer/           this computer as a place agents run: the host, the service, the doctor
       cli.py, play.py     the command you type, rosadelmar
+    src/verifier/         what `rosadelmar play` grades with, written in a repository of its own
     tests/                what proves the tree, and the helpers it needs (support/)
-    release/              the builder, the signer and the clean-computer check of a release
+    release/              the builder, the signer and the clean-computer check of a release, and
+                          the pin of src/verifier/
     install.sh            the one line's script
     .github/workflows/    the check of every pull request, and the release of a tag
 

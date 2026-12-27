@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+import verifier
 from durin.computer import cli
 from durin.computer import sandbox as sandboxes
 from durin.harness import harnesses, logins
@@ -745,14 +746,14 @@ DRIVER = """
 import subprocess, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import scenario_process
-scenario_process.confine(Path(sys.argv[2]))
+from verifier import confine
+confine.confine(Path(sys.argv[2]))
 quiet = dict.fromkeys(("stdout", "stderr"), subprocess.DEVNULL)
 left = [subprocess.Popen(["sleep", "600"], start_new_session=own, **quiet) for own in (False, True)]
 if sys.platform == "linux":  # a Mac gives what its parent left behind to no one here
     subprocess.run(["/bin/sh", "-c", "sleep 600 &"], check=True, **quiet)
-scenario_process.sweep()
-assert not scenario_process._children() and all(each.poll() is not None for each in left)
+confine.sweep()
+assert not confine._children() and all(each.poll() is not None for each in left)
 """
 
 
@@ -764,7 +765,7 @@ def test_a_grades_driver_finds_and_ends_what_a_program_left(tmp_path, made):
     room, scratch = tmp_path / "room", tmp_path / "scratch"
     for folder in (room, scratch):
         folder.mkdir()
-    shutil.copy(Path(isolation.__file__).parents[1] / "scenario_process.py", room)
+    shutil.copytree(Path(verifier.__file__).parent, room / "verifier")
     fence = Fence(tmp_path, (*python_roots(), room), (scratch,), deny_network=True)
     command = [sys.executable, "-I", "-c", DRIVER, str(room), str(scratch)]
     fenced = isolation.fenced(command, fence)
@@ -774,8 +775,7 @@ def test_a_grades_driver_finds_and_ends_what_a_program_left(tmp_path, made):
             *(sys.executable, "-c", f"{program}; isolation._fence(sys.argv[1:])"),
             *fenced[fenced.index(isolation.FENCE) + 1 :],
         ]
-    environment = {**os.environ, "RESEARCH_ROOM_ROOT": str(room)}
-    done = subprocess.run(fenced, env=environment, cwd=room, capture_output=True, timeout=60)
+    done = subprocess.run(fenced, cwd=room, capture_output=True, timeout=60)
     assert done.returncode == 0, done.stderr
 
 
@@ -783,7 +783,7 @@ def test_a_mac_room_denies_attach_and_sweeps_only_its_own_tools(monkeypatch):
     import signal
     from types import SimpleNamespace
 
-    from durin import scenario_process as room
+    from verifier import confine as room
 
     calls = []
     groups = iter([[21, 22], []])

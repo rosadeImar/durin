@@ -16,9 +16,12 @@ what `tests/test_durin_walls.py` allows:
 - `durin.computer` is this computer as a place agents run: the host that serves a run's sessions,
   the setups it offers, its service and its doctor. It is the one part that uses all three.
 - `durin.cli` is the command, `rosadelmar`. Its `durin.pull` saves a graded program through the
-  site's tools. Its `durin.play` runs a task's grading through `durin.scenario_process`, as
-  Rosadelmar's machines do. `durin.task_audit` checks the task's files and the resulting scores
-  with the standard library alone.
+  site's tools. Its `durin.play` plays a task's folder with `verifier`, which builds and grades each
+  program in confined processes and checks the task's files and the resulting scores.
+
+Beside it Durin carries one package it does not own, `verifier`, which imports the standard library
+alone, so that a task's own Python runs it. It is written in a repository of its own:
+`release/verifier.toml` names the commit it is of, and `release/verifier_pin.py` alone lays it.
 
 The package itself, `durin`, holds its version and its JSON, `durin._json` (msgspec's decoder,
 the standard library's output), which every part imports. The code calls one agent a *lab*: its
