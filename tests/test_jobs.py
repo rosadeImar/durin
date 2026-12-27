@@ -247,7 +247,6 @@ def test_a_runs_grader_uses_its_own_python_and_shares_the_job_queue_and_cache(
         (cache.libraries(wheels) / "program/task_library.py").write_text("answer = 42")
         tool = b"#!/bin/sh\necho native\n"
         digest = hashlib.sha256(tool).hexdigest()
-        cache.path(digest).write_bytes(tool)
         row = {
             "url": "https://example.org/tool",
             "path": "tool",
@@ -256,6 +255,11 @@ def test_a_runs_grader_uses_its_own_python_and_shares_the_job_queue_and_cache(
             "bytes": len(tool),
         }
         native = {"path": ["bin"], "rows": [row]}
+        with monkeypatch.context() as vendor:
+            vendor.setattr(
+                host.links, "fetch", lambda files: [path.write_bytes(tool) for path in files]
+            )
+            cache.toolchain(native)
         world = {
             "task": {"sha256": tree.name},
             "toolchains": [{"name": "tool", "platforms": {platform: native}}],

@@ -57,13 +57,13 @@ folder, its session and its turns.
 4. **The host lays its folders.** It asks for the files this computer lacks, which come in frames
    or by a link the run signs (`durin.rosadelmar.links`), keeps each once by its SHA-256 in its
    cache (`host.Cache`), and lays the agent's folders from there under `~/durin/runs/RUN`. A task's
-   image is extracted once by the standard library alone (`durin.computer.erofs`), and the agent's
-   `python` is made from Durin's own, with the task's libraries. The task's toolchains go on the
-   agent's PATH: the image's own, on a computer of the platform the image holds programs for, else
-   each the task names files of for this computer's platform, downloaded from its vendor, kept once
-   it is the file its SHA-256 names and unpacked by the standard library alone, nothing of it run
-   (`host.Cache.toolchain`). One the computer cannot have is left out, and the agent starts
-   without it.
+   image is extracted once by the standard library alone (`durin.computer.erofs`), its download not
+   kept, and the agent's `python` is made from Durin's own, with the task's libraries. The task's
+   toolchains go on the agent's PATH: the image's own, on a computer of the platform the image holds
+   programs for, else each the task names files of for this computer's platform, downloaded from its
+   vendor, kept once it is the file its SHA-256 names and unpacked by the standard library alone,
+   nothing of it run (`host.Cache.toolchain`). One the computer cannot have is left out, and the
+   agent starts without it.
 5. **The harness starts it.** The session runs its turns (`durin.session.session_program.turns`).
    Each turn is one process of our ACP client (`durin.harness.acp_client`) around the harness's own
    command (`durin.harness.harnesses`), in the agent's folder, as the computer's own user, tied so
@@ -102,6 +102,32 @@ folder, its session and its turns.
 8. **It rests.** A turn that ends with nothing pending rests, and calls no model while it rests. A
    post, a note to the run, or a person's word wakes it on the same thread; a turn that failed
    rests until a person brings it back. When the run ends, so does the session.
+
+## What stays on the disk, and until when
+
+What is kept follows from how an agent and its run stand, never from how full the disk is, and only
+the host removes it (`durin.computer.host`):
+
+- **An agent's folder,** with its home, its scratch and its jobs, stays whole while the agent works
+  or rests. It goes once the agent has ended and the relay has said it has all the agent sent,
+  however long that takes (`host._served`); where the host stopped before then, it goes with the
+  run. How it ended stays in `RUN/.held`, for a run that asks again.
+- **A run's folder** stays while the relay lists the run for this computer, which it does for as long
+  as the run is paused. It goes two minutes after a list says the run ended, or once the lists have
+  left the run out for fifteen minutes, and its sessions have stopped (`host._serving`). The second
+  wait is there because the relay's end, starting again, brings its list in pieces, and a run may be
+  missing from the first of them; it also takes the runs that ended while the computer was away for
+  more than a day. A list that does not come removes nothing and begins both waits again, and
+  nothing goes that is not a folder a host made for a run: a thread's folder stays.
+- **The cache** (`host.Cache`) keeps files, images, libraries and toolchains, and no archive it
+  unpacked. A run holds each entry it uses, by an empty file in `RUN/.held-cache`, and an entry goes
+  five days after the last run that held it (`Cache.collect`). `.used.json` in the cache says when
+  each was last seen held, or first seen where none held it. A run from before 2.8.2 has no
+  `.held-cache` until it is opened again, and until then every entry stays. The host looks at its
+  first list, as a run goes, and every hour.
+
+A folder is renamed `.gone-ID` before it is deleted, so that none is ever found half there, and the
+host ends what a stop left of that when it next runs.
 
 ## A run's local grader
 

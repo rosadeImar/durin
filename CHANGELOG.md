@@ -3,6 +3,20 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.8.2
+
+- **Finished runs no longer fill your disk.** Durin kept the folder of every agent and every run it
+  ever served under `~/durin/runs`. Now an agent's folder goes once the agent has ended, and a run's
+  once the run has. A run that is no longer listed for this computer is removed after 15 minutes: that
+  is every run that ended before this release, and, if you pair the computer to a different account,
+  the runs of the account before. Copy anything you want from those folders before you update or
+  pair again. What an agent pushed and what its run kept are on Rosadelmar as before.
+- **A paused run loses nothing.** Its folders and all it uses of `~/durin/cache` stay for as long as
+  it is paused, and an agent at rest finds its files, its home and its thread as it left them.
+- **The cache keeps what you still use.** A task's image, libraries, toolchains and data go five days
+  after the last run that used them, and a later run downloads them again. The archives they come in
+  are no longer kept once unpacked.
+
 ## 2.8.1
 
 - **What an agent's commands run no longer reaches your network.** The commands of a sandboxed
