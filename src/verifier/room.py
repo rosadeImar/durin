@@ -390,13 +390,18 @@ class Grading:
 def _alone(tools: bool) -> Iterator[None]:
     """One core's work: within it this process starts no other and no thread, unless its task runs
     tools, and yet it may afterwards."""
+    if tools:
+        yield
+        return
     soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
-    if not tools:
-        resource.setrlimit(resource.RLIMIT_NPROC, (0, hard))
+    resource.setrlimit(resource.RLIMIT_NPROC, (0, hard))
     try:
         yield
     finally:
-        resource.setrlimit(resource.RLIMIT_NPROC, (soft, hard))
+        # A Mac lowers an infinite hard limit to the user's cap when `setrlimit` first touches it.
+        _, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+        kept = hard if soft < 0 or soft > hard else soft
+        resource.setrlimit(resource.RLIMIT_NPROC, (kept, hard))
 
 
 def _verify(order: dict) -> None:
@@ -628,10 +633,17 @@ class Session:
             self.wire = wire
             return
         self.wire, theirs = socket.socketpair()
-        with theirs, socket.socket(fileno=os.dup(program)) as shared:
-            with contextlib.suppress(BrokenPipeError):  # read next, as a program that ended
-                socket.send_fds(shared, [b"+"], [theirs.fileno()])
-        self._answer()
+        try:
+            with theirs:
+                with socket.socket(fileno=os.dup(program)) as shared:
+                    with contextlib.suppress(BrokenPipeError):  # read next, as a program that ended
+                        socket.send_fds(shared, [b"+"], [theirs.fileno()])
+                # A Mac closes a passed socket whose sender closes it before `recv_fds` takes it.
+                self._ended()
+            self._answer()
+        except BaseException:
+            self.wire.close()
+            raise
 
     def ask(self, request: Any) -> Any:
         """The program's answer to `request`."""
@@ -667,14 +679,14 @@ class Session:
         self._fail("the program's process ended")
 
     def _ended(self) -> None:
-        """Wait for the program's process to be gone, and fail if it did not end well."""
+        """Read what the loader says of the program's process, and fail if it did not end well."""
         try:
             said = recv_frame(self.program)
         except EOFError:
             raise Failed(TASK, "the process that loads the program ended") from None
         if "failure" in said:
             raise Failed(**said["failure"])
-        if said["ended"] is not None:
+        if said.get("ended") is not None:
             self._fail(f"the program's process {said['ended']}")
 
     def close(self) -> None:
@@ -719,6 +731,11 @@ def _serve(order: dict) -> None:
         if not sent:
             return
         wire = sent[0]
+        try:
+            send_frame(shared, {"started": True})
+        except BrokenPipeError:
+            os.close(wire)
+            return
         told = order | {"wire": wire}
         child = Child(fork, "session", told, [wire], _session, calls, told, wire, shared)
         os.close(wire)

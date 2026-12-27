@@ -267,9 +267,9 @@ def _children() -> list[int]:
             with contextlib.suppress(FileNotFoundError, ProcessLookupError, PermissionError):
                 found.extend(int(pid) for pid in each.read_text().split())
         return found
-    count = LIBC.proc_listchildpids(os.getpid(), None, 0)
+    count = max(0, LIBC.proc_listchildpids(os.getpid(), None, 0))
     children = (ctypes.c_int * (count + 1))()
-    found = LIBC.proc_listchildpids(os.getpid(), children, ctypes.sizeof(children))
+    found = max(0, LIBC.proc_listchildpids(os.getpid(), children, ctypes.sizeof(children)))
     return [child for child in children[:found] if child > 0]
 
 

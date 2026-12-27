@@ -5,5 +5,5 @@
 # local = true the files are a checkout's own, of no commit, for work on both at once: no such pin
 # is ever merged.
 [verifier]
-commit = "b18181a1e7fa0052db69b02260f52119bc6f86ac"
-tree = "5ca3518eb0eff9426796d4cdd509035b10c159a2"
+commit = "729fa99ef625b02bf5538eb59f97334675115edb"
+tree = "2a2d99b7e5c045db5c89ad3753173b50cca5a6db"
