@@ -2,7 +2,8 @@
 ``durin harness sign-in WORD WAY --headless``), whose promises a person signing in from afar relies
 on: a link the harness opens is said and opened nowhere; what it prints is said a line at a time,
 cleaned of its terminal and masked, a line it leaves waiting said as a prompt, and a device's code
-it prints said beside the link it is entered at; a way of its terminal's runs the harness's own
+it prints, or says as it asks its person to open a link, said beside the link it is entered at; a
+way of its terminal's runs the harness's own
 command alone, with no terminal, given the lines its person pastes; a harness, way or account it
 does not have is refused with why; a sign-in that is cancelled, or not done in time, stops its
 harness and leaves no login folder of Durin's; and the command says each event as one JSON line. A
@@ -26,7 +27,10 @@ from durin.harness import harnesses
 # A harness of a person's own that signs in by a way of ACP's (`web`), which opens a link and
 # prints where a device's code is entered, and by a way of its terminal's (`device`), its own
 # command with the arguments the way names, which prints a link and a code and asks for what its
-# person pastes. Each start writes its process's id and its arguments, a line each.
+# person pastes. With `FAKE_ASKS`, it offers a third (`code`) as Codex's adapter does, only where no
+# browser can return to it and its client can show its person a link: it asks its client that, and
+# signs in once its client says they have it. Each start writes its process's id and its arguments,
+# a line each.
 SIGNING = r"""
 import json, os, subprocess, sys, time
 from pathlib import Path
@@ -39,6 +43,10 @@ home = Path(os.environ["HOME"])
 def signed():
     (home / ".fake").mkdir(parents=True, exist_ok=True)
     (home / ".fake/auth.json").write_text(str(home))
+
+
+def said(message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
 
 
 if sys.argv[1:2] == ["login"]:
@@ -69,6 +77,19 @@ for line in sys.stdin:
                  "args": ["login", "--device"]},
             ],
         }
+        shows = message["params"]["clientCapabilities"].get("elicitation") or {}
+        if "FAKE_ASKS" in os.environ and os.environ.get("NO_BROWSER") and "url" in shows:
+            result["authMethods"].append({"id": "code", "name": "Device code"})
+    elif message["method"] == "authenticate" and message["params"]["methodId"] == "code":
+        asks = json.loads(os.environ["FAKE_ASKS"])
+        said({"id": "ask", "method": "elicitation/create", "params": asks})
+        answer = json.loads(sys.stdin.readline())
+        if answer != {"jsonrpc": "2.0", "id": "ask", "result": {"action": "accept"}}:
+            error = {"code": -32000, "message": "its person was not asked"}
+            said({"id": message["id"], "error": error})
+            continue
+        signed()
+        result = {}
     elif message["method"] == "authenticate":
         subprocess.run(["xdg-open", "https://fake.example/oauth?state=abc"], check=True)
         print("\x1b[1mOr go to https://fake.example/activate and enter WDJB-MJHT\x1b[0m",
@@ -78,14 +99,21 @@ for line in sys.stdin:
             time.sleep(600)
         if os.environ.get("FAKE_REFUSE"):
             error = {"code": -32000, "message": "the browser said no"}
-            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": error}), flush=True)
+            said({"id": message["id"], "error": error})
             continue
         signed()
         result = {}
     else:
         result = {}
-    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+    said({"id": message["id"], "result": result})
 """
+# What a harness asks its client to show its person as they sign in, as ACP has it.
+ASKS = {
+    "mode": "url",
+    "elicitationId": "one",
+    "url": "https://fake.example/device",
+    "message": "Sign in and enter this code: ABCD-1234",
+}
 
 
 def _bare(harness: harnesses.Harness, **given) -> None:
@@ -102,7 +130,7 @@ def signing(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("HOME", str(home))
     starts = tmp_path / "starts"
     monkeypatch.setenv("FAKE_STARTS", str(starts))
-    for name in ("FAKE_HANG", "FAKE_REFUSE", "FAKE_PRINTS", "BROWSER"):
+    for name in ("FAKE_ASKS", "FAKE_HANG", "FAKE_REFUSE", "FAKE_PRINTS", "BROWSER", "NO_BROWSER"):
         monkeypatch.delenv(name, raising=False)
     program = tmp_path / "signing.py"
     program.write_text(SIGNING)
@@ -168,6 +196,49 @@ def test_a_way_of_acp_says_the_link_it_opens_and_its_device_code_and_opens_no_br
     assert events[-1] == {"event": "signed_in"}
     assert (_own() / ".fake/auth.json").read_text() == str(_own())
     assert (Path.home() / ".fake/auth.json").read_text() == "theirs"
+
+
+@pytest.mark.parametrize(
+    ("message", "event"),
+    [
+        (ASKS["message"], {"event": "device_code", "url": ASKS["url"], "code": "ABCD-1234"}),
+        ("Sign in on this page", {"event": "open_url", "url": ASKS["url"]}),
+    ],
+)
+def test_a_link_a_harness_asks_its_person_to_open_is_said_with_its_code(
+    signing, monkeypatch, message, event
+):
+    """Told that no browser here returns to it and that its client can show its person a link, a
+    harness offers a way that needs neither: the link it asks them to open is said, with the code
+    entered there as it wrote it where it says one, and accepted, so that it signs in."""
+    monkeypatch.setenv("FAKE_ASKS", json.dumps({**ASKS, "message": message}))
+    assert _signed("fake", "code") == [event, {"event": "signed_in"}]
+
+
+@pytest.mark.parametrize(
+    "asks",
+    [
+        {**ASKS, "url": "file:///etc/passwd"},
+        {"mode": "form", "message": "Your name?", "requestedSchema": {"type": "object"}},
+    ],
+)
+def test_what_a_harness_asks_its_person_that_is_no_web_link_is_said_nowhere(
+    signing, monkeypatch, asks
+):
+    monkeypatch.setenv("FAKE_ASKS", json.dumps(asks))
+    why = "fake is not signed in: its person was not asked"
+    assert _signed("fake", "code") == [{"event": "error", "why": why}]
+
+
+def test_a_person_at_their_terminal_is_shown_the_link_and_code_a_harness_asks_them_to_open(
+    signing, monkeypatch, capfd
+):
+    """``--sign-in`` on a server with no browser: the harness's own words and its link, as is."""
+    monkeypatch.setenv("NO_BROWSER", "1")
+    monkeypatch.setenv("FAKE_ASKS", json.dumps(ASKS))
+    harnesses.sign_in("fake", "code")
+    assert capfd.readouterr().out == f"{ASKS['message']} {ASKS['url']}\n"
+    assert (_own() / ".fake/auth.json").read_text() == str(_own())
 
 
 def test_a_terminal_way_runs_its_own_command_alone_and_is_given_what_its_person_pastes(signing):
@@ -302,6 +373,7 @@ def test_what_a_sign_in_prints_is_masked_as_what_leaves_the_computer(signing, mo
         ("First copy your one-time code: 1F2E-3D4C", "1F2E-3D4C"),
         ("2. Enter this one-time code (expires in 15 minutes)  ABCD-EFGHI", "ABCD-EFGHI"),
         ("To sign in, enter the code FQK5FJBHK to authenticate.", "FQK5FJBHK"),
+        ("Sign in to ChatGPT and enter this code: ABCD-1234", "ABCD-1234"),
         ("Open https://example.com/device?user_code=WXYZ-1234 now", None),
         ("Waiting for the browser to finish signing in...", None),
         ("Use your code wisely", None),
