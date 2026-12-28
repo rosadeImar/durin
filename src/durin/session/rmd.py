@@ -396,6 +396,7 @@ def work(
     *,
     why: str | None = None,
     cores: int | None = None,
+    gpus: int = 0,
     memory: str | int | None = None,
     at: str | None = None,
     with_paths: Sequence[str] = (),
@@ -405,8 +406,8 @@ def work(
     """``command``, as a shell runs it, on a job of its own over the lab's folder as it stands, or
     over the commit ``at`` of its clone, with each of ``with_paths`` as it stands here whatever Git
     says of it (an ignored file, or one in a ``data`` folder, crosses only so). It holds ``cores``
-    (1 unless given) and up to ``memory`` (``8G``, or bytes); the verb's listing says whether it
-    needs a ``why``.
+    (1 unless given), ``gpus`` graphics cards (none unless given) and up to ``memory`` (``8G``, or
+    bytes); the verb's listing says whether it needs a ``why``.
 
     Once its job has ended: its ``request_id``, its ``exit_code``, what it printed (``stdout``,
     ``stderr``), and the ``files`` it made or changed, by their names in the lab's folder, laid
@@ -418,6 +419,7 @@ def work(
         command,
         why=why,
         cores=cores,
+        gpus=gpus,
         memory=memory,
         at=at,
         with_paths=with_paths,
@@ -569,6 +571,7 @@ class _Job:
         *,
         why: str | None = None,
         cores: int | None = None,
+        gpus: int = 0,
         memory: str | int | None = None,
         at: str | None = None,
         with_paths: Sequence[str] = (),
@@ -579,10 +582,13 @@ class _Job:
             raise _refused(_DISABLED)
         if cores is not None and (type(cores) is not int or cores < 1):
             raise _refused(f"work takes cores as a whole number above 0, not {cores!r}")
+        if type(gpus) is not int or gpus < 0:
+            raise _refused(f"work takes gpus as a whole number, 0 or above, not {gpus!r}")
         self.caller, self.tool = caller, tool
         self.at, self.with_paths, self.detach, self.into = at, with_paths, detach, into
         size = None if memory is None else _size(memory)
-        asked = _given(why=_reason(tool, why), cores=cores, memory_bytes=size)
+        # None is said as nothing: a session that has none to give may not know the word.
+        asked = _given(why=_reason(tool, why), cores=cores, gpus=gpus or None, memory_bytes=size)
         self.request = {"command": command, **asked}
 
     def stage(self, commits: dict[Any, str]) -> None:

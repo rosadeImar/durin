@@ -33,10 +33,11 @@ ends nothing: what is left to print goes nowhere, and the command lays its files
 own status, saying of no result printed after that that it showed it.
 
 ``work`` is the one verb whose command is no form of its schema (``work``): ``work [--why WHY]
-[--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs COMMAND on a
-job over a commit, the lab's folder's or ``--at``'s (``rmd._Job``). Accepted, it says what waits for
-the lab, as every reply does, and on how many cores, and stays: it prints what its job prints and
-lays the files it made or changed as they come, and ends with its end line and the job's status.
+[--cores N] [--gpus N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs
+COMMAND on a job over a commit, the lab's folder's or ``--at``'s (``rmd._Job``). Accepted, it says
+what waits for the lab, as every reply does, and on how many cores, and stays: it prints what its
+job prints and lays the files it made or changed as they come, and ends with its end line and the
+job's status.
 With ``--detach`` it prints the acceptance and leaves; ``result REQUEST_ID`` then reads it, and once
 its job has ended ends as the attached command would have, each time it is read, ``--wait`` holding
 until then: what waits for the lab, the tail of what its job printed, its files laid, its end line,
@@ -471,7 +472,10 @@ def _replied(
 
 
 # The usage of the work verb, which the tool builds itself rather than from its schema.
-WORK_USAGE = "work [--cores N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND"
+WORK_USAGE = (
+    "work [--cores N] [--gpus N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] "
+    "-- COMMAND"
+)
 
 
 def _work_parser(tool: Mapping[str, Any]):
@@ -489,6 +493,9 @@ def _work_parser(tool: Mapping[str, Any]):
     command = _command("work", tool.get("description"), {"--why": why} if listed else {}, usage)
     command.add_argument("--why", help=why if listed else argparse.SUPPRESS)
     command.add_argument("--cores", type=int, help="The cores its job holds: 1 unless given.")
+    command.add_argument(
+        "--gpus", type=int, default=0, help="The graphics cards its job holds: none unless given."
+    )
     command.add_argument(
         "--memory",
         metavar="SIZE",
@@ -540,6 +547,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
             line,
             why=asked.why,
             cores=asked.cores,
+            gpus=asked.gpus,
             memory=asked.memory,
             at=asked.at,
             with_paths=[path for each in paths for path in each],

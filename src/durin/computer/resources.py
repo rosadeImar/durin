@@ -2,7 +2,7 @@
 (``sample``), which its host keeps in ``.serving.json`` (``durin.computer.host``) and
 ``durin status`` prints (``durin.computer.cli``): only the computer totals go to the relay
 (``published``). And its person's half of it, which the agents here never hold for long, and the
-most processes one command of theirs is (``keep``).
+most processes one command of theirs is (``keep``). And how many graphics cards it has (``gpus``).
 
 The computer's is what its system says of itself, ``/proc/meminfo`` on Linux (``linux``), ``sysctl``
 and ``vm_stat`` on a Mac (``mac``), and a session's what ``ps`` says its processes hold
@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import errno
+import functools
 import os
 import re
 import signal
@@ -27,6 +28,7 @@ from typing import Any
 from durin.session import isolation
 
 MEMINFO = Path("/proc/meminfo")
+DEVICES = Path("/dev")
 SYSCTL = ("sysctl", "hw.memsize", "vm.swapusage", "kern.memorystatus_vm_pressure_level")
 # The longest a command may take to answer.
 SECONDS = 5
@@ -165,6 +167,13 @@ def published(
     return previous
 
 
+@functools.cache
+def gpus() -> int:
+    """How many graphics cards of NVIDIA's this computer has for its jobs, each a device of its own
+    on Linux (``/dev/nvidia0`` on), read once; 0 where there is none, as on a Mac."""
+    return len(list(DEVICES.glob("nvidia[0-9]*")))
+
+
 def linux(meminfo: str) -> dict[str, Any]:
     """A Linux computer's memory, from its ``/proc/meminfo``."""
     kib = _numbers(meminfo)
@@ -260,4 +269,4 @@ def _said(*command: str) -> str:
         return ""
 
 
-__all__ = ["linux", "mac", "published", "sample", "sessions"]
+__all__ = ["gpus", "linux", "mac", "published", "sample", "sessions"]
