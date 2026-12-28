@@ -289,10 +289,12 @@ and answers as it goes, every text masked as what leaves the computer is:
 - **A harness signed in with no screen** (`sign_in`): `harnesses.sign_in_headless` signs it in as
   `--sign-in` does, but each program that opens a link is one in a folder first on its PATH that
   opens nothing and says the link; what it prints is said a line at a time, a device's code beside
-  the link it is entered at; told that there is no browser here (`NO_BROWSER`), a harness may ask
-  its client to have its person open a link (ACP's `elicitation/create`), which is said the same
-  way; and a way of its terminal's runs the harness's own command alone,
-  with pipes and no terminal, given the lines its person pastes (`sign_in_input`). One sign-in of
+  the link it is entered at; and a way of its terminal's runs the harness's own command alone,
+  with pipes and no terminal, given the lines its person pastes (`sign_in_input`). The harness is
+  told that there is no browser here (`NO_BROWSER`), and may ask its client to have its person open
+  a link (ACP's `elicitation/create`), which is said the same way. Where one of its ways needs a
+  browser here and another takes a device's code in its place (`harnesses.unattended`), the page
+  offers the second alone, and the first, asked for, is signed in by it. One sign-in of
   each login runs at a time. A new named account requires `add: true` and a fresh folder. It
   becomes available after sign-in succeeds. Existing and retained logins keep their folders.
   The command says the same with no relay: `rosadelmar computer

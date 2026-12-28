@@ -199,10 +199,13 @@ def said(rows: Iterable[Setup]) -> list[dict[str, str | None]]:
 
 
 def _ways(methods: tuple[tuple[str, str], ...]) -> list[dict[str, str]]:
-    """Only the method id and its display name, within the relay's limits."""
+    """Only the method id and its display name, within the relay's limits, of the ways that sign in
+    from afar: none that returns to a browser here where the harness has one that does not
+    (``harnesses.unattended``)."""
     ways = {}
+    offered = dict(methods)
     for way, label in methods:
-        if way in ways or not _WAY.fullmatch(way):
+        if way in ways or not _WAY.fullmatch(way) or harnesses.unattended(way, offered) != way:
             continue
         if mask.masked(way.encode(), mask.SHAPES) != way.encode():
             continue

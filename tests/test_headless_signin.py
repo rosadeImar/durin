@@ -18,6 +18,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,10 +28,10 @@ from durin.harness import harnesses
 # A harness of a person's own that signs in by a way of ACP's (`web`), which opens a link and
 # prints where a device's code is entered, and by a way of its terminal's (`device`), its own
 # command with the arguments the way names, which prints a link and a code and asks for what its
-# person pastes. With `FAKE_ASKS`, it offers a third (`code`) as Codex's adapter does, only where no
-# browser can return to it and its client can show its person a link: it asks its client that, and
-# signs in once its client says they have it. Each start writes its process's id and its arguments,
-# a line each.
+# person pastes. With `FAKE_ASKS`, it offers them as Codex's adapter does: `web` only where a
+# browser can return to it, and a third, `web-device-code`, only where its client can show its
+# person a link: it asks its client that, and signs in once its client says they have it. Each start
+# writes its process's id and its arguments, a line each.
 SIGNING = r"""
 import json, os, subprocess, sys, time
 from pathlib import Path
@@ -71,6 +72,7 @@ for line in sys.stdin:
     if message["method"] == "initialize":
         result = {
             "protocolVersion": 1,
+            "agentCapabilities": {"loadSession": True},
             "authMethods": [
                 {"id": "web", "name": "Browser"},
                 {"id": "device", "name": "Device code", "type": "terminal",
@@ -78,9 +80,14 @@ for line in sys.stdin:
             ],
         }
         shows = message["params"]["clientCapabilities"].get("elicitation") or {}
-        if "FAKE_ASKS" in os.environ and os.environ.get("NO_BROWSER") and "url" in shows:
-            result["authMethods"].append({"id": "code", "name": "Device code"})
-    elif message["method"] == "authenticate" and message["params"]["methodId"] == "code":
+        if "FAKE_ASKS" in os.environ and "url" in shows:
+            result["authMethods"].append({"id": "web-device-code", "name": "Browser (code)"})
+        if "FAKE_ASKS" in os.environ and os.environ.get("NO_BROWSER"):
+            del result["authMethods"][0]
+    elif message["method"] == "session/new":
+        said({"id": message["id"], "error": {"code": -32000, "message": "sign in first"}})
+        continue
+    elif message["method"] == "authenticate" and message["params"]["methodId"] != "web":
         asks = json.loads(os.environ["FAKE_ASKS"])
         said({"id": "ask", "method": "elicitation/create", "params": asks})
         answer = json.loads(sys.stdin.readline())
@@ -107,6 +114,8 @@ for line in sys.stdin:
         result = {}
     said({"id": message["id"], "result": result})
 """
+# What says whether this computer has a browser a harness can return from.
+BROWSERS = ("BROWSER", "DISPLAY", "WAYLAND_DISPLAY", "NO_BROWSER")
 # What a harness asks its client to show its person as they sign in, as ACP has it.
 ASKS = {
     "mode": "url",
@@ -130,7 +139,7 @@ def signing(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("HOME", str(home))
     starts = tmp_path / "starts"
     monkeypatch.setenv("FAKE_STARTS", str(starts))
-    for name in ("FAKE_ASKS", "FAKE_HANG", "FAKE_REFUSE", "FAKE_PRINTS", "BROWSER", "NO_BROWSER"):
+    for name in ("FAKE_ASKS", "FAKE_HANG", "FAKE_REFUSE", "FAKE_PRINTS", *BROWSERS):
         monkeypatch.delenv(name, raising=False)
     program = tmp_path / "signing.py"
     program.write_text(SIGNING)
@@ -208,11 +217,48 @@ def test_a_way_of_acp_says_the_link_it_opens_and_its_device_code_and_opens_no_br
 def test_a_link_a_harness_asks_its_person_to_open_is_said_with_its_code(
     signing, monkeypatch, message, event
 ):
-    """Told that no browser here returns to it and that its client can show its person a link, a
-    harness offers a way that needs neither: the link it asks them to open is said, with the code
-    entered there as it wrote it where it says one, and accepted, so that it signs in."""
+    """Told that its client can show its person a link, a harness offers a way that needs no browser
+    here: the link it asks them to open is said, with the code entered there as it wrote it where it
+    says one, and accepted, so that it signs in."""
     monkeypatch.setenv("FAKE_ASKS", json.dumps({**ASKS, "message": message}))
-    assert _signed("fake", "code") == [event, {"event": "signed_in"}]
+    assert _signed("fake", "web-device-code") == [event, {"event": "signed_in"}]
+
+
+def test_a_way_that_needs_a_browser_here_is_signed_in_by_its_device_code(signing, monkeypatch):
+    """A page that listed it before, or a person who types it, signs in all the same."""
+    monkeypatch.setenv("FAKE_ASKS", json.dumps(ASKS))
+    coded = {"event": "device_code", "url": ASKS["url"], "code": "ABCD-1234"}
+    assert _signed("fake", "web") == [coded, {"event": "signed_in"}]
+
+
+@pytest.mark.parametrize(
+    ("platform", "variables", "kernel", "browser"),
+    [
+        ("linux", {}, "Linux version 6.12.115-cloud-amd64", False),
+        ("linux", {"DISPLAY": ":0"}, "Linux version 6.12.115-amd64", True),
+        ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, "Linux version 6.12.115-amd64", True),
+        ("linux", {"BROWSER": "/opt/remote/browser"}, "Linux version 6.12.115-amd64", True),
+        ("linux", {}, "Linux version 6.6.87.2-microsoft-standard-WSL2", True),
+        ("darwin", {}, None, True),
+    ],
+)
+def test_a_person_is_offered_a_way_by_a_browser_only_where_one_can_return_to_it(
+    signing, monkeypatch, tmp_path, platform, variables, kernel, browser
+):
+    """At their terminal, by the check that lists its ways and by the sign-in itself: not on a Linux
+    computer with no display, unless its person names a browser or Windows' opens its links."""
+    monkeypatch.setattr(harnesses, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(harnesses, "KERNEL", tmp_path / "version")
+    if kernel is not None:
+        (tmp_path / "version").write_text(kernel)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("FAKE_ASKS", json.dumps(ASKS))
+    fake = harnesses.named_by("fake")
+    ways = [*(["web"] if browser else []), "device", "web-device-code"]
+    assert [way for way, _ in harnesses._started(fake).sign_in] == ways
+    with pytest.raises(harnesses.Refused, match=f"^fake signs in by {', '.join(ways)}$"):
+        harnesses.sign_in("fake", "magic")
 
 
 @pytest.mark.parametrize(
@@ -227,16 +273,15 @@ def test_what_a_harness_asks_its_person_that_is_no_web_link_is_said_nowhere(
 ):
     monkeypatch.setenv("FAKE_ASKS", json.dumps(asks))
     why = "fake is not signed in: its person was not asked"
-    assert _signed("fake", "code") == [{"event": "error", "why": why}]
+    assert _signed("fake", "web-device-code") == [{"event": "error", "why": why}]
 
 
 def test_a_person_at_their_terminal_is_shown_the_link_and_code_a_harness_asks_them_to_open(
     signing, monkeypatch, capfd
 ):
     """``--sign-in`` on a server with no browser: the harness's own words and its link, as is."""
-    monkeypatch.setenv("NO_BROWSER", "1")
     monkeypatch.setenv("FAKE_ASKS", json.dumps(ASKS))
-    harnesses.sign_in("fake", "code")
+    harnesses.sign_in("fake", "web-device-code")
     assert capfd.readouterr().out == f"{ASKS['message']} {ASKS['url']}\n"
     assert (_own() / ".fake/auth.json").read_text() == str(_own())
 

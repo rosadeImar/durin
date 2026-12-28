@@ -58,7 +58,15 @@ import time
 import tomllib
 import urllib.request
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Container,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -681,6 +689,8 @@ def _opening(
             # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
             **_temporaries(held, folder),
             "HOME": str(own_home),
+            # Told as a sign-in in this terminal is, so that it lists the ways that work there.
+            **_browserless(),
             **_environment(harness, held, account, session=folder, **settings),
             **_own(harness, own, account),
         }
@@ -1135,9 +1145,15 @@ def sign_in(word: str, way: str, name: str | None = None, *, fence: Fenced | Non
 def _signing(harness: Harness, on: logins.Account | None) -> dict[str, str]:
     """The environment ``harness`` signs in with on the account ``on``, or its person's login: its
     PATH and its variables, the account's folder its home, and the folder its own variable names
-    its person's own (or the account's), whose entries its agents' own folders link."""
+    its person's own (or the account's), whose entries its agents' own folders link; and whether
+    there is no browser here (``_browserless``)."""
     held = harness.facts
-    environment = {**os.environ, "PATH": _path(harness), **_environment(harness, held, on)}
+    environment = {
+        **os.environ,
+        **_browserless(),
+        "PATH": _path(harness),
+        **_environment(harness, held, on),
+    }
     if on is not None:
         environment["HOME"] = str(on.folder)
     if held is not None and held.own is not None:
@@ -1233,16 +1249,27 @@ def _browsing(folder: Path, environment: dict[str, str]) -> Iterator[dict[str, s
 KERNEL = Path("/proc/version")
 
 
+def _wsl() -> bool:
+    try:
+        return "microsoft" in KERNEL.read_text(encoding="utf-8").casefold()
+    except OSError:
+        return False
+
+
+def _browserless() -> dict[str, str]:
+    """The variable that tells a harness no browser on this computer can return to it, on a Linux
+    one with no display and no ``BROWSER`` of its person's: else none. WSL's links open in Windows'
+    browser (``_opener``), which reaches it."""
+    named = any(os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER"))
+    return {} if sys.platform != "linux" or named or _wsl() else {"NO_BROWSER": "1"}
+
+
 def _opener(folder: Path, path: str) -> bool:
     """On WSL, where nothing on ``path`` opens a link (``xdg-open``), one laid in ``folder`` that
     opens it in Windows' browser: by ``wslview`` where it is, else by PowerShell, which is given
     the link in a variable (``WSLENV`` passes it on) and never reads it as words of its own;
     whether it laid one."""
-    try:
-        wsl = "microsoft" in KERNEL.read_text(encoding="utf-8").casefold()
-    except OSError:
-        wsl = False
-    if not wsl or shutil.which("xdg-open", path=path) is not None:
+    if not _wsl() or shutil.which("xdg-open", path=path) is not None:
         return False
     if shutil.which("wslview", path=path) is not None:
         opens = 'exec wslview "$1"'
@@ -1280,6 +1307,14 @@ _ESCAPES = re.compile(
     r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]"
     r"|[\x00-\x08\x0b-\x1f\x7f]"
 )
+
+
+def unattended(way: str, offered: Container[str]) -> str:
+    """Which of the ways ``offered`` signs in as ``way`` does with no person at this computer's
+    screen: the one an adapter names after it that takes a device's code (Codex's ``chat-gpt`` and
+    ``chat-gpt-device-code``) in place of a page that returns to a browser here, else itself."""
+    coded = f"{way}-device-code"
+    return coded if coded in offered else way
 
 
 def _elicited(
@@ -1468,8 +1503,9 @@ def _headless(
     cancel: threading.Event | None,
     fence: Fenced | None = None,
 ) -> None:
-    """``harness`` signed in by ``way`` on ``on`` with no screen (``sign_in_headless``); refused
-    with why where it is not."""
+    """``harness`` signed in by ``way``, or by its device's code where it offers that alone
+    (``unattended``), on ``on`` with no screen (``sign_in_headless``); refused with why where it is
+    not."""
     word, environment = harness.word, _signing(harness, on)
     with temporary("durin-sign-in-") as opening:
         folder = Path(opening)
@@ -1493,13 +1529,14 @@ def _headless(
                     "initialize", acp_client.initialize(__version__, terminal_auth=True)
                 )
                 ways = {each["id"]: each for each in started.get("authMethods") or ()}
-                if way not in ways:
+                taken = way if way in ways else unattended(way, ways)
+                if taken not in ways:
                     named = ", ".join(ways) or "its own command alone"
                     answered.put(Refused(f"{word} signs in by {named}"))
-                elif ways[way].get("type") == "terminal":
-                    answered.put(ways[way])
+                elif ways[taken].get("type") == "terminal":
+                    answered.put(ways[taken])
                 else:
-                    connection.call("authenticate", {"methodId": way})
+                    connection.call("authenticate", {"methodId": taken})
                     answered.put(None)
             except acp_client._Refused as refused:
                 answered.put(Refused(f"{word} is not signed in: {refused}"))
