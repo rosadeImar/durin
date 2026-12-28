@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from durin.harness import adapter
 from durin.session import mask
 from durin.session.session_program import ROOMS, SCOPE, SENT, Session, program_of
+from durin.session.telemetry import TELEMETRY
 
 # The texts our side sends a session, which our end writes and the computer never sends back.
 OURS = ("prompt.txt", "charter.txt", "task-brief.txt", "instructions.txt")
@@ -32,8 +33,9 @@ BEFORE_UP = (
     SENT,
 )
 # What comes up of it to our end: those, of a walled lab alone, its room's holder as the turn runs,
-# which our end reads the room's memory by, and what its computer masked (`durin.session.mask`).
-UP = (*BEFORE_UP, SCOPE, mask.MASKED)
+# which our end reads the room's memory by, what its computer masked (`durin.session.mask`), and
+# what it has used and done so far (`durin.session.telemetry`).
+UP = (*BEFORE_UP, SCOPE, mask.MASKED, TELEMETRY)
 
 
 class Frames(Protocol):

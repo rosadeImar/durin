@@ -342,9 +342,10 @@ def decode(records, *, source, state=None, tools=None):
     ``usage_update`` says it, is a ``window``. A message still in chunks at that answer waits for
     the client's next line, and is none where the client failed the turn on it (an agent that says
     its error as its model's last words, ``Harness.fails``). ``state`` keeps what that takes
-    between reads of a file as it grows: the message in chunks or waiting, the calls not ended,
-    the model and effort the session was set to, its folder and the prompts not yet answered. A
-    whole read (no ``state``) gives its last message at its end."""
+    between reads of a file as it grows: the message in chunks or waiting, the calls not ended and
+    when the first of them began (``begun``, which `session_program.EventCursor` reads), the model
+    and effort the session was set to, its folder and the prompts not yet answered. A whole read
+    (no ``state``) gives its last message at its end."""
     whole = state is None
     state = {} if state is None else state
     calls: dict[str, dict[str, Any]] = state.setdefault("calls", {})
@@ -587,6 +588,8 @@ def decode(records, *, source, state=None, tools=None):
                     "effort": state.get("effort"),
                     "usage": _usage(usage),
                 }
+    began = (call["base"]["timestamp"] for call in calls.values())
+    state["begun"] = min((at for at in began if at), default=None)
     if whole:
         yield from flush()
         yield from flush("said")

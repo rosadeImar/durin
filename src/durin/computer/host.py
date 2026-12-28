@@ -219,6 +219,7 @@ from durin.session.session_program import (
     below,
     system_path,
 )
+from durin.session.telemetry import TELEMETRY, SessionTelemetry
 
 # The variable that names where a job of a run finds its task (compute's ``COMPUTE_TASK``), which a
 # lab's shell here is given for where this computer extracted it.
@@ -2167,6 +2168,9 @@ async def _serve(
             bridge.close()
         return _UNSTARTED.format(unready)
     sender = _Sender(session, root, opened.get("held"), opened.get("up", BEFORE_UP))
+    telemetry = (
+        SessionTelemetry(session.directory, session.model) if TELEMETRY in sender.up else None
+    )
     sending = asyncio.Lock()
     over = asyncio.Event()
 
@@ -2241,6 +2245,8 @@ async def _serve(
     def changed(final: bool) -> list[dict[str, Any]]:
         # Its thread in its setup's folder goes up as its turn runs, from its links in its own home.
         session_program.hold_thread(session, program)
+        if telemetry is not None:
+            telemetry.update(final)
         return sender.changes(final)
 
     async def up(then: Mapping[str, Any] | None = None) -> None:

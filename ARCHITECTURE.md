@@ -98,7 +98,11 @@ folder, its session and its turns.
 7. **What it writes goes up, masked.** As a turn runs, what changed in the session's files goes up
    (`frames.up_files`): its transcript, its Git's reflogs and its jobs' outputs. Before a file
    leaves, every login token and key whose shape Durin knows is masked to its length
-   (`durin.session.mask`).
+   (`durin.session.mask`). To an end that takes it, `lab-telemetry.json` goes up beside them
+   (`durin.session.telemetry`): one small file, folded from what the transcripts gained since the
+   last time, of the tokens the agent has used, what it says its session cost, its context, and when
+   it was calling its model, a tool or `work`, so that a page shows a running session without its
+   transcripts. It holds no price of a model's.
 8. **It rests.** A turn that ends with nothing pending rests, and calls no model while it rests. A
    post, a note to the run, or a person's word wakes it on the same thread; a turn that failed
    rests until a person brings it back. When the run ends, so does the session.
