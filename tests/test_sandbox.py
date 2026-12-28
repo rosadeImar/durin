@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import getpass
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -110,6 +111,20 @@ def test_a_room_holds_none_of_the_computers_own_services_files(tmp_path):
     for shut in ("/opt/homebrew/var", "/opt/homebrew/etc"):
         assert f'(require-not (subpath "{shut}"))' in isolation.MAC_ROOM
     assert '(subpath "/opt") (subpath' not in isolation.MAC_ROOM
+    # Homebrew's OpenSSL reads its configuration in a folder named by its version.
+    (openssl,) = re.findall(r'\(regex #"(.*openssl.*)"\)', isolation.MAC_ROOM)
+    etc = "/opt/homebrew/etc"
+    for name, opened in {
+        "openssl": True,
+        "openssl/openssl.cnf": True,
+        "openssl@3/openssl.cnf": True,
+        "openssl@4/certs/ca.pem": True,
+        "openssl@4-kept/openssl.cnf": False,
+        "openssl-kept/key.pem": False,
+        "postgresql@17/pg_hba.conf": False,
+    }.items():
+        assert bool(re.search(openssl, f"{etc}/{name}")) is opened, name
+    assert not re.search(openssl, f"/tmp{etc}/openssl@3/openssl.cnf")
     if sys.platform != "linux" or isolation.unsandboxed() is not None:
         return
     work = tmp_path / "work"
