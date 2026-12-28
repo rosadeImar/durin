@@ -79,7 +79,9 @@ using `--yes` to allow an unfamiliar program.
   keeps its login in a folder of its own, `~/.local/state/durin/accounts/WORD/default`, which its
   agents run on as it is, whatever files the harness keeps there, and nothing of your home's. On
   WSL, where nothing opens a link, its sign-in opens it in Windows' browser, and wherever no
-  browser opens, the link it prints is shown at once. On a computer with no screen at all,
+  browser opens, the link it prints is shown at once. On Linux with no display it is told that no
+  browser is there, so that it offers a device's code where it has one; name one in `BROWSER` to
+  have it offered as elsewhere. On a computer with no screen at all,
   `rosadelmar computer harness sign-in WORD WAY --headless` signs an added harness in with no
   browser: each link it would open, each device code and each line it prints is a JSON line on
   stdout, and each line you give its stdin, a code you paste, goes to the harness's own command.

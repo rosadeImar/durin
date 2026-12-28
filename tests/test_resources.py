@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from durin.computer import cli, doctor, host, resources, service
+from durin.computer import cli, doctor, host, resources, service, setups
 from durin.session import isolation
 
 NOTHING = dict.fromkeys(("ram_total_gib", "ram_available_gib", "swap_used_gib", "pressure"))
@@ -75,6 +75,18 @@ def test_what_a_system_does_not_say_is_none_and_the_rest_stands():
     assert said == {**NOTHING, "ram_total_gib": 16.0, "swap_used_gib": 0.99}
     assert resources._said("no-such-program") == ""
     assert resources.sessions("", {10: ("run", "ada")}) is None
+
+
+def test_a_computers_word_counts_its_graphics_cards_and_nothing_else_of_their_driver(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(resources, "DEVICES", tmp_path)
+    monkeypatch.setattr(setups, "gpus", resources.gpus.__wrapped__)
+    assert setups.word([], False)["size"]["gpus"] == 0
+    for name in ("nvidia0", "nvidia1", "nvidia10", "nvidiactl", "nvidia-uvm", "null"):
+        (tmp_path / name).touch()
+    size = setups.word([], False)["size"]
+    assert size["gpus"] == 3 and size["cores"] > 0 and size["memory_bytes"] > 0
 
 
 def test_a_session_holds_what_its_turn_and_its_jobs_started_in_any_group():

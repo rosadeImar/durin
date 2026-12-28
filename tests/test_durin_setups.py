@@ -236,6 +236,19 @@ def test_only_the_computers_own_connection_reports_how_each_login_can_sign_in():
     assert "checking" not in setups.word([], False, [], private=True)
 
 
+def test_the_website_is_offered_no_way_that_needs_a_browser_where_its_device_code_will_do():
+    """It signs a harness in from afar, where no page returns to the computer; a way with no such
+    other is offered as it is."""
+    harness = harnesses.Harness("mine", "Agent", None, None, ("/local/agent",), "")
+    ways = (("key", "API key"), ("web", "Browser"), ("web-device-code", "Browser (code)"))
+    out = harnesses.Checked("it is not signed in", sign_in=ways, signed_out=True)
+    rows, said = setups.persons([(harness, out)])
+    assert setups.word(rows, False, said, private=True)["sign_in"]["mine"] == [
+        {"way": "key", "label": "API key"},
+        {"way": "web-device-code", "label": "Browser (code)"},
+    ]
+
+
 def test_a_computer_says_each_offered_rows_quota_and_nothing_where_it_read_none():
     """A computer says the quota it read of each row it offers beside its setups, and says no
     ``quota`` at all where it read none, so that what an older relay reads stays as it was."""

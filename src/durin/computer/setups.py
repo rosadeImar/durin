@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from durin import _json as json
+from durin.computer.resources import gpus
 from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar.relay import LABS, WIRE
 from durin.session import isolation, mask
@@ -198,10 +199,13 @@ def said(rows: Iterable[Setup]) -> list[dict[str, str | None]]:
 
 
 def _ways(methods: tuple[tuple[str, str], ...]) -> list[dict[str, str]]:
-    """Only the method id and its display name, within the relay's limits."""
+    """Only the method id and its display name, within the relay's limits, of the ways that sign in
+    from afar: none that returns to a browser here where the harness has one that does not
+    (``harnesses.unattended``)."""
     ways = {}
+    offered = dict(methods)
     for way, label in methods:
-        if way in ways or not _WAY.fullmatch(way):
+        if way in ways or not _WAY.fullmatch(way) or harnesses.unattended(way, offered) != way:
             continue
         if mask.masked(way.encode(), mask.SHAPES) != way.encode():
             continue
@@ -226,14 +230,14 @@ def word(
     of a person's computer, each whose agents' commands have no room of their own, with why
     (``unsandboxed``, ``durin.computer.sandbox``), which are run all the same;
     whether it holds its labs in a ``room`` of ours; and, where it holds them in none, as a
-    person's does, its logical CPUs and memory (``size``), which its labs share with its person and
-    are told of, since no room of ours divides it among them, and what it says of each harness its
-    person added (``harnesses``, ``persons``); the oldest and newest wire whose labs its host
-    serves (``wire``); and, where it has read any, the limits of the plan of each row it offers, by
-    its name (``quota``, ``durin.computer.quota.reading``): said only then, so that what an older
-    relay reads stays as it was. On the computer's own connection (``private``) the page gets
-    the sign-in methods by setup and can tell a first check in progress (``harnesses`` None)
-    from a check that found no programs."""
+    person's does, its logical CPUs, memory and graphics cards (``size``), which its labs share with
+    its person and are told of, since no room of ours divides it among them, and what it says of
+    each harness its person added (``harnesses``, ``persons``); the oldest and newest wire whose
+    labs its host serves (``wire``); and, where it has read any, the limits of the plan of each row
+    it offers, by its name (``quota``, ``durin.computer.quota.reading``): said only then, so that
+    what an older relay reads stays as it was. On the computer's own connection (``private``) the
+    page gets the sign-in methods by setup and can tell a first check in progress (``harnesses``
+    None) from a check that found no programs."""
     offering = offered(rows)
     names = {row.name for row in offering}
     readings = {name: dict(each) for name, each in (quota or {}).items() if name in names}
@@ -260,11 +264,12 @@ def word(
 
 
 def size() -> dict[str, int]:
-    """This computer's logical CPUs, those its job queue shares out (``durin.session.jobs``), and
-    its memory, in bytes."""
+    """This computer's logical CPUs, those its job queue shares out (``durin.session.jobs``), its
+    memory, in bytes, and its graphics cards (``durin.computer.resources.gpus``)."""
     return {
         "cores": os.cpu_count() or 1,
         "memory_bytes": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
+        "gpus": gpus(),
     }
 
 

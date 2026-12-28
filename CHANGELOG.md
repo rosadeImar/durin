@@ -3,6 +3,25 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.8.3
+
+- **Sign in to ChatGPT with a code, from any browser.** Signing Codex in from the website, or with
+  `--headless`, gives you a link and a short code to enter in any browser, on any device. Before,
+  its page had to return to a browser on the computer itself, and could not where that has none. In
+  a terminal on Linux with no display, `--sign-in chat-gpt-device-code` does the same, and
+  `chat-gpt` is no longer offered there: set `BROWSER` to have it back. In a terminal on a Mac, a
+  Linux desktop or WSL both are offered.
+- **On a Mac, sandboxed commands read the settings of any OpenSSL from Homebrew.** Only
+  `openssl@3`'s were open to them, so a program built on `openssl@4`, or on plain `openssl`, could
+  not read its own. The rest of `/opt/homebrew/etc` stays shut.
+- **Your computer says how many NVIDIA graphics cards it has,** beside its cores and memory, on
+  Linux. An agent asks for some with `work --gpus N`, or `gpus=N` from Python, where its run has
+  them to give.
+- **A run can follow what an agent uses as it works.** Durin keeps one small file for each session,
+  of its tokens, what the agent says it has cost, how full its context is, and when it was calling
+  its model, a tool or `work`. It goes up beside the session's transcript, to a run that asks for
+  it.
+
 ## 2.8.2
 
 - **Finished runs no longer fill your disk.** Durin kept the folder of every agent and every run it

@@ -98,7 +98,11 @@ folder, its session and its turns.
 7. **What it writes goes up, masked.** As a turn runs, what changed in the session's files goes up
    (`frames.up_files`): its transcript, its Git's reflogs and its jobs' outputs. Before a file
    leaves, every login token and key whose shape Durin knows is masked to its length
-   (`durin.session.mask`).
+   (`durin.session.mask`). To an end that takes it, `lab-telemetry.json` goes up beside them
+   (`durin.session.telemetry`): one small file, folded from what the transcripts gained since the
+   last time, of the tokens the agent has used, what it says its session cost, its context, and when
+   it was calling its model, a tool or `work`, so that a page shows a running session without its
+   transcripts. It holds no price of a model's.
 8. **It rests.** A turn that ends with nothing pending rests, and calls no model while it rests. A
    post, a note to the run, or a person's word wakes it on the same thread; a turn that failed
    rests until a person brings it back. When the run ends, so does the session.
@@ -286,7 +290,11 @@ and answers as it goes, every text masked as what leaves the computer is:
   `--sign-in` does, but each program that opens a link is one in a folder first on its PATH that
   opens nothing and says the link; what it prints is said a line at a time, a device's code beside
   the link it is entered at; and a way of its terminal's runs the harness's own command alone,
-  with pipes and no terminal, given the lines its person pastes (`sign_in_input`). One sign-in of
+  with pipes and no terminal, given the lines its person pastes (`sign_in_input`). The harness is
+  told that there is no browser here (`NO_BROWSER`), and may ask its client to have its person open
+  a link (ACP's `elicitation/create`), which is said the same way. Where one of its ways needs a
+  browser here and another takes a device's code in its place (`harnesses.unattended`), the page
+  offers the second alone, and the first, asked for, is signed in by it. One sign-in of
   each login runs at a time. A new named account requires `add: true` and a fresh folder. It
   becomes available after sign-in succeeds. Existing and retained logins keep their folders.
   The command says the same with no relay: `rosadelmar computer

@@ -233,6 +233,20 @@ def test_a_work_command_says_how_it_came_and_gives_its_job_none_of_that(monkeypa
     assert (request["command"], request["cores"], request["memory_bytes"]) == ("make", 2, 3 << 29)
 
 
+@pytest.mark.parametrize(("gpus", "said"), [(0, {}), (2, {"gpus": 2})])
+def test_a_job_names_graphics_cards_only_where_it_asks_for_some(monkeypatch, clone, gpus, said):
+    """From a script or a command alike, so that a session which knows of none is asked as ever."""
+    with session(monkeypatch, lambda call: [{"request_id": "w-1", "state": "pending"}]) as heard:
+        rmd.work("make", gpus=gpus, detach=True)
+        folder = os.environ["PATH"].split(":")[0]
+        words = ["work", "--gpus", str(gpus), "--detach", "--", "make"]
+        assert lab_cli.main(["lab_cli.py", folder, *words]) == 0
+        assert lab_cli.main(["lab_cli.py", folder, "work", "--detach", "--", "make"]) == 0
+    calls = [each for each in heard if isinstance(each, dict)]
+    asked = [{"gpus": call["gpus"]} if "gpus" in call else {} for call in calls]
+    assert asked == [said, said, {}]
+
+
 def test_a_work_commands_end_is_data_its_files_laid_before_it_is_said_read(
     monkeypatch, clone, tmp_path, capfd
 ):
@@ -413,6 +427,8 @@ def test_a_work_command_alone_among_other_calls_lays_its_pushes_as_they_come(
         (ASKS_WHY, {"why": " \t"}, "--why"),
         (WORK, {"cores": 0}, "whole number above 0"),
         (WORK, {"cores": 9}, "up to 8 cores, not 9"),
+        (WORK, {"gpus": -1}, "whole number, 0 or above, not -1"),
+        (WORK, {"gpus": 0.5}, "whole number, 0 or above, not 0.5"),
         (WORK, {"memory": "8Q"}, "'8Q'"),
         (WORK, {"with_paths": [""]}, "names no path"),
         (None, {}, "work is not enabled for this session"),

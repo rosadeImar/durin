@@ -1059,11 +1059,13 @@ def test_a_declared_login_joins_its_harnesses_facts_and_nests_cleanly_in_a_labs_
     assert (ours / "Library/Keychains").readlink() == theirs / "Library/Keychains"
 
 
-def test_initialize_advertises_terminal_auth_only_when_requested():
+def test_initialize_advertises_what_a_sign_in_takes_only_when_requested():
+    """A turn has no person to show a link to, so its agent is not told that it can ask for one."""
     turn = acp_client.initialize("1.0")
-    assert "auth" not in turn["clientCapabilities"]
+    assert not {"auth", "elicitation"} & turn["clientCapabilities"].keys()
     signing = acp_client.initialize("1.0", terminal_auth=True)
     assert signing["clientCapabilities"]["auth"] == {"terminal": True}
+    assert signing["clientCapabilities"]["elicitation"] == {"url": {}}
 
 
 def test_a_logins_copy_and_its_persons_file_each_take_the_others_newer(tmp_path, monkeypatch):

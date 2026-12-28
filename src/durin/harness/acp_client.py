@@ -60,7 +60,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import unquote
@@ -136,13 +136,15 @@ class _Refused(Exception):
 
 def initialize(version: str, *, terminal_auth: bool = False) -> dict[str, Any]:
     """What a client of ours says first: the protocol, with no file system and no terminal of its
-    own, and who it is; with ``terminal_auth``, that it can run a sign-in way of its terminal's."""
+    own, and who it is; with ``terminal_auth``, as a sign-in says it, that it can run a way of its
+    terminal's and show its person a link the agent asks them to open (``on_elicitation``)."""
     capabilities: dict[str, Any] = {
         "fs": {"readTextFile": False, "writeTextFile": False},
         "terminal": False,
     }
     if terminal_auth:
         capabilities["auth"] = {"terminal": True}
+        capabilities["elicitation"] = {"url": {}}
     return {
         "protocolVersion": PROTOCOL,
         "clientCapabilities": capabilities,
@@ -481,7 +483,8 @@ class _Fence:
 class _Connection:
     """An agent's JSON-RPC on its stdin and stdout, each message one line of the session's record,
     held until the record's path is known (``named``), and a replay of its history left out; every
-    permission the agent asks answered according to ``refusing`` and ``fence``."""
+    permission the agent asks answered according to ``refusing`` and ``fence``, and what it asks of
+    its person (``elicitation/create``) as ``on_elicitation`` answers it."""
 
     def __init__(
         self,
@@ -489,11 +492,13 @@ class _Connection:
         refusing: bool = False,
         quiet: bool = False,
         fence: _Fence | None = None,
+        on_elicitation: Callable[[Mapping[str, Any]], Mapping[str, Any] | None] | None = None,
     ):
         self.process = process
         self.refusing = refusing
         self.quiet = quiet
         self.fence = fence
+        self.on_elicitation = on_elicitation
         self._calls: dict[str, dict[str, Any]] = {}
         # The update with which the agent says its turn failed, watched for once the message is
         # sent (``watch``), and whether it has said it since.
@@ -653,7 +658,8 @@ class _Connection:
         """An agent's request of the client: under ``refusing`` or when ``fence`` denies the
         tool call's target path(s), refused (once where offered, else always, else cancelled);
         otherwise granted (preferring ``allow_once`` when ``fence`` is active so every later call
-        is checked too); any other request refused, since the client offered no other."""
+        is checked too). What it asks of its person has ``on_elicitation``'s answer, where that
+        takes it. Any other request is refused, since the client offered no other."""
         if request["method"] == "session/request_permission":
             params = request.get("params") or {}
             options = params.get("options") or []
@@ -687,6 +693,11 @@ class _Connection:
             )
             self.send({"id": request["id"], "result": {"outcome": outcome}})
             return
+        if request["method"] == "elicitation/create" and self.on_elicitation is not None:
+            answer = self.on_elicitation(request.get("params") or {})
+            if answer is not None:
+                self.send({"id": request["id"], "result": dict(answer)})
+                return
         self.send(
             {
                 "id": request["id"],

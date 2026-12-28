@@ -47,16 +47,16 @@ across its runs. The frames a session's two ends say to each other are the same 
 
 A computer says what setups it offers beside its presence (``durin.computer.setups.word``), one
 message, ``{"setups": [ROW, ...], "unready": {NAME: WHY}, "room": BOOL, "wire": [OLDEST, NEWEST],
-"size": {"cores": N, "memory_bytes": N}}``: the rows it offers, of those each it cannot run a lab
-on now with why, whether it holds its labs in a room of ours, the wires whose labs its host serves
-(``LABS`` to ``WIRE``), and, a person's, its logical CPUs and memory. A host that can run
-grading rooms adds ``"grader": true`` independently of the wire its labs speak. A person's adds
-``"unsandboxed": {NAME: WHY}``, of the rows it offers each whose agents' commands do not run in a
-sandbox of their own, with why: empty where all do. It says
-it as each connection opens and again as it changes (``say``): on wire 1 on each run's connection,
-and on wire 2 once, up its one connection. The relay keeps its newest word while the computer holds
-a run and tells our end each of its keys beside where the computer stands, by its person, which our
-end reads in ``offered``, ``unready``, ``unsandboxed``, ``room``, ``wire``, ``grader`` and ``size``.
+"size": {"cores": N, "memory_bytes": N, "gpus": N}}``: the rows it offers, of those each it cannot
+run a lab on now with why, whether it holds its labs in a room of ours, the wires whose labs its
+host serves (``LABS`` to ``WIRE``), and, a person's, its logical CPUs, memory and graphics cards. A
+host that can run grading rooms adds ``"grader": true`` independently of the wire its labs speak. A
+person's adds ``"unsandboxed": {NAME: WHY}``, of the rows it offers each whose agents' commands do
+not run in a sandbox of their own, with why: empty where all do. It says it as each connection opens
+and again as it changes (``say``): on wire 1 on each run's connection, and on wire 2 once, up its
+one connection. The relay keeps its newest word while the computer holds a run and tells our end
+each of its keys beside where the computer stands, by its person, which our end reads in
+``offered``, ``unready``, ``unsandboxed``, ``room``, ``wire``, ``grader`` and ``size``.
 There is no entry for a key that its host did not send or its relay did not pass along.
 
 A frame sent that waits for the relay's receipt longer than ``RECEIPT_SECONDS``, with neither a

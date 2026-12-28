@@ -58,7 +58,15 @@ import time
 import tomllib
 import urllib.request
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Container,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -681,6 +689,8 @@ def _opening(
             # A temporary folder and a home of its own, as a lab has (``session_program.shell``).
             **_temporaries(held, folder),
             "HOME": str(own_home),
+            # Told as a sign-in in this terminal is, so that it lists the ways that work there.
+            **_browserless(),
             **_environment(harness, held, account, session=folder, **settings),
             **_own(harness, own, account),
         }
@@ -1135,9 +1145,15 @@ def sign_in(word: str, way: str, name: str | None = None, *, fence: Fenced | Non
 def _signing(harness: Harness, on: logins.Account | None) -> dict[str, str]:
     """The environment ``harness`` signs in with on the account ``on``, or its person's login: its
     PATH and its variables, the account's folder its home, and the folder its own variable names
-    its person's own (or the account's), whose entries its agents' own folders link."""
+    its person's own (or the account's), whose entries its agents' own folders link; and whether
+    there is no browser here (``_browserless``)."""
     held = harness.facts
-    environment = {**os.environ, "PATH": _path(harness), **_environment(harness, held, on)}
+    environment = {
+        **os.environ,
+        **_browserless(),
+        "PATH": _path(harness),
+        **_environment(harness, held, on),
+    }
     if on is not None:
         environment["HOME"] = str(on.folder)
     if held is not None and held.own is not None:
@@ -1152,10 +1168,10 @@ def _signing_in(
     harness: Harness, way: str, on: logins.Account | None, fence: Fenced | None = None
 ) -> None:
     """``harness`` signed in by ``way`` on the account ``on``, or its person's login: what it
-    prints on its stderr (a link to open, where no browser opens) shown as it comes, and on WSL a
-    link it opens opened in Windows' browser (``_opener``). On an account, run within ``fence``
-    where given so that it writes that login into the account's folder alone, each link it opens
-    opened outside it (``_browsing``)."""
+    prints on its stderr (a link to open, where no browser opens) shown as it comes, with each link
+    it asks them to open (``_elicited``), and on WSL a link it opens opened in Windows' browser
+    (``_opener``). On an account, run within ``fence`` where given so that it writes that login into
+    the account's folder alone, each link it opens opened outside it (``_browsing``)."""
     word = harness.word
     environment = _signing(harness, on)
     with (
@@ -1177,7 +1193,10 @@ def _signing_in(
             stdout=subprocess.PIPE,
             env=environment,
         )
-        connection = acp_client._Connection(process)
+        connection = acp_client._Connection(
+            process,
+            on_elicitation=_elicited(lambda link, message: print(message, link, flush=True)),
+        )
         try:
             said = connection.call(
                 "initialize", acp_client.initialize(__version__, terminal_auth=True)
@@ -1230,16 +1249,27 @@ def _browsing(folder: Path, environment: dict[str, str]) -> Iterator[dict[str, s
 KERNEL = Path("/proc/version")
 
 
+def _wsl() -> bool:
+    try:
+        return "microsoft" in KERNEL.read_text(encoding="utf-8").casefold()
+    except OSError:
+        return False
+
+
+def _browserless() -> dict[str, str]:
+    """The variable that tells a harness no browser on this computer can return to it, on a Linux
+    one with no display and no ``BROWSER`` of its person's: else none. WSL's links open in Windows'
+    browser (``_opener``), which reaches it."""
+    named = any(os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER"))
+    return {} if sys.platform != "linux" or named or _wsl() else {"NO_BROWSER": "1"}
+
+
 def _opener(folder: Path, path: str) -> bool:
     """On WSL, where nothing on ``path`` opens a link (``xdg-open``), one laid in ``folder`` that
     opens it in Windows' browser: by ``wslview`` where it is, else by PowerShell, which is given
     the link in a variable (``WSLENV`` passes it on) and never reads it as words of its own;
     whether it laid one."""
-    try:
-        wsl = "microsoft" in KERNEL.read_text(encoding="utf-8").casefold()
-    except OSError:
-        wsl = False
-    if not wsl or shutil.which("xdg-open", path=path) is not None:
+    if not _wsl() or shutil.which("xdg-open", path=path) is not None:
         return False
     if shutil.which("wslview", path=path) is not None:
         opens = 'exec wslview "$1"'
@@ -1279,6 +1309,31 @@ _ESCAPES = re.compile(
 )
 
 
+def unattended(way: str, offered: Container[str]) -> str:
+    """Which of the ways ``offered`` signs in as ``way`` does with no person at this computer's
+    screen: the one an adapter names after it that takes a device's code (Codex's ``chat-gpt`` and
+    ``chat-gpt-device-code``) in place of a page that returns to a browser here, else itself."""
+    coded = f"{way}-device-code"
+    return coded if coded in offered else way
+
+
+def _elicited(
+    shown: Callable[[str, str], object],
+) -> Callable[[Mapping[str, Any]], dict[str, str] | None]:
+    """The answer to what a harness asks of its person as it signs in (ACP's ``elicitation/create``,
+    ``acp_client._Connection``): a web link to open is ``shown`` with what the harness says of it,
+    and accepted, so that it waits for them to have opened it; anything else is not taken."""
+
+    def answer(params: Mapping[str, Any]) -> dict[str, str] | None:
+        url = params.get("url")
+        if not isinstance(url, str) or not _LINK.fullmatch(url):
+            return None
+        shown(url, str(params.get("message") or ""))
+        return {"action": "accept"}
+
+    return answer
+
+
 def _code(line: str) -> str | None:
     """The device's code ``line`` says, its links aside, or None."""
     text = _LINK.sub(" ", line)
@@ -1293,8 +1348,8 @@ class _Headless:
     """What a headless sign-in says, one event at a time from any of its threads: each line its
     harness prints, its terminal's escapes out and every token of a shape Durin knows masked
     (``durin.session.mask``), as ``output``, or, begun and left unended a while, as a ``prompt``;
-    each link it opens (``open_url``); and each device's code it prints beside the link it is
-    entered at (``device_code``), once each."""
+    each link it opens or asks its person to open (``open_url``); and each device's code it says
+    beside the link it is entered at (``device_code``), once each."""
 
     def __init__(self, emit: Callable[[dict[str, Any]], None]) -> None:
         self._emit = emit
@@ -1346,6 +1401,15 @@ class _Headless:
                 self("open_url", url=link)
                 self._link(link)
 
+    def asked(self, link: str, message: str) -> None:
+        """A link its harness asks its person to open, with the device's code its ``message`` says
+        is entered there, or alone where it says none."""
+        with self._lock:
+            if (code := _code(message)) is None:
+                self.opened(link)
+            else:
+                self._device(link, code)
+
     def _line(self, line: str, prompt: bool = False) -> None:
         text = _ESCAPES.sub("", line).rstrip()[:LINE_MOST]
         if not text.strip():
@@ -1366,10 +1430,12 @@ class _Headless:
         if self._code is None or not self._links:
             return
         found = [link for link in self._links if _DEVICE.search(link)] or self._links
-        pair = (found[-1], self._code)
-        if pair not in self._paired:
-            self._paired.add(pair)
-            self("device_code", url=pair[0], code=pair[1])
+        self._device(found[-1], self._code)
+
+    def _device(self, link: str, code: str) -> None:
+        if (link, code) not in self._paired:
+            self._paired.add((link, code))
+            self("device_code", url=link, code=code)
 
 
 def _unshaped(text: str) -> str:
@@ -1395,14 +1461,17 @@ def sign_in_headless(
     this computer's screen: each event said by ``emit``, a dict, as it comes. A link it opens is
     opened nowhere but said (``open_url``), each program it opens one with (``OPENERS``, and
     ``BROWSER``) laid in a folder first on its PATH; what it prints is said a line at a time
-    (``output``), a line it leaves waiting as a ``prompt``, and a device's code it prints with the
-    link it is entered at (``device_code``). A way of ACP's (``authenticate``) is asked of it; a
-    way of its terminal's runs its own command with the arguments its way names, and no other, its
-    stdin, stdout and stderr pipes and no terminal, each line ``read_input`` gives (what its person
-    pastes, None at its end) written to its stdin. Signed in, it says ``signed_in``; refused, as by
-    a harness not added here or a way it does not offer, failed, ``cancel`` set or not signed in
-    within ``timeout`` seconds, ``error`` with why, its own login's folder gone again where this
-    made it. Only an explicit ``adding`` creates a named account, registered after success.
+    (``output``), a line it leaves waiting as a ``prompt``, and a device's code it prints, or says
+    as it asks its person to open a link (``_elicited``), with the link it is entered at
+    (``device_code``). ``NO_BROWSER`` tells it that no browser here can return to it, so that it
+    offers a device's code in place of a page that would. A way of ACP's (``authenticate``) is
+    asked of it; a way of its terminal's runs its own command with the arguments its way names, and
+    no other, its stdin, stdout and stderr pipes and no terminal, each line ``read_input`` gives
+    (what its person pastes, None at its end) written to its stdin. Signed in, it says
+    ``signed_in``; refused, as by a harness not added here or a way it does not offer, failed,
+    ``cancel`` set or not signed in within ``timeout`` seconds, ``error`` with why, its own login's
+    folder gone again where this made it. Only an explicit ``adding`` creates a named account,
+    registered after success.
     Every text and why it says is masked as what leaves the computer is."""
     said = _Headless(emit)
     harness = named_by(word)
@@ -1434,20 +1503,24 @@ def _headless(
     cancel: threading.Event | None,
     fence: Fenced | None = None,
 ) -> None:
-    """``harness`` signed in by ``way`` on ``on`` with no screen (``sign_in_headless``); refused
-    with why where it is not."""
+    """``harness`` signed in by ``way``, or by its device's code where it offers that alone
+    (``unattended``), on ``on`` with no screen (``sign_in_headless``); refused with why where it is
+    not."""
     word, environment = harness.word, _signing(harness, on)
     with temporary("durin-sign-in-") as opening:
         folder = Path(opening)
         environment.update(_temporaries(harness.facts, folder))
         environment["PATH"] = f"{folder}{os.pathsep}{environment['PATH']}"
         environment["BROWSER"] = str(_openers(folder))
+        environment["NO_BROWSER"] = "1"
         bounded = None if on is None or fence is None else fence(harness, (folder,), account=on)
         looked = _Looked(folder / "opened", said.opened)
         process, printer = _printing(
             isolation.fenced(harness.start, bounded), environment, said, acp=True
         )
-        connection = acp_client._Connection(process, quiet=True)
+        connection = acp_client._Connection(
+            process, quiet=True, on_elicitation=_elicited(said.asked)
+        )
         answered: queue.SimpleQueue[Any] = queue.SimpleQueue()
 
         def asked() -> None:
@@ -1456,13 +1529,14 @@ def _headless(
                     "initialize", acp_client.initialize(__version__, terminal_auth=True)
                 )
                 ways = {each["id"]: each for each in started.get("authMethods") or ()}
-                if way not in ways:
+                taken = way if way in ways else unattended(way, ways)
+                if taken not in ways:
                     named = ", ".join(ways) or "its own command alone"
                     answered.put(Refused(f"{word} signs in by {named}"))
-                elif ways[way].get("type") == "terminal":
-                    answered.put(ways[way])
+                elif ways[taken].get("type") == "terminal":
+                    answered.put(ways[taken])
                 else:
-                    connection.call("authenticate", {"methodId": way})
+                    connection.call("authenticate", {"methodId": taken})
                     answered.put(None)
             except acp_client._Refused as refused:
                 answered.put(Refused(f"{word} is not signed in: {refused}"))

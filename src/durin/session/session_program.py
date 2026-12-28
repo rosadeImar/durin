@@ -1408,6 +1408,10 @@ def words(event: Mapping[str, Any]) -> str:
     return ""
 
 
+class Replaced(ValueError):
+    """A file an ``EventCursor`` was reading is another now, or gone: its reader starts again."""
+
+
 class EventCursor:
     """Read complete append prefixes through one decoder (``decode``, the program's own unless a
     reader names another); no transcript cache."""
@@ -1420,7 +1424,7 @@ class EventCursor:
 
     def events(self, artifacts, *, active, coverage=None):
         if set(self.sources) - {name for name, _ in artifacts}:
-            raise ValueError("native evidence source disappeared; rebuild selection")
+            raise Replaced("native evidence source disappeared; rebuild selection")
         for name, path in artifacts:
             try:
                 stat = path.stat()
@@ -1445,7 +1449,7 @@ class EventCursor:
                     or (stat.st_size == previous["size"] and stat.st_mtime_ns != previous["mtime"])
                     or (path.suffix == ".zst" and stat.st_size != previous["size"])
                 ):
-                    raise ValueError("native evidence source replaced or shrank; rebuild selection")
+                    raise Replaced("native evidence source replaced or shrank; rebuild selection")
                 if stat.st_size == previous["size"] and stat.st_mtime_ns == previous["mtime"]:
                     if coverage is not None:
                         coverage[name] = self._coverage(previous)
@@ -1486,6 +1490,13 @@ class EventCursor:
             if coverage is not None:
                 coverage[name] = self._coverage(source)
 
+    @property
+    def begun(self) -> str | None:
+        """When the first call began of those a decoder has read the start of and gives only once
+        they end, as an ACP record's does; None where it holds none."""
+        held = (source["state"].get("begun") for source in self.sources.values())
+        return min((at for at in held if at), default=None)
+
     @staticmethod
     def _coverage(source):
         return {
@@ -1511,6 +1522,7 @@ __all__ = [
     "ROOMS",
     "ROOM_SECONDS",
     "Record",
+    "Replaced",
     "SENT",
     "Session",
     "common_events",
