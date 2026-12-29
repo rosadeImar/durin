@@ -12,15 +12,16 @@ serves the version before. One whose serving lists no runs within ``TRIAL_SECOND
 passing ends so too.
 
 A version laid here, newer than this durin and not set aside, waits to be tried (``waiting``),
-whoever laid it: the host itself, at its start, every ``SECONDS`` and as the relay refuses it as
-outdated, or its person's ``durin update`` (``durin.computer.cli``). The host begins its trial only
-while no session it holds is mid-turn, and once one waits it starts no new turn for
-``HOLD_SECONDS``, so that a busy computer's turns end and it updates; where a lab is still mid-turn
-then, it starts them again and tries the version at the next moment none is, the run's end at the
-latest (``durin.computer.host``). A host refused as outdated holds none and begins it at once, as
-``durin update --now`` does. Only a durin the releases' launcher started updates by
-itself (``releases``), so that a durin run from a checkout never lays one it would not serve;
-and its person can turn that off (``durin update off``: a file beside the key, ``OFF``).
+whoever laid it: the host itself, at its start, every ``SECONDS``, as its person asks from the
+website and as the relay refuses it as outdated, or its person's ``durin update``
+(``durin.computer.cli``). The host begins its trial only while no session it holds is mid-turn, and
+once one waits it starts no new turn for ``HOLD_SECONDS``, so that a busy computer's turns end and
+it updates; where a lab is still mid-turn then, it starts them again and tries the version at the
+next moment none is, the run's end at the latest (``durin.computer.host``). A host refused as
+outdated holds none and begins it at once, as ``durin update --now`` does. Only a durin the
+releases' launcher started updates by itself (``releases``), so that a durin run from a checkout
+never lays one it would not serve; and its person can turn that off (``durin update off``: a file
+beside the key, ``OFF``).
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ def offered(
 ) -> tuple[dict[str, Any] | None, str]:
     """The release the relay at ``url`` names to the key ``token`` that this computer takes, and
     its words; else None, and why not. One tried here and set aside is taken ``again`` alone, as its
-    person asks by hand."""
+    person asks, by hand or from the website."""
     if release.PLATFORM is None:
         return None, "no release of rosadelmar is built for this computer's platform"
     entry = relay.release(url, token, release.PLATFORM)

@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from durin import __version__
 from durin import _json as json
 from durin.computer import doctor, host
+from durin.harness import harnesses
 from durin.rosadelmar import relay, release, site, update
 from durin.rosadelmar.relay import Unpaired
 
@@ -270,6 +271,99 @@ def test_a_host_puts_a_newer_release_on_trial_only_once_no_session_is_mid_turn(
     # as any person's does.
     update.turn(key, True)
     assert host._updating(SimpleNamespace(**{**vars(arguments), "home": None})) == root
+
+
+@pytest.mark.parametrize("updates", [True, False], ids=["updates on", "updates off"])
+def test_a_person_who_asks_from_the_website_has_everything_looked_at_now(
+    tmp_path, monkeypatch, updates
+):
+    """Asked on its one connection to look again (``recheck``), a computer starts its harnesses
+    again, reads their plans' limits and takes the release the relay names, one set aside here too,
+    well before its next look at each. Asked over and over, it lays one release, once; and with its
+    updates off it asks for none."""
+    from websockets.asyncio.server import serve
+
+    root = tmp_path / "share/durin"
+    (root / release.ASIDE).mkdir(parents=True)
+    (root / release.ASIDE / NEWER).touch()
+    monkeypatch.setenv(release.RELEASES, str(root))
+    monkeypatch.setattr(host.awake, "Awake", _Awake)
+    mine = harnesses.Harness("mine", "mine", None, None, ("/x",), "")
+    monkeypatch.setattr(harnesses, "added", lambda: [mine])
+    monkeypatch.setattr(host, "_unsandboxed", lambda rows: {})
+    checked, read, asked, laid = [], [], [], []
+    started, downloaded = threading.Event(), threading.Event()
+
+    def check(harness, account):
+        checked.append(harness.word)
+        # Asked for, it takes a while, which holds nothing else up.
+        assert len(checked) == 1 or started.wait(10)
+        return harnesses.Checked(None, "mine")
+
+    def offered(url, token, root, again=False):
+        asked.append(again)
+        return ({"version": NEWER} if again else None), f"rosadelmar {NEWER}"
+
+    def lay(entry, root):
+        assert downloaded.wait(10)
+        laid.append(entry["version"])
+        (root / entry["version"]).mkdir()
+
+    monkeypatch.setattr(host.sandbox, "checked", check)
+    monkeypatch.setattr(host, "_quotas", lambda rows: read.append(rows) or {})
+    monkeypatch.setattr(update, "offered", offered)
+    monkeypatch.setattr(update, "lay", lay)
+    monkeypatch.setattr(doctor, "check", lambda key, service: _report(None))
+    arguments = _arguments(tmp_path)
+    arguments.wire = 2
+    update.turn(arguments.token_file, updates)
+    listed = {"computer": {"name": "c"}, "login": "l", "runs": [], "ended": []}
+
+    async def until(found):
+        while not found():
+            await asyncio.sleep(0.01)
+
+    async def scripted():
+        sockets = asyncio.Queue()
+
+        async def relaying(socket):
+            await socket.send(json.dumps(listed))
+            sockets.put_nowait(socket)
+            await socket.wait_closed()
+
+        async with serve(relaying, "127.0.0.1", 0) as server:
+            arguments.relay = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            serving = asyncio.ensure_future(host._serving(arguments))
+            socket = await sockets.get()
+            # What it looks at by itself as it starts, and then not again for minutes or hours.
+            await until(lambda: checked and read and (asked or not updates))
+            await asyncio.sleep(0.2)
+            before = len(checked), len(read)
+            for _ in range(3):
+                await socket.send(json.dumps({"recheck": {}}))
+            await until(lambda: len(checked) > before[0] and len(read) > before[1])
+            await until(lambda: len(asked) > 1 or not updates)
+            started.set()
+            if updates:
+                await socket.send(json.dumps({"recheck": {}}))
+                # What another download would take to begin beside the one under way.
+                await asyncio.sleep(0.2)
+                downloaded.set()
+                with pytest.raises(host._Updating):
+                    await serving
+            else:
+                serving.cancel()
+                await asyncio.wait({serving})
+
+    async def soon():
+        # Sooner than its loop looks by itself.
+        async with asyncio.timeout(host.LIST_SECONDS / 2):
+            await scripted()
+
+    asyncio.run(soon())
+    assert asked == ([False, True] if updates else [])
+    assert laid == ([NEWER] if updates else [])
+    assert release.trial(root) == ((NEWER, len(doctor.CHECKS)) if updates else None)
 
 
 def test_a_host_whose_files_changed_starts_no_turn_and_ends_once_none_is_under_way(

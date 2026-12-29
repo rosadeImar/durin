@@ -308,6 +308,10 @@ and answers as it goes, every text masked as what leaves the computer is:
   tools as they come and its session and usage at its end, goes on on another account as one's
   plan's limit is met, and stops as it is cancelled (`thread_cancel`). One turn of each thread
   runs at a time.
+- **All it looks at by itself, now** (`recheck`): each harness started again, its plan's limits
+  read, and a newer release asked for, one set aside here too, as `rosadelmar update` does. What it
+  finds goes up in the computer's word. A release is still laid only where a key Durin carries
+  signed it and its person has not turned updates off, and tried only once no agent is mid-turn.
 
 ## A host can be given a wall
 
