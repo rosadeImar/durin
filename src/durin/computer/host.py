@@ -108,8 +108,9 @@ so that a computer whose updates are off, or whose one update failed, serves aga
 comes down or the update can be taken, with no person's hand.
 Started by the releases' launcher (``durin.rosadelmar.release``), it updates itself
 (``durin.rosadelmar.update``): at its start, every ``durin.rosadelmar.update.SECONDS``, as a run
-opens a session at a newer wire than its own (``_spoken``), and before it ends outdated, it lays
-the newer release the relay names to its key that a key durin carries signed.
+opens a session at a newer wire than its own (``_spoken``), as its person asks from the website
+(``recheck``, which takes again one set aside here), and before it ends outdated, it lays the newer
+release the relay names to its key that a key durin carries signed.
 Once a newer one waits among its releases (``durin.rosadelmar.update.waiting``), laid so or by its
 person's ``durin update``, it starts no new turn for ``durin.rosadelmar.update.HOLD_SECONDS``: a
 lab's wake, and a session's first open, it leaves at the relay unreceipted, which brings it again to
@@ -2461,7 +2462,11 @@ class _Control:
       under ``root``, on the row of its harness no plan's limit holds and gone on on another as
       one's does (``limits``), within the sandbox its harness's agents run in here
       (``durin.computer.sandbox``), stopped as it is cancelled (``thread_cancel``), each event said
-      as ``{"thread_event": {"thread", "turn", "event", ...}}``.
+      as ``{"thread_event": {"thread", "turn", "event", ...}}``;
+    - all it looks at by itself looked at now (``recheck``): its rows started again (``relist``),
+      their plans' limits read (``limits``) and a newer release asked for (``_Standing.recheck``).
+      Asked again while one of these is under way, that one goes once more after it, however often
+      it was asked.
 
     A message it cannot act on, one whose session, thread or turn is no text, is passed over."""
 
@@ -2471,8 +2476,10 @@ class _Control:
         root: Path,
         limits: _Limits | None = None,
         relist: asyncio.Event | None = None,
+        recheck: asyncio.Event | None = None,
     ) -> None:
         self.computer, self.root, self.limits, self.relist = computer, root, limits, relist
+        self.recheck = recheck
         # What runs, by its sign-in's session, and by its turn's thread.
         self._trying = asyncio.Semaphore(4)
         self.signing: dict[str, _Asked] = {}
@@ -2502,6 +2509,7 @@ class _Control:
                 "sign_in_cancel": self._sign_in_cancel,
                 "thread_turn": self._thread_turn,
                 "thread_cancel": self._thread_cancel,
+                "recheck": self._recheck,
             }[key](asked)
         except Exception:  # noqa: BLE001 - a message it cannot read ends nothing of the connection
             print(f"durin: {key} could not be read", file=sys.stderr, flush=True)
@@ -2739,6 +2747,14 @@ class _Control:
         if running is not None and running.of == (asked.get("thread"), asked.get("turn")):
             running.stop()
 
+    def _recheck(self, _: Mapping[str, Any]) -> None:
+        asked = (self.relist, None if self.limits is None else self.limits.asked, self.recheck)
+        for each in asked:
+            if each is not None:
+                each.set()
+        # The host's loop, which asks for the release, waits on this (``_woken``).
+        self.computer.changed.set()
+
 
 class _Standing:
     """How this computer stands, kept whole in its root's ``SERVING`` for its person to
@@ -2772,6 +2788,8 @@ class _Standing:
         # Set by a session whose run speaks a newer wire than this durin, which asks for a newer
         # release at once.
         self.newer = asyncio.Event()
+        # Set as its person asks for a newer release now, one set aside here too (``_Control``).
+        self.recheck = asyncio.Event()
         self.awake = awake.Awake()
         self.resources: dict[str, Any] | None = None
         # What it is asked beside its runs, on the relay's second wire (``_Control``).
@@ -3039,10 +3057,13 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
     standing = _Standing(arguments.root / SERVING)
     standing.limits = arguments.limits = _Limits()
     computer = None if arguments.wire < 2 else Computer(arguments.relay, token)
-    # Set as a harness is signed in from afar, so that its rows are started again at once.
+    # Set as a harness is signed in from afar, or its person asks, so that its rows are started
+    # again at once.
     arguments.relist = asyncio.Event()
     if computer is not None:
-        standing.control = _Control(computer, arguments.root, arguments.limits, arguments.relist)
+        standing.control = _Control(
+            computer, arguments.root, arguments.limits, arguments.relist, standing.recheck
+        )
         computer.control = standing.control.take
     connection = None if computer is None else asyncio.ensure_future(computer.run())
     served: dict[str, asyncio.Task[None]] = {}
@@ -3191,6 +3212,9 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
             releases = _updating(arguments)
             # The newer version laid here, by this host or its person's `durin update`.
             ready = None if releases is None else update.waiting(releases)
+            if releases is None or ready is not None:
+                # Its person turned its updates off, or what they ask for waits here already.
+                standing.recheck.clear()
             if releases is not None:
                 if laying is not None and laying.done():
                     laying = None
@@ -3198,11 +3222,16 @@ async def _serving(arguments: argparse.Namespace, trying: Path | None = None) ->
                     # A run speaks a newer wire: its lab rests until this computer updates.
                     standing.newer.clear()
                     asked = time.monotonic()
-                if ready is None and laying is None and time.monotonic() >= asked:
+                again = standing.recheck.is_set()
+                if ready is None and laying is None and (again or time.monotonic() >= asked):
+                    standing.recheck.clear()
                     asked = time.monotonic() + update.SECONDS
                     laying = asyncio.ensure_future(
-                        isolation.run_unpooled(_ready, arguments, token, releases)
+                        isolation.run_unpooled(_ready, arguments, token, releases, again)
                     )
+                    if computer is not None:
+                        # What it laid, or was asked meanwhile, waits for no next list.
+                        laying.add_done_callback(lambda _: computer.changed.set())
                 if ready is not None and ready != lapsed and not standing.holding.is_set():
                     print(
                         f"durin {ready} waits: no new turn starts here until it is tried, "
@@ -3460,8 +3489,9 @@ async def _woken(
     standing: _Standing, computer: Computer | None, connection: asyncio.Future[None] | None
 ) -> None:
     """``LIST_SECONDS`` on, or sooner: once the relay refuses the key on a run's connection, or, on
-    the second wire, once local discovery finishes, the connection brings a list or the relay
-    refuses the key (``Unpaired``), raised here."""
+    the second wire, once local discovery or the asking for a newer release finishes, its person
+    asks it to look again (``_Control``), the connection brings a list or the relay refuses the key
+    (``Unpaired``), raised here."""
     if computer is None or connection is None:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(standing.unpaired.wait(), LIST_SECONDS)
@@ -3544,11 +3574,14 @@ def _ready(
     arguments: argparse.Namespace, token: str, root: Path, again: bool = False
 ) -> str | None:
     """The version of the newer release this computer takes, laid under ``root``, else None; each
-    said. One set aside is taken ``again`` alone (``durin.rosadelmar.update.offered``)."""
+    said. One set aside is taken ``again`` alone (``durin.rosadelmar.update.offered``), and is so no
+    more once laid, so that it waits to be tried (``durin.rosadelmar.update.waiting``)."""
     try:
         entry, said = update.offered(arguments.relay, token, root, again=again)
         if entry is not None:
             update.lay(entry, root)
+            if again:
+                (root / release.ASIDE / entry["version"]).unlink(missing_ok=True)
     except Exception as error:  # noqa: BLE001 - an update that fails leaves the host serving
         print(
             f"durin: no update now: {type(error).__name__}: {error}",

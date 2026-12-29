@@ -42,6 +42,9 @@ login = [
     "~/Library/Keychains/",
     "~/.gemini/antigravity-unified-session",
 ]
+# On Linux with no display, what has it keep its token in the file above: else it asks for the desktop's keyring, over D-Bus,
+# which is not there, and neither signs in nor starts. Not on a Mac, whose token is the Keychain's, nor on a Linux desktop.
+displayless = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }
 
 # It starts each command by the `bash` it finds on its PATH, on a Mac `zsh`, each hook by `sh`, and `git` to see how a checkout stands
 # (1.6.3, 23 December 2026: `durin.harness.programs`). Its own file tools refuse its login's folder, by any path. It has no

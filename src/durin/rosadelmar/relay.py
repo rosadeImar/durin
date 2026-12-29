@@ -81,6 +81,10 @@ asks for one ``{"try_event": {"session": S, "model": M, "effort": E, "why": W}}`
 pair (E null for the agent's own effort, W null where it can run), then
 ``{"try_event": {"session": S, "event": "done"}}``.
 
+To look again now, ``{"recheck": {}}`` has it start each harness, read its plans' limits and ask for
+a newer release at once, in place of at its next time for each. It is answered by no event: what
+changed is in the computer's next word.
+
 A computer beats on its one connection (``BEAT``), as it opens and every ``BEAT_SECONDS`` after:
 a computer asleep closes nothing, so the relay learns it went by its silence alone, and takes one
 that has beaten and then misses three beats as gone, telling each run it held that it is away and
@@ -180,7 +184,15 @@ RECEIPT_SECONDS = 20.0
 # What a computer is asked on its one connection that is no run's, each the one key of its message,
 # which its host acts on (``Computer.control``), and the most of what its host says of them that it
 # keeps while its connection is down (``Computer.tell``).
-CONTROL = ("try", "sign_in", "sign_in_input", "sign_in_cancel", "thread_turn", "thread_cancel")
+CONTROL = (
+    "try",
+    "sign_in",
+    "sign_in_input",
+    "sign_in_cancel",
+    "thread_turn",
+    "thread_cancel",
+    "recheck",
+)
 TOLD = 4096
 # The kernel's count of what a socket holds unsent or unacknowledged, by its system's name for it:
 # Linux's TIOCOUTQ (SIOCOUTQ) and a Mac's SO_NWRITE.

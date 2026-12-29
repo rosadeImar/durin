@@ -52,7 +52,7 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
     says; and reads every example the relay says down it, the list of its runs, a run held and one
     refused, a pong, a frame and a receipt, passing none over. Asked what is no run's, a sign-in
     and a thread's turn and a seat to try on a harness it does not have, its host answers
-    each as its newest example says (``host._Control``)."""
+    each as its newest example says (``host._Control``); asked to look again, it answers nothing."""
     size = {"cores": 8, "memory_bytes": 17179869184, "gpus": 1}
     monkeypatch.setattr(setups, "size", lambda: size)
     monkeypatch.setattr(setups.isolation, "can_grade", lambda: True)
@@ -135,6 +135,7 @@ def test_a_computers_one_connection_says_its_examples_and_reads_the_relays(monke
                 "signincancel",
                 "threadturn",
                 "threadcancel",
+                "recheck",
             ):
                 for each in down[kind]:
                     await socket.send(_text(each))

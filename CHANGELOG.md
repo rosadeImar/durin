@@ -3,6 +3,19 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.8.4
+
+- **"Update & re-check" on the website is acted on at once.** Your computer starts each agent you
+  added again to see that it is signed in, reads your plans' limits, and asks for a newer release.
+  Before, a change could take 10 minutes to be seen, a plan's limits 15, and a release 6 hours. A
+  release your computer tried before and set aside is tried again, as `rosadelmar update` does.
+  Nothing else about updates changes: one is laid only where we signed it, tried only once no agent
+  is mid-turn, and not at all with `rosadelmar update off`.
+- **Antigravity signs in and starts on Linux with no display.** It looked for the desktop's keyring,
+  which a server does not have. There Durin now has it keep its login in its own file
+  (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, unless you set that yourself). On a Mac and on a Linux
+  desktop it keeps its login where it did.
+
 ## 2.8.3
 
 - **Sign in to ChatGPT with a code, from any browser.** Signing Codex in from the website, or with

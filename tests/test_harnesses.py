@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from support import scripted_harness
@@ -966,6 +967,47 @@ def test_antigravity_on_a_runs_machine_calls_google_in_its_own_folder(tmp_path, 
     }
     hooks = json.loads((folder / "config/hooks.json").read_text())
     assert hooks["offline"]["PreToolUse"][0]["matcher"] == "search_web"
+
+
+@pytest.mark.parametrize(
+    ("platform", "variables", "kept"),
+    [
+        ("linux", {}, "1"),
+        ("linux", {"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "0"}, "0"),
+        ("linux", {"DISPLAY": ":0"}, None),
+        ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, None),
+        ("darwin", {}, None),
+    ],
+)
+def test_antigravity_keeps_its_token_in_a_file_on_linux_with_no_display(
+    tmp_path, monkeypatch, platform, variables, kept
+):
+    """There is no desktop keyring for it to ask there, so that it neither signed in nor started: an
+    agent's start, a sign-in and a run's machine each tell it so, unless its person says otherwise.
+    A Mac's Keychain and a Linux desktop's keyring stay as they were, as does every other
+    harness."""
+    name = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:9999")
+    for each in ("DISPLAY", "WAYLAND_DISPLAY", name):
+        monkeypatch.delenv(each, raising=False)
+    for each, value in variables.items():
+        monkeypatch.setenv(each, value)
+    monkeypatch.setattr(
+        harnesses, "sys", SimpleNamespace(platform=platform, executable=sys.executable)
+    )
+    google = harnesses.Harness(
+        "antigravity", "Antigravity ACP Server", "1.6.4", None, ("/bin/agy", "acp"), "/bin"
+    )
+    _, agents, _ = harnesses.start(google, None, None, tmp_path / "a")
+    (tmp_path / "own").mkdir()
+    runs = acp.ANTIGRAVITY.provided(tmp_path / "own", SimpleNamespace(provider=None, lab=None))
+    given = (agents, harnesses._signing(google, None), runs)
+    assert [each.get(name) for each in given] == [kept] * 3
+    # A `work` job, which is no program of Google's, is not given it.
+    assert name in google.program.shell
+    other = harnesses.Harness("codex", "codex-acp", "1", None, ("/bin/codex",), "/bin")
+    assert name not in harnesses.start(other, None, None, tmp_path / "b")[1]
 
 
 def test_an_antigravity_agent_signs_in_as_its_person_did_on_none_of_their_gemini_settings(
