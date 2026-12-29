@@ -944,6 +944,7 @@ def _antigravity_provided(folder: Path, session) -> dict[str, str]:
         _GOOGLE: url,
         "GEMINI_API_KEY": session.provider.api_key if session.provider else "placeholder",
         "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        **harnesses.displayless(_AGY),
     }
 
 
@@ -962,6 +963,7 @@ ANTIGRAVITY = Harness(
     sandbox_off=("--sandbox=false",),
     shell=(
         "AGY_CLI_DISABLE_AUTO_UPDATE",
+        *_AGY.displayless,
         "ANTIGRAVITY_*",
         "GEMINI_API_KEY",
         _GOOGLE,

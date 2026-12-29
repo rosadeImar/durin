@@ -139,13 +139,14 @@ class Facts:
     session ``mode`` with no approvals and no sandbox; what its session is opened with beside ACP's
     own (``meta``); its variables (``env``: a value may hold ``{model}`` and ``{effort}``, left out
     where the session names none, ``{session}``, the session's own folder, or ``~``, and a table is
-    given as JSON); a program of the person's own a variable names to it (``runs``), the
-    oldest version of these that takes what a turn gives it (``least``), and where the copy it came
-    with lies, for a person with none (``bundled``: ``_bundled``); a folder of
-    the session's own a variable names, which links the person's (``own``: ``_own``), and what it
-    says, signed out, where they lack an entry it links (its ``lacking``: ``check``); what of its
-    person's home its login is, each file, which its agents hold a copy of (``logins``), or folder,
-    ending in ``/``, which a sandbox lets them reach (``login``: ``reach``);
+    given as JSON), and those it needs on Linux with no display (``displayless``); a program of the
+    person's own a variable names to it (``runs``), the oldest version of these that takes what a
+    turn gives it (``least``), and where the copy it came with lies, for a person with none
+    (``bundled``: ``_bundled``); a folder of the session's own a variable names, which links the
+    person's (``own``: ``_own``), and what it says, signed out, where they lack an entry it links
+    (its ``lacking``: ``check``); what of its person's home its login is, each file, which its
+    agents hold a copy of (``logins``), or folder, ending in ``/``, which a sandbox lets them reach
+    (``login``: ``reach``);
     how to send commands to a separate sandbox (the ``server`` it asks, or the variable of what it
     puts before each, ``prefix``, else by ``PROGRAMS``), which ``keys`` stay behind, and which
     folders of its home, whose files it would run, are ``empty`` for it, beside those of every
@@ -164,6 +165,7 @@ class Facts:
     mode: str | None = None
     meta: Mapping[str, Any] = field(default_factory=dict)
     env: Mapping[str, Any] = field(default_factory=dict)
+    displayless: Mapping[str, str] = field(default_factory=dict)
     runs: Mapping[str, str] = field(default_factory=dict)
     least: str | None = None
     bundled: Mapping[str, Sequence[str]] = field(default_factory=dict)
@@ -437,7 +439,8 @@ def _environment(
     **given: str | None,
 ) -> dict[str, str]:
     """The variables ``harness`` is started with beside its lab's shell's: the registry's and its
-    facts', a place of ``~`` there being in ``account``'s folder where it runs on one."""
+    facts' (``displayless`` among them), a place of ``~`` there being in ``account``'s folder where
+    it runs on one."""
     if held is None:
         return dict(harness.env)
 
@@ -454,7 +457,7 @@ def _environment(
         return value.replace("{session}", given.get("session") or "")
 
     tables = {name: filled(value) for name, value in held.env.items()}
-    environment = dict(harness.env)
+    environment = {**displayless(held), **harness.env}
     for name, value in tables.items():
         environment[name] = value if isinstance(value, str) else json.dumps(value)
     for variable, command in held.runs.items():
@@ -462,6 +465,14 @@ def _environment(
         if found is not None and not _outdated(harness, found):
             environment[variable] = found
     return environment
+
+
+def displayless(held: Facts) -> dict[str, str]:
+    """The variables a harness needs on Linux with no display (``Facts.displayless``), each as this
+    process has it where it does; none elsewhere."""
+    if sys.platform != "linux" or any(map(os.environ.get, ("DISPLAY", "WAYLAND_DISPLAY"))):
+        return {}
+    return {name: os.environ.get(name, value) for name, value in held.displayless.items()}
 
 
 def _outdated(harness: Harness, program: str) -> bool:
