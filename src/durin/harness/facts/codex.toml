@@ -34,11 +34,20 @@ _meta.codex.threadStatus.type = "systemError"
 allow_login_shell = false
 model = "{model}"
 model_reasoning_effort = "{effort}"
+# Its history is compacted once an answer ends a turn past this share of what its model's window can use, whatever the
+# window, and before the turn ends. Codex by itself waits for 90% of the whole window, some 95% of what can be used, and
+# then compacts before its next request.
+model_post_turn_compact_threshold_percent = 80
 
 [env.CODEX_CONFIG.features]
 apps = false
 plugins = false
 remote_plugin = false
+
+# The adapter trusts the folder a session opens in, but Codex reads the folder's `.codex` as it starts, before that, and says
+# on every turn that it is not trusted.
+[env.CODEX_CONFIG.projects."{lab}"]
+trust_level = "trusted"
 
 # Its folder links the copy of its login, and Codex writes its login by a rename where the link leads, in the copy's folder,
 # which the copy keeps in step with its person's. One it keeps in the system keychain (`cli_auth_credentials_store`, not its default) it files under its folder's path, which an agent's own

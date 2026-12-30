@@ -50,6 +50,7 @@ as ``lab_cli`` does.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import itertools
 import json
 import os
@@ -67,8 +68,8 @@ from urllib.parse import unquote
 
 # The protocol this client speaks.
 PROTOCOL = 1
-# How long an agent whose turn has ended is given to end once its stdin closes, and again once it
-# is asked to stop.
+# How long an agent whose turn has ended is given to close its session, where it offers to, to end
+# once its stdin closes, and again once it is asked to stop.
 _ENDING_SECONDS = 5
 # The most of what an agent says beside an error's message that the turn's error holds.
 _SAID = 400
@@ -564,15 +565,18 @@ class _Connection:
         except (BrokenPipeError, ValueError):
             pass  # the agent has ended; its reader says so to whoever waits
 
-    def call(self, method: str, params: Mapping[str, Any]) -> Mapping[str, Any]:
-        """``method``'s result, once the agent answers it."""
+    def call(
+        self, method: str, params: Mapping[str, Any], within: float | None = None
+    ) -> Mapping[str, Any]:
+        """``method``'s result, once the agent answers it; ``queue.Empty`` where it has not
+        ``within`` so many seconds."""
         identity = next(self.ids)
         answer: queue.SimpleQueue[Mapping[str, Any] | None] = queue.SimpleQueue()
         self.waiting[identity] = answer
         if self.over:
             raise _Ended
         self.send({"id": identity, "method": method, "params": dict(params)})
-        reply = answer.get()
+        reply = answer.get(timeout=within)
         if reply is None:
             raise _Ended
         if "error" in reply:
@@ -990,6 +994,11 @@ def main(argv: Sequence[str]) -> int:
             raise _Refused(failed)
         connection.keep({"from": "durin", "end": stop})
         _say({"type": "end", "stop": stop})
+        if sessions.get("close") is not None:
+            # So that it gives up what it still does for the session, which its program's end would
+            # cut: codex-acp, still listing a short turn's commands, says that Codex has gone.
+            with contextlib.suppress(_Ended, _Refused, queue.Empty):
+                connection.call("session/close", {"sessionId": session}, _ENDING_SECONDS)
         return 0
     except _Refused as refused:
         # A failed Codex turn still says why before answering with JSON-RPC's internal error.

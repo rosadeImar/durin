@@ -247,6 +247,19 @@ def test_a_job_names_graphics_cards_only_where_it_asks_for_some(monkeypatch, clo
     assert asked == [said, said, {}]
 
 
+def test_a_job_names_how_long_it_runs_only_where_it_asks_for_less(monkeypatch, clone):
+    with session(monkeypatch, lambda call: [{"request_id": "w-1", "state": "pending"}]) as heard:
+        rmd.work("make", wall_seconds=300, detach=True)
+        folder = os.environ["PATH"].split(":")[0]
+        words = ["work", "--wall-seconds", "300", "--detach", "--", "make"]
+        assert lab_cli.main(["lab_cli.py", folder, *words]) == 0
+        assert lab_cli.main(["lab_cli.py", folder, "work", "--detach", "--", "make"]) == 0
+        with pytest.raises(rmd.Refused, match="wall_seconds"):
+            rmd.work("make", wall_seconds=0)
+    calls = [each for each in heard if isinstance(each, dict)]
+    assert [call.get("wall_seconds") for call in calls] == [300, 300, None]
+
+
 def test_a_work_commands_end_is_data_its_files_laid_before_it_is_said_read(
     monkeypatch, clone, tmp_path, capfd
 ):

@@ -491,6 +491,13 @@ class Cache:
         kept once it is the file its SHA-256 names."""
         self._land(sent, _written)
 
+    def put(self, wanted: Mapping[str, Mapping[str, Any]], sources: Mapping[str, Path]) -> None:
+        """Each file of ``wanted``, ``{SHA: {"file"}}`` by the link our end handed down, sent to its
+        run's store from its path in ``sources``: kept here first, once it is the file its SHA-256
+        names, so that what goes is those bytes, whatever its agent makes of the path meanwhile."""
+        self._land({sha: sources[sha] for sha in wanted}, _copied)
+        links.put({self.path(sha): entry["file"] for sha, entry in wanted.items()})
+
     def _land(self, wanted: Mapping[str, Any], move: Callable[[Mapping[Path, Any]], None]) -> None:
         """Each file of ``wanted``, ``{SHA: SOURCE}``, that this cache lacks, moved from its source
         by ``move``, ``{PATH: SOURCE}``, and kept once it is the file its SHA-256 names."""
@@ -826,6 +833,16 @@ def _moved(wanted: Mapping[Path, Any], move: Callable[[Mapping[Path, Any]], None
     for path in wanted:
         if links.digest(path) != path.name:
             raise ValueError(f"what arrived for {path.name} is another file")
+
+
+def _copied(files: Mapping[Path, Path]) -> None:
+    """Each file of ``files``, ``{PATH: SOURCE}``, copied from this computer's own to its path, and
+    refused, with ``OSError``, where the copy would take of the disk what is kept for its person
+    (``jobs.FREE_DISK_BYTES``)."""
+    for path, source in files.items():
+        if shutil.disk_usage(path.parent).free - source.stat().st_size < jobs.FREE_DISK_BYTES:
+            raise OSError(f"too little disk is left here to keep {source.name}")
+        shutil.copyfile(source, path)
 
 
 def _written(files: Mapping[Path, str]) -> None:

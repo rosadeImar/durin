@@ -187,6 +187,8 @@ class _Agent:
             }
             if self.settings.get("opening"):
                 sessions["options"] = {}
+            if self.settings.get("closes"):
+                sessions["close"] = {}
             return {
                 "protocolVersion": acp_client.PROTOCOL,
                 "agentCapabilities": {
@@ -243,6 +245,8 @@ class _Agent:
                 state["id"], {"sessionUpdate": "config_option_update", "configOptions": options}
             )
             return {"configOptions": options}
+        if method == "session/close" and self.settings.get("closes"):
+            return {}
         if method == "session/prompt":
             if updates := self.settings.get("updates"):
                 for update in updates:

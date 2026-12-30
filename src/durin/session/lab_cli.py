@@ -33,7 +33,8 @@ ends nothing: what is left to print goes nowhere, and the command lays its files
 own status, saying of no result printed after that that it showed it.
 
 ``work`` is the one verb whose command is no form of its schema (``work``): ``work [--why WHY]
-[--cores N] [--gpus N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] -- COMMAND`` runs
+[--cores N] [--gpus N] [--memory SIZE] [--wall-seconds N] [--at COMMIT] [--with PATH]...
+[--detach] -- COMMAND`` runs
 COMMAND on a job over a commit, the lab's folder's or ``--at``'s (``rmd._Job``). Accepted, it says
 what waits for the lab, as every reply does, and on how many cores, and stays: it prints what its
 job prints and lays the files it made or changed as they come, and ends with its end line and the
@@ -484,10 +485,13 @@ def _work_parser(tool: Mapping[str, Any]):
     schema = tool.get("inputSchema", {})
     properties = schema.get("properties", {})
     listed = "why" in properties
+    walled = "wall_seconds" in properties
     usage, why = WORK_USAGE, None
+    if walled:
+        usage = usage.replace("[--memory SIZE] ", "[--memory SIZE] [--wall-seconds N] ", 1)
     if listed:
         flag = "--why WHY" if "why" in schema.get("required", ()) else "[--why WHY]"
-        usage = WORK_USAGE.replace("work", f"work {flag}", 1)
+        usage = usage.replace("work", f"work {flag}", 1)
         why = properties["why"].get("description") or "Why run this command?"
         why += ' For example, work --why "Check whether the smaller cache saves memory" -- ./bench'
     command = _command("work", tool.get("description"), {"--why": why} if listed else {}, usage)
@@ -500,6 +504,13 @@ def _work_parser(tool: Mapping[str, Any]):
         "--memory",
         metavar="SIZE",
         help="The memory its job may hold, 8G say: your work's most unless given.",
+    )
+    wall_help = (
+        properties.get("wall_seconds", {}).get("description")
+        or "How long its job may run, in seconds: the longest unless given."
+    )
+    command.add_argument(
+        "--wall-seconds", type=int, help=wall_help if walled else argparse.SUPPRESS
     )
     command.add_argument(
         "--at",
@@ -549,6 +560,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
             cores=asked.cores,
             gpus=asked.gpus,
             memory=asked.memory,
+            wall_seconds=asked.wall_seconds,
             at=asked.at,
             with_paths=[path for each in paths for path in each],
             detach=asked.detach,

@@ -5,17 +5,23 @@ reader of an older or newer Durin rely on: the newest example of each kind Durin
 writer writes now, and every example of each kind the relay writes, however old, is read by this
 Durin with nothing passed over as unknown. Examples only grow: a writer that changes a kind's shape
 adds `KIND.N.json` beside the last, which stays, so that what an older Durin wrote is still on
-record and the relay's reader can be held to it too."""
+record and the relay's reader can be held to it too. `session/` holds, the same way, what the two
+ends of a session say to each other in a `frame`, which the relay carries unread: `up/` what a
+computer writes and `down/` what our end does."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from durin import _json as json
 from durin.computer import host, quota, sandbox, setups
 from durin.rosadelmar.relay import BEAT, Computer, Relay
+from durin.session import jobs, mask
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/relay"
 RUN = "0b5e4d3c-2a19-4f8e-9d7c-6b5a49382716"
@@ -242,3 +248,71 @@ def test_our_end_says_its_examples_and_reads_the_relays():
     assert answered == down["frame"][-1]["frame"]
     for kind, example in up.items():
         assert example in came, f"{kind}: {example} is not what Durin says now: {came}"
+
+
+def test_a_jobs_large_output_is_asked_for_and_linked_as_the_examples_say(monkeypatch, tmp_path):
+    """A computer that started again before a job's large output had gone to its run's store asks
+    our end for its link, our end answers, and the computer sends the file by it and names it in the
+    job's end, each as its newest example says; and each reads every example of the other's."""
+    up, down = _examples("session/up")["job"], _examples("session/down")["job"]
+    made, name = b"weights " * 4, up[-1]["job"]
+    sha = hashlib.sha256(made).hexdigest()
+    links, sent = down[-1]["put_links"], []
+    monkeypatch.setattr(host.links, "put", sent.append)
+
+    async def scripted(answer: dict) -> list[dict]:
+        directory = tmp_path / f"run-{len(sent)}" / "session"
+        kept = directory.parent / jobs.KEEP / directory.name / name
+        for folder in (kept, directory / "made"):
+            folder.mkdir(parents=True)
+        (directory / "made" / "large").write_bytes(made)
+        ended = {"status": {"state": "succeeded"}, "outputs": {"large": len(made)}}
+        ended |= {"on_computer": {"large": sha}, "logs": [], "place": "made"}
+        (kept / jobs.JOB).write_text(json.dumps({"logs": [], "place": "made", "store_puts": True}))
+        (kept / jobs.END).write_text(json.dumps(ended))
+        came: list[dict] = []
+
+        async def send(frame) -> None:
+            came.append(frame)
+            if "puts" in frame:
+                await runs.handle(answer)
+
+        lab = SimpleNamespace(python=(Path(sys.executable).parent,))
+        session = SimpleNamespace(directory=directory, lab=lab)
+        cache = host.Cache(tmp_path / "cache")
+        runs = jobs.Runs(session, directory.parent, send, mask.Mask(directory), cache)
+        await runs.resume()
+        await asyncio.wait_for(asyncio.gather(*runs.tasks.values()), 5)
+        return came
+
+    for answer in down:
+        asked, ended = asyncio.run(scripted(answer))
+        assert asked == up[-1] and ended["ended"]["on_computer"] == {"large": sha}
+        assert [dict(files) for files in sent[-1:]] == [
+            {tmp_path / "cache" / "files" / sha: answer["put_links"][sha]}
+        ]
+
+    ours, said = jobs.Jobs(), []
+    ours.bind(said.append)
+    waiting = {"job": name, "bound": 2**20, "logs": []}
+    landed = {"logs": tmp_path, "files": tmp_path / "files"}
+
+    async def answered(example: dict) -> dict:
+        said.clear()
+        running = asyncio.create_task(
+            asyncio.to_thread(ours.run, waiting, **landed, puts=lambda sizes: links)
+        )
+        async with asyncio.timeout(5):
+            while not said:
+                await asyncio.sleep(0.01)
+            assert ours.received(example) == []
+            while len(said) < 2:
+                await asyncio.sleep(0.01)
+        ours.received({"job": name, "ended": {"status": {"state": "succeeded"}}})
+        await running
+        return said[-1]
+
+    for example in up:
+        assert asyncio.run(answered(example)) == down[-1]
+    # A job our end waits on no more has no link, and is told so at once.
+    assert ours.received(up[-1]) == [{"kind": "job", "job": name, "put_links": {}}]

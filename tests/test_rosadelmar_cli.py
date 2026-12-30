@@ -1076,6 +1076,32 @@ def test_an_ask_whose_connection_drops_is_asked_again_as_the_same_request(
     assert re.fullmatch("[0-9a-f]{32}", calls[0]["id"])
 
 
+@pytest.mark.parametrize("named", [False, True])
+def test_an_ask_refused_mid_release_is_made_again_as_a_new_request(
+    monkeypatch, tmp_path, capsys, named
+) -> None:
+    """An ask that came as what acts on it was being replaced started nothing, and its `id` is
+    answered with that refusal from then on: the command asks again under another, but where its
+    caller named it. Any other refusal is its answer."""
+    monkeypatch.setattr(rosadelmar.time, "sleep", lambda _seconds: None)
+    refused = f"The box is being updated; {rosadelmar.NOT_STARTED}."
+    left = [(refused, True), (refused, True), ("no such task", True), ("never asked", False)]
+    asks = []
+
+    def call(_tool, given):
+        asks.append(given["id"])
+        return left[len(asks) - 1]
+
+    monkeypatch.setattr(rosadelmar, "call", call)
+    given = {"verb": "run.start", **({"id": "mine"} if named else {})}
+    assert rosadelmar.asked(ASK, given) == ("no such task", True)
+    assert len(asks) == 3 and len(set(asks)) == (1 if named else 3)
+    assert capsys.readouterr().err.count("nothing was started; asking again as ") == 2
+    # As often as a site that does not answer is asked, and its last refusal is the answer.
+    left[2:], asks[:] = [(refused, True)] * 3, []
+    assert rosadelmar.asked(ASK, given) == (refused, True) and len(asks) == rosadelmar.ASK_TRIES
+
+
 # --- `rosadelmar upload`: a task's files with no URL sent to their links, then `task.fetch`
 
 

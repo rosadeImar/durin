@@ -192,6 +192,88 @@ def test_what_is_no_link_fails_its_job_in_words_and_keeps_nothing(computer, link
     assert not computer.cache.path(SHA).exists()
 
 
+@pytest.mark.parametrize(
+    "store", ["takes", "holds already", "gives no link", "fails", "refuses", "is silent"]
+)
+def test_a_large_output_goes_to_its_runs_store_or_else_comes_home(computer, monkeypatch, store):
+    """An output over ``home`` of a job that says ``store_puts`` goes to its run's store by a link,
+    each file once, and none of it in a frame; where it cannot, it comes home whole, as a small one
+    does, and is never said to be kept. One that holds a login always comes home, masked."""
+    monkeypatch.setattr(jobs, "ASK_SECONDS", 0.2 if store == "is silent" else 60)
+    login = b"rdmc_" + b"k" * 40
+    outputs = {
+        "large": DATA,
+        "again": DATA,
+        "small": b"small",
+        "login": DATA[:500_000] + b" " + login + b" " + DATA[500_000:],
+    }
+    given = computer.directory / "lab" / "given"
+    given.mkdir()
+    for name, data in outputs.items():
+        (given / name).write_bytes(data)
+    (computer.directory.parent / "tools" / "body.py").write_text(
+        "import os, shutil\n"
+        f"shutil.copytree({str(given)!r}, os.path.join(os.environ['COMPUTE_OUTPUT'], 'made'))"
+    )
+    held, asked, frames = computer.tmp / "store", [], []
+
+    def puts(sizes: dict[str, int]) -> dict:
+        asked.append(sizes)
+        if store == "fails":
+            raise OSError("its store is away")
+        if store == "holds already":
+            return dict.fromkeys(sizes)
+        # A store with no place for it: a folder's name that is a file's.
+        place = given / "small" if store == "refuses" else held
+        links = {sha: {"parts": [{"url": (place / sha).as_uri()}]} for sha in sizes}
+        return (
+            {} if store == "gives no link" else {s: {**links[s], "size": sizes[s]} for s in links}
+        )
+
+    async def run() -> dict:
+        ours, loop = jobs.Jobs(), asyncio.get_running_loop()
+
+        async def send(frame) -> None:
+            frames.append(frame)
+            if store != "is silent" or "puts" not in frame:
+                for answer in ours.received(frame):
+                    await runs.handle(answer)
+
+        python = SimpleNamespace(python=(Path(sys.executable).parent,))
+        session = SimpleNamespace(directory=computer.directory, lab=python)
+        root = computer.directory.parents[1]
+        runs = Runs(session, root, send, mask.Mask(computer.directory), computer.cache)
+        ours.bind(lambda frame: asyncio.run_coroutine_threadsafe(runs.handle(frame), loop))
+        job = {**_job([]), "large": {}, "home": 1000, "store_puts": True}
+        landed = {"logs": computer.tmp / "logs", "files": computer.tmp / "files"}
+        result = await asyncio.wait_for(asyncio.to_thread(ours.run, job, **landed, puts=puts), 60)
+        await asyncio.gather(*runs.tasks.values())
+        return result
+
+    result = asyncio.run(run())
+    assert result["status"]["state"] == "succeeded", result
+    masked = outputs["login"].replace(login, b"*" * len(login))
+    home = {**outputs, "login": masked}
+    if store in ("takes", "holds already"):
+        if store == "takes":
+            assert [path.name for path in held.iterdir()] == [SHA]
+            assert (held / SHA).read_bytes() == DATA
+        else:
+            assert not held.exists()
+        assert result["on_computer"] == dict.fromkeys(("again", "large"), len(DATA))
+        del home["large"], home["again"]
+    else:
+        assert not held.exists() and result["on_computer"] == {}
+    assert {path.name: path.read_bytes() for path in (computer.tmp / "files").iterdir()} == home
+    assert result["outputs"] == {
+        name: hashlib.sha256(home.get(name, DATA)).hexdigest() for name in sorted(outputs)
+    }
+    assert asked == ([] if store == "is silent" else [{SHA: len(DATA)}])
+    # What goes by a link goes by no frame.
+    said = {frame["file"] for frame in frames if "file" in frame}
+    assert said == home.keys()
+
+
 def test_a_job_holds_its_sessions_memory_while_it_runs(computer):
     """What a job holds is its session's, beside its turn's (``durin.computer.resources``): the job
     here runs until it has been seen."""

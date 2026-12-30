@@ -8,14 +8,16 @@ command, so the command sees what it sees on our machines and the same files com
 end sends a computer of it, and what comes up:
 
     down  {job, cores, bound, source, argv, environment, logs, large, held, trees, output, place,
-           home, wall_seconds}                                            start it
+           home, wall_seconds, store_puts}                                start it
           {job, links}                     the links of the large files it asked for
+          {job, put_links}                 the links its large outputs go to its run's store by
           {job, fetch}                     send the file at ``fetch`` that a job left here
           {job, cancel}                                                   cancel it
           {job, taken}                     our end holds its end and every byte of it
     up    {job, lacks}                     the large files of ``held`` it holds nowhere
           {job, running}                                                  it started
           {job, log, offset, data}          what a log of it gained, as it runs and at its end
+          {job, puts}                      the large outputs it would send its run's store
           {job, file, offset, data}         each output that comes home, a file in pieces
           {job, ended}                      last: its status, its outputs' sizes, those it kept
 
@@ -48,6 +50,14 @@ larger one, which a commit names by its pointer, stays at its place on the compu
 works, named in the job's end by the SHA-256 the computer gave it (``on_computer``), and goes up
 only when our end asks for it (``fetch``), as a grade does once a pointer names it: a fetch is
 answered as a job's end is, the file its one output. A job sent with no ``home`` sends every output.
+
+Where the job says ``store_puts``, each larger output goes to its run's store as the job ends, by
+no frame: the computer asks for their links, each file once by its SHA-256 with its size (``puts``),
+our end answers with those of its store, ``None`` for one the store holds already (``put_links``,
+and ``error`` where it could not), and the computer sends each owed one by its link (``Cache.put``)
+and names in the job's end those the store has (``on_computer``). One with no entry, or that did
+not go, comes home in pieces as a small one does, so that no output is lost; so does one that holds
+a login (``durin.session.mask``), which only a piece masks.
 
 The computer runs its jobs one queue for all its sessions, each in its turn as its cores fit its
 logical CPUs, and keeps each under its run's ``KEEP`` until our end says ``taken``: a computer that
@@ -150,13 +160,16 @@ class Jobs:
         logs: Path,
         files: Path,
         links: Callable[[list[str]], Mapping[str, Any]] | None = None,
+        puts: Callable[[dict[str, int]], Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Run ``job`` on the computer and wait for it: ``{status, outputs, on_computer, error,
         landed}``, its outputs by name with the SHA-256 this end gave each that came home as it
         landed, and the computer's of each it kept (``home``), whose sizes ``on_computer`` gives,
         and how many bytes of it landed in all. ``links`` gives the link of each large file of its
-        ``held`` that its computer asks for, by its SHA-256, as it is asked."""
-        landing = _Landing(job, logs, files, links)
+        ``held`` that its computer asks for, by its SHA-256, as it is asked; and ``puts``, for a job
+        that says ``store_puts``, those by which each large output its computer names, by its
+        SHA-256 with its size, goes to its run's store."""
+        landing = _Landing(job, logs, files, links, puts)
         with self._lock:
             if self._closed is not None:
                 return _lost(self._closed)
@@ -193,18 +206,24 @@ class Jobs:
         """A frame of a job from the computer, acted on; what goes down in answer: ``taken`` once a
         job has ended, even one this end waits on no more (a computer that started again sends it
         again); and ``links`` to what it ``lacks``, each of them its job said its run holds and no
-        other, from a thread of its own, so that the session's loop waits on no store; an ask with
-        none of them at once, since a job waits for its answer."""
+        other, and ``put_links`` to what it ``puts``, none larger than the job's bound, from a
+        thread of its own, so that the session's loop waits on no store; an ask with none of them
+        at once, since a job waits for its answer."""
         name = frame["job"]
         with self._lock:
             landing = self._jobs.get(name)
         if "lacks" in frame:
             held = frozenset() if landing is None else landing.held
             asked = sorted({sha for sha in frame["lacks"] if isinstance(sha, str) and sha in held})
-            if not asked:
-                return [{"kind": KIND, "job": name, "links": {}}]
-            threading.Thread(target=self._linked, args=(name, landing, asked), daemon=True).start()
-            return []
+            return self._linked(name, "links", asked, landing and landing.links)
+        if "puts" in frame:
+            bound = 0 if landing is None else landing.bound
+            puts = {
+                sha: size
+                for sha, size in frame["puts"].items()
+                if _SHA256.fullmatch(sha) and isinstance(size, int) and 0 <= size <= bound
+            }
+            return self._linked(name, "put_links", puts, landing and landing.puts)
         if "ended" in frame:
             if landing is not None:
                 landing.end(frame["ended"])
@@ -216,16 +235,26 @@ class Jobs:
                 landing.write(frame)
         return []
 
-    def _linked(self, name: str, landing: _Landing, asked: list[str]) -> None:
-        """The links of the large files ``asked`` for, sent down: those ``landing``'s ``links``
+    def _linked(
+        self, name: str, said: str, asked: Any, give: Callable[[Any], Mapping[str, Any]] | None
+    ) -> list[dict[str, Any]]:
+        """The links of the files ``asked`` for, as ``said`` names them: none at once where none is
+        asked for or nothing gives them, else sent down from a thread of its own, those ``give``
         gives, and why where it could not, so that the job says why it goes without them."""
-        answer: dict[str, Any] = {"kind": KIND, "job": name}
-        try:
-            answer["links"] = dict(landing.links(asked))
-        except Exception as error:  # noqa: BLE001 - why is the job's, which says it
-            answer |= {"links": {}, "error": f"{type(error).__name__}: {error}"}
-        assert self._down is not None
-        self._down(answer)
+        answer: dict[str, Any] = {"kind": KIND, "job": name, said: {}}
+        if not asked or give is None:
+            return [answer]
+
+        def down() -> None:
+            try:
+                answer[said] = dict(give(asked))
+            except Exception as error:  # noqa: BLE001 - why is the job's, which says it
+                answer["error"] = f"{type(error).__name__}: {error}"
+            assert self._down is not None
+            self._down(answer)
+
+        threading.Thread(target=down, daemon=True).start()
+        return []
 
     def reading(self, name: str) -> dict[str, Any] | None:
         """Where a job this end waits on stands, ``{where, since}``: queued, running, or copying its
@@ -276,11 +305,12 @@ class _Landing:
         logs: Path,
         files: Path,
         links: Callable[[list[str]], Mapping[str, Any]] | None,
+        puts: Callable[[dict[str, int]], Mapping[str, Any]] | None,
     ) -> None:
         self.bound, self.logs, self.files = job["bound"], logs, files
         # The large files its run holds, by SHA-256, which this end links once its computer asks.
         self.held = frozenset(job.get("held") or ()) if links is not None else frozenset()
-        self.links = links
+        self.links, self.puts = links, puts
         self.named = tuple(job["logs"])
         self.asked, self.running, self.copying = time.time(), None, None
         self.sizes: dict[tuple[str, str], int] = {}
@@ -431,6 +461,11 @@ class Cache(Protocol):
         """Each of ``wanted``, ``{SHA: {"file"}}``, fetched by its link and kept."""
         ...
 
+    def put(self, wanted: Mapping[str, Mapping[str, Any]], sources: Mapping[str, Path]) -> None:
+        """Each of ``wanted``, ``{SHA: {"file"}}``, kept from its path in ``sources`` and sent by
+        its link."""
+        ...
+
     def hold_file(self, sha: str) -> None:
         """The file of ``sha`` held for its run, which uses it."""
         ...
@@ -495,14 +530,15 @@ class Runs:
         self.stopping: dict[str, str] = {}
         self.groups: dict[str, int] = {}
         self.sent: dict[str, dict[str, int]] = {}
-        # What each job waits for of our end as it is about to run: the links of what it lacks.
+        # What each job waits for of our end: as it is about to run, the links of what it lacks, and
+        # as it ends, those its large outputs go to its run's store by.
         self.asking: dict[str, asyncio.Future[Mapping[str, Any]]] = {}
 
     async def handle(self, frame: Mapping[str, Any]) -> None:
         name = below(frame["job"])
         if "cancel" in frame:
             self._stop(name, "cancelled")
-        elif "links" in frame:
+        elif "links" in frame or "put_links" in frame:
             if (waiting := self.asking.get(name)) is not None and not waiting.done():
                 waiting.set_result(frame)
         elif frame.get("taken"):
@@ -635,6 +671,7 @@ class Runs:
                 "cores": frame["cores"],
                 "logs": frame["logs"],
                 "place": frame["place"],
+                "store_puts": bool(frame.get("store_puts")),
             },
         )
         status: dict[str, Any] = {"submitted_at": _iso(asked), "allocated_cpus": frame["cores"]}
@@ -791,19 +828,7 @@ class Runs:
         failed = None
         if asked and name not in self.stopping:
             assert self.cache is not None
-            self.asking[name] = asyncio.get_running_loop().create_future()
-            try:
-                await self.send({"kind": KIND, "job": name, "lacks": asked})
-                answer = await asyncio.wait_for(self.asking[name], ASK_SECONDS)
-            except TimeoutError:
-                # An end that has gone, or whose store does not answer: the job holds its turn of
-                # this computer's queue while it waits, so it waits no longer.
-                answer = {"error": "its run did not answer"}
-            finally:
-                del self.asking[name]
-            linked = answer.get("links")
-            linked = linked if isinstance(linked, Mapping) else {}
-            failed = answer.get("error")
+            linked, failed = await self._links(name, "lacks", asked, "links")
             try:
                 await asyncio.to_thread(
                     self.cache.fetch, {sha: {"file": linked[sha]} for sha in asked if sha in linked}
@@ -840,6 +865,24 @@ class Runs:
                 except OSError:
                     shutil.copyfile(kept, into / sha)
         return None
+
+    async def _links(
+        self, name: str, ask: str, asked: Any, said: str
+    ) -> tuple[Mapping[str, Any], str | None]:
+        """The links our end answers the job ``name``'s ``ask`` with, as ``said`` names them, by
+        SHA-256; and why some do not come, where it says why or does not answer."""
+        self.asking[name] = asyncio.get_running_loop().create_future()
+        try:
+            await self.send({"kind": KIND, "job": name, ask: asked})
+            answer = await asyncio.wait_for(self.asking[name], ASK_SECONDS)
+        except TimeoutError:
+            # An end that has gone, or whose store does not answer: a job about to run holds its
+            # turn of this computer's queue while it waits, so it waits no longer.
+            answer = {"error": "its run did not answer"}
+        finally:
+            del self.asking[name]
+        linked = answer.get(said)
+        return linked if isinstance(linked, Mapping) else {}, answer.get("error")
 
     def _found(self, large: Mapping[str, str]) -> dict[str, Path]:
         """Where this computer holds the bytes of each of ``large``, by its SHA-256, with no
@@ -973,16 +1016,58 @@ class Runs:
 
     async def _up(self, name: str, folder: Path, ended: Mapping[str, Any]) -> None:
         """Its logs from where they last went up (from their start after a restart), its
-        outputs but those it keeps, then how it ended."""
+        outputs but those it keeps, which go to its run's store where the job says so, then how it
+        ended."""
         sent = self.sent.pop(name, {})
         for log in ended["logs"]:
             await self._piece(name, folder / log, "log", log, sent.get(log, 0), final=True)
         place = self.directory / str(ended.get("place", ""))
         kept = ended.get("on_computer") or {}
+        if kept and self.cache is not None and (_read(folder / JOB) or {}).get("store_puts"):
+            ended = await self._stored(name, folder, place, ended)
+            kept = ended["on_computer"]
         for output in ended.get("outputs") or {}:
             if output not in kept:
                 await self._piece(name, place / output, "file", output, 0, final=True, empty=True)
         await self.send({"kind": KIND, "job": name, "ended": dict(ended)})
+
+    async def _stored(
+        self, name: str, folder: Path, place: Path, ended: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """``ended``, kept so, with each output its computer keeps in its run's store too, and none
+        that is not there, which then comes home as a small one does."""
+        assert self.cache is not None
+        kept, sizes, sources = ended["on_computer"], {}, {}
+        for output, sha in kept.items():
+            if sha not in sources and not await asyncio.to_thread(self._login, name, place, output):
+                sizes[sha], sources[sha] = ended["outputs"][output], place / output
+        stored = set()
+        linked, failed = await self._links(name, "puts", sizes, "put_links") if sizes else ({}, "")
+        for sha in sources:
+            if sha in linked and linked[sha] is None:
+                stored.add(sha)
+                continue
+            try:
+                await asyncio.to_thread(self.cache.put, {sha: {"file": linked[sha]}}, sources)
+                stored.add(sha)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                why = f"{type(error).__name__}: {error}" if sha in linked else failed or "no link"
+                said = f"durin job {name}: {sha} comes home in pieces: {why}"
+                print(said, file=sys.stderr, flush=True)
+        there = {output: sha for output, sha in kept.items() if sha in stored}
+        ended = {**ended, "on_computer": there}
+        _write(folder / END, ended)
+        return ended
+
+    def _login(self, name: str, place: Path, output: str) -> bool:
+        """Whether an output holds a login, which no store of its run's takes; one that has gone
+        holds none."""
+        try:
+            with (place / output).open("rb") as stream:
+                chunks = iter(lambda: stream.read(CHUNK), b"")
+                return self.mask.holds(chunks, f"file {output} of job {name}")
+        except FileNotFoundError:
+            return False
 
     async def _piece(
         self,
