@@ -4,7 +4,7 @@ Durin is one package, `durin`, in four parts and a command. Each part imports of
 what `tests/test_durin_walls.py` allows:
 
 - `durin.rosadelmar` is all Durin knows of Rosadelmar: where the site and the relay are, this
-  computer's pairing, the relay's connection, the fetcher of a file by the links a run signs
+  computer's pairing, the relay's connection, what moves a file by the links a run signs
   (`links`), releases and updates, and Git's credential helper for its Git host (`git`). It
   imports nothing else of Durin.
 - `durin.harness` is all Durin knows of a harness: the record every harness is
@@ -77,7 +77,9 @@ folder, its session and its turns.
    (`durin.session.lab_cli`): `grade` grades a commit the agent pushed, `work` runs a command as a
    job over a commit, on Rosadelmar's machines or, as the run says, on this computer
    (`durin.session.jobs`, which ends one past its time, or once the disk is nearly full), and
-   `post` and `board` share what it tried with the run's other agents.
+   `post` and `board` share what it tried with the run's other agents. Where the run asks for it, a
+   job's large outputs go from this computer to the run's store by links the run signs
+   (`host.Cache.put`), and one that cannot, or that holds a login, goes in frames, masked.
    The client is one file of the standard library alone, laid in the session beside its settings,
    where the agent's Python finds it (`import rmd`) whatever its `PYTHONPATH`. It asks the
    session's socket, which the host carries to Rosadelmar, and owns a job from end to end: the

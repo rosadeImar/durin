@@ -1,5 +1,6 @@
 """A file of a run's by the links its store signs: how a computer fetches what a frame does not
-carry (``durin.computer.host``'s cache), by the standard library alone.
+carry (``durin.computer.host``'s cache), and sends its run's store a file too large for one
+(``put``), by the standard library alone.
 
 A file's links are its store's own record of them (compute's ``FILE``): ``{"size", "parts"}``,
 each part ``{"url", "offset", "length", "headers"}``, an ``https://`` link, or a ``file://`` one
@@ -11,6 +12,12 @@ so its path holds a whole file or none, and one there at its size already is lef
 ended (403), any other refusal and a file not at its size end the fetch with ``ValueError``, and a
 store that does not answer with ``OSError``. A link names no digest: what lands is its caller's to
 check by its SHA-256 (``digest``), as a run names every file.
+
+The links a file goes up by are the same record, each part a request of its own whose body is those
+bytes of the file: ``method`` (``PUT`` unless it says another), and ``offset``, ``length`` and
+``headers``, the whole file and none where it leaves them out. A part cut, or answered 409 or 5xx,
+is sent again whole, as often and after the same waits as one is asked for; and one answered 412 is
+there already, since a run's store takes each file once.
 """
 
 from __future__ import annotations
@@ -43,6 +50,16 @@ def fetch(files: Mapping[Path, Mapping[str, Any]]) -> None:
     """Each file of ``files``, ``{PATH: FILE}``, fetched by its links to its path."""
     for path, file in files.items():
         _fetched(Path(path), file)
+
+
+def put(files: Mapping[Path, Mapping[str, Any]]) -> None:
+    """Each file of ``files``, ``{PATH: FILE}``, sent from its path by its links."""
+    for path, file in files.items():
+        if path.stat().st_size != file["size"]:
+            raise ValueError(f"{path.name}: it is not at the size its links are for")
+        with path.open("rb") as stream:
+            for part in file["parts"]:
+                _sent(stream, {"offset": 0, "length": file["size"], **part}, file["size"])
 
 
 def digest(path: Path) -> str:
@@ -78,18 +95,78 @@ def _part(stream: BinaryIO, part: Mapping[str, Any]) -> None:
                 offset += len(block)
         except _Cut as cut:
             tries += 1
-            if tries == TRIES:
-                raise OSError(f"{urlsplit(part['url']).netloc}: {cut}") from None
-            time.sleep(WAIT * 2 ** (tries - 1))
+            _wait(part, tries, cut)
+
+
+def _wait(part: Mapping[str, Any], tries: int, cut: _Cut) -> None:
+    """The wait before ``part`` is tried again after ``tries``, or ``OSError`` past the last."""
+    if tries == TRIES:
+        raise OSError(f"{urlsplit(part['url']).netloc}: {cut}") from None
+    time.sleep(WAIT * 2 ** (tries - 1))
+
+
+def _refusal(url: str, code: int) -> Exception:
+    """What a store's answer of ``code`` to ``url`` is: one that may pass, or its end."""
+    if code == 409 or code >= 500:
+        return _Cut(f"HTTP {code}")
+    if code == 403:
+        return ValueError(f"{urlsplit(url).netloc}: its link has ended")
+    return ValueError(f"{urlsplit(url).netloc}: HTTP {code}")
+
+
+def _sent(stream: BinaryIO, part: Mapping[str, Any], size: int) -> None:
+    """One part of the file of ``size`` that ``stream`` reads, sent by its link."""
+    offset, end, tries = part["offset"], part["offset"] + part["length"], 0
+    if part["url"].startswith("file:"):
+        target = _local(part["url"])
+        if target.is_file() and target.stat().st_size == size:
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("r+b" if target.exists() else "wb") as store:
+            store.seek(offset)
+            store.writelines(_read(stream, offset, end))
+        return
+    while True:
+        try:
+            return _send(part, _read(stream, offset, end))
+        except _Cut as cut:
+            tries += 1
+            _wait(part, tries, cut)
+
+
+def _send(part: Mapping[str, Any], body: Iterator[bytes]) -> None:
+    """One request of a part's link, whose bytes are ``body``."""
+    headers = {"Content-Type": "application/octet-stream", **part.get("headers", {})}
+    headers["Content-Length"] = str(part["length"])
+    asked = urllib.request.Request(part["url"], body, headers, method=part.get("method", "PUT"))
+    try:
+        urllib.request.urlopen(asked, timeout=_SECONDS).close()
+    except urllib.error.HTTPError as refused:
+        if refused.code != 412:
+            raise _refusal(part["url"], refused.code) from None
+    except (OSError, http.client.HTTPException) as failed:
+        raise _Cut(str(failed)) from None
+
+
+def _local(url: str) -> Path:
+    """The file of this computer's own that a ``file://`` link names."""
+    return Path(urllib.request.url2pathname(urlsplit(url).path))
+
+
+def _read(stream: BinaryIO, offset: int, end: int) -> Iterator[bytes]:
+    """The bytes ``stream`` holds from ``offset`` to ``end``, a block at a time."""
+    stream.seek(offset)
+    while offset < end and (block := stream.read(min(_BLOCK, end - offset))):
+        offset += len(block)
+        yield block
 
 
 def _blocks(part: Mapping[str, Any], offset: int, end: int) -> Iterator[bytes]:
     """The bytes of ``part``'s link from ``offset`` to ``end``, a block at a time."""
     url = part["url"]
     if url.startswith("file:"):
-        with Path(urllib.request.url2pathname(urlsplit(url).path)).open("rb") as source:
-            source.seek(offset)
-            while offset < end and (block := source.read(min(_BLOCK, end - offset))):
+        with _local(url).open("rb") as source:
+            for block in _read(source, offset, end):
                 offset += len(block)
                 yield block
         if offset < end:
@@ -101,11 +178,7 @@ def _blocks(part: Mapping[str, Any], offset: int, end: int) -> Iterator[bytes]:
     try:
         answer = urllib.request.urlopen(asked, timeout=_SECONDS)
     except urllib.error.HTTPError as refused:
-        if refused.code == 409 or refused.code >= 500:
-            raise _Cut(f"HTTP {refused.code}") from None
-        if refused.code == 403:
-            raise ValueError(f"{urlsplit(url).netloc}: its link has ended") from None
-        raise ValueError(f"{urlsplit(url).netloc}: HTTP {refused.code}") from None
+        raise _refusal(url, refused.code) from None
     except (urllib.error.URLError, OSError) as failed:
         raise _Cut(str(failed)) from None
     with answer:
@@ -122,4 +195,4 @@ def _blocks(part: Mapping[str, Any], offset: int, end: int) -> Iterator[bytes]:
             yield block
 
 
-__all__ = ["digest", "fetch"]
+__all__ = ["digest", "fetch", "put"]

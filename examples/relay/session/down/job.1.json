@@ -1,0 +1,1 @@
+{"kind": "job", "job": "work-7f3a", "put_links": {"43c13d247f108bf40e5553fb937887f656012b4b99b643c1250e07855ad50d36": {"size": 32, "parts": [{"url": "https://store.example.com/files/43c13d247f108bf40e5553fb937887f656012b4b99b643c1250e07855ad50d36?X-Amz-Signature=signed", "method": "PUT", "offset": 0, "length": 32, "headers": {"If-None-Match": "*"}}]}}}
