@@ -386,6 +386,8 @@ def call_until_ended(tool: dict, given: dict) -> tuple[str, bool]:
 
 # How many times `ask` is made while the site does not answer, the first among them.
 ASK_TRIES = 5
+# What an ask is refused with while what acts on it is replaced, as in a release: nothing was done.
+NOT_STARTED = "nothing was started: ask again in a moment"
 
 
 def asked(tool: dict, given: dict) -> tuple[str, bool]:
@@ -393,16 +395,23 @@ def asked(tool: dict, given: dict) -> tuple[str, bool]:
     does not answer (a dropped connection, a 502), at most `ASK_TRIES` times: the site takes an
     `id` it has had as the same request, so the box gets it once, and its answer is that request's.
     So a connection that drops after the site took a `run.start` neither fails a started run nor
-    starts a second one."""
+    starts a second one. An ask refused with `NOT_STARTED` is made again too, as a new request,
+    since its `id`'s answer is that refusal; one its caller named keeps its name."""
+    named = "id" in given
     given = {"id": secrets.token_hex(16), **given}
     for _ in range(ASK_TRIES - 1):
         try:
-            return call(tool, given)
+            text, failed = call(tool, given)
         except Unreached as error:
-            print(
-                f"rosadelmar: {error}; asking again as {given['id']}", file=sys.stderr, flush=True
-            )
-            time.sleep(AGAIN_SECONDS)
+            why = str(error)
+        else:
+            if not failed or NOT_STARTED not in text:
+                return text, failed
+            why = NOT_STARTED.partition(":")[0]
+            if not named:
+                given["id"] = secrets.token_hex(16)
+        print(f"rosadelmar: {why}; asking again as {given['id']}", file=sys.stderr, flush=True)
+        time.sleep(AGAIN_SECONDS)
     return call(tool, given)
 
 
