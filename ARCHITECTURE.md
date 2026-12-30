@@ -174,7 +174,8 @@ if it changes what it holds. Where the older list's method answers with nothing,
 value can be set. A lab's mode is set only where offered. A refusal ends the turn before its
 prompt. The record keeps what was asked and what the agent holds, each value with its displayed
 name. A change during a turn goes in the record too. The next turn restores what was settled,
-unless the person has switched settings.
+unless the person has switched settings. Once its turn has ended, an agent that offers to close its
+session (ACP's `session/close`) is asked to, and then its stdin closes.
 
 Each check, sign-in and quota reading starts in a folder of Durin's own
 (`~/.local/state/durin/tmp`, `harnesses.temporary`), whatever `TMPDIR` names, and leaves nothing

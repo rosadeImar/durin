@@ -137,9 +137,10 @@ class Facts:
     registry, its own ``command`` with the arguments that start its ACP (``serve``), and the
     variable its own chat's shell holds (``chat``, by its name or, ending in ``*``, its prefix); the
     session ``mode`` with no approvals and no sandbox; what its session is opened with beside ACP's
-    own (``meta``); its variables (``env``: a value may hold ``{model}`` and ``{effort}``, left out
-    where the session names none, ``{session}``, the session's own folder, or ``~``, and a table is
-    given as JSON), and those it needs on Linux with no display (``displayless``); a program of the
+    own (``meta``); its variables (``env``: a value, or a name in a table, may hold ``{model}``,
+    ``{effort}`` and ``{lab}``, the folder its agent works in, left out where the session names
+    none, ``{session}``, the session's own folder, or ``~``, and a table is given as JSON), and
+    those it needs on Linux with no display (``displayless``); a program of the
     person's own a variable names to it (``runs``), the oldest version of these that takes what a
     turn gives it (``least``), and where the copy it came with lies, for a person with none
     (``bundled``: ``_bundled``); a folder of the session's own a variable names, which links the
@@ -446,11 +447,11 @@ def _environment(
 
     def filled(value: Any) -> Any:
         if isinstance(value, Mapping):
-            parts = {name: filled(part) for name, part in value.items()}
-            return {name: part for name, part in parts.items() if part is not None}
+            parts = {filled(name): filled(part) for name, part in value.items()}
+            return {name: part for name, part in parts.items() if None not in (name, part)}
         if not isinstance(value, str):
             return value
-        if value in ("{model}", "{effort}"):
+        if value in ("{model}", "{effort}", "{lab}"):
             return given.get(value.strip("{}"))
         if value.startswith("~"):
             return str(logins.rooted(Path(value).expanduser(), account))
@@ -2395,7 +2396,13 @@ def start(
         *harness.start,
     ]
     environment = _environment(
-        harness, held, account, model=named, effort=effort, session=str(directory / acp.HOME)
+        harness,
+        held,
+        account,
+        model=named,
+        effort=effort,
+        session=str(directory / acp.HOME),
+        lab=str((directory / "lab").resolve()),
     )
     # Its person's login's copies as they stand, which its own folder links.
     if account is None and (signed := login(harness)) is not None:

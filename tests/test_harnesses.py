@@ -518,6 +518,19 @@ def test_the_asked_model_offers_effort_and_forgets_it_on_resume(turn):
     ] == ["two", "high", "high"]
 
 
+@pytest.mark.parametrize("closes", [True, False])
+def test_an_agent_that_closes_sessions_is_asked_to_as_its_turn_ends(turn, closes):
+    """codex-acp, ended while it still asked Codex what commands a session has, said on every short
+    turn that Codex had gone."""
+    events, rows = turn("one", closes=closes)
+    assert events[-1]["type"] == "end"
+    said = [row["message"].get("method") for row in rows if row["from"] == "client"]
+    assert said[-1] == ("session/close" if closes else "session/prompt")
+    assert (rows[-1]["from"], rows[-1].get("message", {}).get("result")) == (
+        ("agent", {}) if closes else ("durin", None)
+    )
+
+
 def test_a_name_the_agent_takes_is_known_until_its_displayed_name_moves(turn):
     settings = {"models": {"one": [], "two": []}, "aliases": {"another": "two"}}
     events, _ = turn("another", **settings)
@@ -811,6 +824,12 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     command, environment, _ = harnesses.start(codex, "gpt-6-luna", "low", tmp_path / "b")
     given = json.loads(environment["CODEX_CONFIG"])
     assert (given["model"], given["model_reasoning_effort"]) == ("gpt-6-luna", "low")
+    # By the folder it works in, which Codex would else say on every turn that it does not trust;
+    # and by none where there is no lab, as its plan's limits are read.
+    trusted = {str((tmp_path / "b" / "lab").resolve()): {"trust_level": "trusted"}}
+    assert given["projects"] == trusted
+    unopened = harnesses._environment(codex, harnesses.facts("codex"), session=str(tmp_path))
+    assert json.loads(unopened["CODEX_CONFIG"])["projects"] == {}
     own = Path(environment["CODEX_HOME"])
     assert own.is_relative_to(tmp_path / "b") and [path.name for path in own.iterdir()] == [
         "auth.json"
