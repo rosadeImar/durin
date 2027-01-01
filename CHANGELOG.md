@@ -3,6 +3,30 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.8.5
+
+- **Codex no longer says on every turn that its folder is not trusted.** It read the folder's
+  `.codex` before its adapter had said the folder was trusted. Durin now names the folder an agent
+  works in as trusted when it starts Codex.
+- **A Codex agent makes room in its context sooner, between turns.** Once an answer ends a turn past
+  80% of what its model's context can hold, Codex compacts its history there and then. Before, it
+  waited until about 95%, and compacted before its next request.
+- **An agent's session is closed before its program is ended,** where its harness offers that. A
+  short turn of Codex's could end with a message that Codex had gone.
+- **`rosadelmar` asks again by itself where nothing was started.** A command that reached Rosadelmar
+  while a part of it was being replaced failed with "nothing was started: ask again in a moment".
+  Now it is asked up to five times, as it is where the site does not answer.
+- **An agent can say how long a job may run:** `work --wall-seconds N`, or `wall_seconds=N` from
+  Python, where its run offers it.
+- **Large files a job makes on your computer can go straight to the run's store,** by links the run
+  signs, where the run asks for it. A file that cannot go that way, or that holds a login, comes back
+  through the relay as before, with the login masked, so none is lost.
+- **For a program that hosts Durin's sessions,** `durin.session.frames` now holds both ends of a
+  session's files, `durin.session.doors.Doors` the outer ends of a wall's doors, and
+  `relay.negotiate_wire` the number an agent is opened at on a computer of another release. The wire
+  is now 5, for the large files above, and agents of 3 and 4 are served as before. None of this
+  changes what your computer runs.
+
 ## 2.8.4
 
 - **"Update & re-check" on the website is acted on at once.** Your computer starts each agent you
