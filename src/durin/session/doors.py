@@ -10,12 +10,18 @@ loopback, by a door of ``durin.session.door`` that stands in the room's network,
 computer makes no room to hold, as a Mac, at one port of the computer's, the one address the
 commands' sandbox leaves them. ``served`` is the other way: a program that serves in a held room,
 as a harness's command server, reached at an address of the computer's.
+
+``Doors`` are the outer ends of a container's doors, for a wall (``session_program.walled``) that
+runs a walled agent's turn in one: its container's first process (``durin.session.door``) is their
+inner end.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
+import shutil
 import socket
 import subprocess
 import sys
@@ -25,17 +31,21 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
+from typing import Self
 from urllib.parse import urlsplit
 
 from durin.session import door, isolation, proxy
 from durin.session.clone import ENVIRONMENT
-from durin.session.session_program import Network, proxy_environment
+from durin.session.session_program import PROXY, Network, proxy_environment
 
 LOOPBACK = "127.0.0.1"
 # Where a held room's commands find their proxy, on a loopback that is the room's alone.
 PORT = 4128
 # The longest a door may take to stand in its room.
 SECONDS = 30
+# Where a container finds the folder of its doors (``Doors.folder``), which its wall binds there.
+INSIDE = Path("/run/doors")
+_HOSTS = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n"
 
 
 def origin(git: Path) -> tuple[str, int] | None:
@@ -86,6 +96,77 @@ class RoomDoors:
                 with _standing(door.listening(outer), serve):
                     async with _inside(room, "--listen", LOOPBACK, str(PORT), outer):
                         yield replace(fence, room=room), proxy_environment(_url(PORT))
+
+
+class Doors:
+    """The outer ends of a walled turn's doors, which its wall holds while it runs, each a Unix
+    socket of a ``folder`` of their own, bound into the container at ``INSIDE``, and each the other
+    end of an address of the container's loopback (``listening``: the address and the socket's
+    name). The model's door is at the address of a ``model`` at this machine's loopback, to which it
+    carries every connection. The proxy is there for a network that reaches any host, for a model
+    that is elsewhere, whose endpoint it lets through, and for ``hosts``, each a ``host:port`` it
+    lets through whatever the network, as those a login refreshes at. ``environment`` points the
+    container's program at the proxy, where there is one. The folder also holds the names of the
+    container's loopback (``hosts``), for a world that has none. It is made in ``directory``, whose
+    path is short: a socket's holds 108 characters at most."""
+
+    def __init__(
+        self,
+        model: str,
+        network: Network,
+        hosts: tuple[str, ...] = (),
+        *,
+        directory: str | Path = "/tmp",
+    ) -> None:
+        address = urlsplit(model)
+        host = address.hostname or ""
+        port = address.port or (443 if address.scheme == "https" else 80)
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = False
+        self.folder = Path(tempfile.mkdtemp(prefix="doors-", dir=directory))
+        (self.folder / "hosts").write_text(_HOSTS)
+        self.listening: list[tuple[str, int, str]] = []
+        self.environment: dict[str, str] = {}
+        self._listeners: list[socket.socket] = []
+        self._carried = door.Carried()
+        if loopback:
+            connect = partial(socket.create_connection, (host, port))
+            self._open(host, port, "model", partial(door.carry, connect=connect))
+        if network.reach or hosts or not loopback:
+            endpoints = frozenset(
+                (*(() if loopback else ((host, port),)), *(_endpoint(each) for each in hosts))
+            )
+            self._open(*PROXY, "proxy", partial(proxy.serve, network=network, model=endpoints))
+            self.environment = proxy_environment()
+
+    def _open(
+        self, host: str, port: int, name: str, serve: Callable[[socket.socket, door.Carried], None]
+    ) -> None:
+        listener = door.listening(str(self.folder / name))
+        self._listeners.append(listener)
+        self.listening.append((host, port, name))
+        threading.Thread(target=serve, args=(listener, self._carried), daemon=True).start()
+
+    def close(self) -> None:
+        """End the doors and every connection they carry, and remove their folder."""
+        for listener in self._listeners:
+            door.shut(listener, self._carried)
+        self._carried.end()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+def _endpoint(host: str) -> tuple[str, int]:
+    """A ``host:port`` as the proxy matches an endpoint."""
+    name, _, port = host.rpartition(":")
+    return name.lower(), int(port)
 
 
 @contextlib.asynccontextmanager
@@ -153,4 +234,4 @@ async def _inside(room: int, *doors: str) -> AsyncIterator[None]:
             await isolation.stop_async(process)
 
 
-__all__ = ["RoomDoors", "origin", "served"]
+__all__ = ["INSIDE", "Doors", "RoomDoors", "origin", "served"]

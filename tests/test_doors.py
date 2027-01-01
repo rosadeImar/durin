@@ -29,8 +29,8 @@ import pytest
 from durin.computer import host
 from durin.rosadelmar import relay
 from durin.session import door, doors, isolation, proxy, session_program
-from durin.session.doors import RoomDoors
-from durin.session.session_program import Network
+from durin.session.doors import Doors, RoomDoors
+from durin.session.session_program import PROXY, Network, proxy_environment
 
 OFF = Network(())
 SANDBOXED = pytest.mark.skipif(
@@ -432,3 +432,53 @@ def test_a_session_reaches_the_origin_its_run_laid_and_none_its_agent_writes(tmp
     asyncio.run(served({**opened, "held": {}}))
     assert (OFF, ("git.example.com", 443)) in given
     assert not any(origin and origin[0] == "out.example.com" for _, origin in given)
+
+
+def _through(path: Path, url: str) -> int:
+    """The status of a plain request of ``url`` sent to the Unix socket at ``path``."""
+    client = http.client.HTTPConnection("none", timeout=10)
+    client.sock = door.unix(str(path))
+    with contextlib.closing(client):
+        client.request("GET", url)
+        return client.getresponse().status
+
+
+def test_a_walls_model_on_this_machine_has_a_door_of_its_own_and_nothing_else():
+    """At the address its program calls it at, so that a network that is off needs no proxy; and
+    the doors end with their turn, with what they carry."""
+    with _site() as there:
+        with Doors(f"http://127.0.0.1:{there}/v1", OFF) as opened:
+            assert opened.listening == [("127.0.0.1", there, "model")]
+            assert opened.environment == {}
+            assert "127.0.0.1\tlocalhost" in (opened.folder / "hosts").read_text()
+            assert _through(opened.folder / "model", "/") == 200
+            held = door.unix(str(opened.folder / "model"))
+            held.settimeout(10)
+            held.sendall(b"GET / HTTP/1.1\r\n\r\n")
+            assert held.recv(4) == b"HTTP"
+        with held:
+            while held.recv(65536):
+                pass
+        assert not opened.folder.exists()
+
+
+def test_a_walls_proxy_lets_through_its_model_elsewhere_and_its_hosts_alone():
+    """With its network off. ``localhost`` is a name as any other, not this machine's address."""
+    with _site() as model, _site() as login, _site() as other, tempfile.TemporaryDirectory() as at:
+        url, hosts = f"http://localhost:{model}/v1", (f"LocalHost:{login}",)
+        with Doors(url, OFF, hosts, directory=at) as opened:
+            assert opened.folder.parent == Path(at)
+            assert opened.listening == [(*PROXY, "proxy")]
+            assert opened.environment == proxy_environment()
+            asked = [
+                _through(opened.folder / "proxy", f"http://localhost:{port}/")
+                for port in (model, login, other)
+            ]
+        assert asked == [200, 200, 403]
+
+
+def test_a_wall_whose_model_is_here_still_has_a_proxy_for_what_its_network_reaches():
+    with Doors("http://[::1]:8080", Network(("pypi.org",))) as opened:
+        assert opened.listening == [("::1", 8080, "model"), (*PROXY, "proxy")]
+        # The model is at its own door, never at the proxy.
+        assert _through(opened.folder / "proxy", "http://[::1]:8080/") == 403

@@ -53,7 +53,9 @@ folder, its session and its turns.
    all it runs to a share of the memory and a number of tasks (`durin.computer.service`).
 3. **A run opens a session.** Rosadelmar's end of the run sends an `open` frame through the relay:
    the agent's model and effort, the harness it runs on, its folders and the files they hold, its
-   network and its texts. Frames carry a session's files both ways (`durin.session.frames`).
+   network and its texts. Frames carry a session's files both ways, and `durin.session.frames`
+   holds both ends of that: what the computer sends up, and what Rosadelmar's end lays here and the
+   boundary it writes what comes up through (`Receiver`).
 4. **The host lays its folders.** It asks for the files this computer lacks, which come in frames
    or by a link the run signs (`durin.rosadelmar.links`), keeps each once by its SHA-256 in its
    cache (`host.Cache`), and lays the agent's folders from there under `~/durin/runs/RUN`. A task's
@@ -350,7 +352,8 @@ rests a walled agent and says why. What a wall is given and must do is the docst
   program it stops (`isolation.GRACE_SECONDS`), then stop its room and end within `ROOM_SECONDS`
   more, after which the host kills it. Where the document grants the agent a network, serve it as
   an HTTP proxy inside the wall at `PROXY`, which the agent's environment names
-  (`proxy_environment`).
+  (`proxy_environment`). `durin.session.doors.Doors` are the outer ends of such a wall's doors, to
+  the model and to the proxy, and `durin.session.door` the inner ones.
 
 ## Releases and updates
 
