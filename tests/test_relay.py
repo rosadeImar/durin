@@ -25,14 +25,17 @@ from durin.computer import host
 from durin.rosadelmar import relay as relays
 from durin.rosadelmar import site
 from durin.rosadelmar.relay import (
+    LABS,
     PIECE,
     RUNS,
     SOCKET,
     WHOLE,
+    WIRE,
     Computer,
     Refused,
     Relay,
     Unpaired,
+    negotiate_wire,
     runs,
 )
 
@@ -953,3 +956,18 @@ def test_a_frame_the_relay_never_receipts_closes_the_connection_which_dials_agai
     later = [said["frame"] for said in came[2] if "id" in said]
     assert {"kind": "said"} in first
     assert {"kind": "said"} in later
+
+
+@pytest.mark.parametrize(
+    ("said", "opened"),
+    [
+        (None, WIRE),
+        ([LABS, WIRE], WIRE),
+        ([LABS, WIRE - 1], WIRE - 1),
+        ([LABS, WIRE + 3], WIRE),
+        ([1, LABS - 1], LABS),
+    ],
+)
+def test_a_lab_opens_at_the_newest_number_both_ends_serve(said, opened):
+    """So that a run opens its agents on a computer of an older release, and of a newer one."""
+    assert negotiate_wire(said) == opened

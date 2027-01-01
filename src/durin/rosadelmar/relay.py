@@ -103,7 +103,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from socket import SOL_SOCKET
 from typing import Any
 from urllib.parse import quote
@@ -140,6 +140,9 @@ WIRE = 5
 # before our end is pinned to it. A release that raises `LABS` past a number is named to no one
 # while a run that speaks that number lives.
 LABS = 3
+# The oldest number whose wake may switch a lab's model and effort on the thread it is on: our end
+# never switches a lab it opened at an older one.
+SWITCHES = 4
 # The number our end says of every session but a lab, which no number since 2 changed.
 OTHERS = 2
 # The number of how a computer dials the relay, which is the dial's own and not the open's: raised
@@ -222,6 +225,13 @@ class Unpaired(Exception):
     """The relay refused a computer (401): its key, its person having revoked it or being no longer
     on the website's people list, or its durin, older than the website's ``min_version``
     (``outdated``), which its person updates and pairs nothing again for."""
+
+
+def negotiate_wire(said: Sequence[int] | None) -> int:
+    """The number our end opens a lab at on a computer whose word says its host serves the labs of
+    ``said``, its oldest and newest numbers: the newest of them within ours (``LABS`` to ``WIRE``),
+    and ours where it says none, as a host did before its word held them."""
+    return WIRE if said is None else max(LABS, min(WIRE, said[-1]))
 
 
 def runs(url: str, token: str) -> dict[str, Any]:
@@ -973,6 +983,7 @@ __all__ = [
     "RUNS",
     "SITE",
     "SOCKET",
+    "SWITCHES",
     "TOLD",
     "WHOLE",
     "timed",
@@ -980,6 +991,7 @@ __all__ = [
     "Refused",
     "Relay",
     "Unpaired",
+    "negotiate_wire",
     "refusal",
     "release",
     "runs",
