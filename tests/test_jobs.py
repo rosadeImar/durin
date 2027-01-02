@@ -274,6 +274,103 @@ def test_a_large_output_goes_to_its_runs_store_or_else_comes_home(computer, monk
     assert said == home.keys()
 
 
+@pytest.mark.parametrize("when", ["it lacks a file", "it runs", "it stores", "it has ended"])
+def test_a_job_whose_board_moves_is_heard_whole_by_the_end_it_moves_to(computer, monkeypatch, when):
+    """The end a board moves to sends the job again and has heard nothing of it. The job goes on,
+    begun once, and that end has its logs, its outputs and its end from their start, and is asked
+    again for what the one before it did not give; a piece that set out for that one spoils
+    nothing."""
+    monkeypatch.setattr(jobs, "LIVE_SECONDS", 0.05)
+    (computer.directory / "lab" / "model.bin").write_text(POINTER)
+    store, go = computer.tmp / "store", computer.tmp / "go"
+    store.write_bytes(DATA)
+    (computer.directory.parent / "tools" / "body.py").write_text(
+        "import os, sys, time\n"
+        "print('begun', flush=True)\n"
+        f"while not os.path.exists({str(go)!r}):\n    time.sleep(0.01)\n"
+        "print('over')\n"
+        "os.makedirs(os.path.join(os.environ['COMPUTE_OUTPUT'], 'made'))\n"
+        "for name, size in (('small', 10), ('large', 2000)):\n"
+        "    with open(os.path.join(os.environ['COMPUTE_OUTPUT'], 'made', name), 'w') as out:\n"
+        "        out.write('x' * size)\n"
+    )
+    job = {**_job([SHA]), "home": 1000, "store_puts": True}
+    if when != "it runs":
+        go.touch()
+    sign = {"it lacks a file": "lacks", "it runs": "log", "it stores": "puts"}.get(when, "ended")
+
+    async def run() -> dict:
+        loop, seen = asyncio.get_running_loop(), asyncio.Event()
+        ends = [jobs.Jobs()]
+
+        async def send(frame) -> None:
+            first = len(ends) == 1
+            if first and sign in frame:
+                seen.set()  # and the end it is sent to has gone
+                return
+            for answer in ends[-1].received(frame):
+                await runs.handle(answer)
+
+        python = SimpleNamespace(python=(Path(sys.executable).parent,))
+        session = SimpleNamespace(directory=computer.directory, lab=python)
+        root = computer.directory.parents[1]
+        runs = Runs(session, root, send, mask.Mask(computer.directory), computer.cache)
+
+        def asked(end: jobs.Jobs, name: str) -> asyncio.Task:
+            end.bind(lambda frame: asyncio.run_coroutine_threadsafe(runs.handle(frame), loop))
+            held = computer.tmp / name
+            return asyncio.create_task(
+                asyncio.to_thread(
+                    end.run,
+                    job,
+                    logs=held / "logs",
+                    files=held / "files",
+                    links=lambda lacks: {sha: _linked(store) for sha in lacks},
+                    puts=dict.fromkeys,
+                )
+            )
+
+        before = asked(ends[0], "before")
+        await asyncio.wait_for(seen.wait(), 30)
+        moved = jobs.Jobs()
+        down = moved.bind
+
+        def late(send_down) -> None:
+            def first(frame) -> None:
+                stray = {"log": "stdout.log", "offset": 6, "data": jobs.encoded(b"late")}
+                moved.received({"kind": "job", "job": "one", **stray})
+                down(send_down)
+                send_down(frame)
+
+            down(first)
+
+        monkeypatch.setattr(moved, "bind", late)
+        ends.append(moved)
+        after = asked(moved, "after")
+        try:
+            async with asyncio.timeout(20):
+                if when == "it runs":
+                    while moved.logged("one") != len("begun\n"):
+                        await asyncio.sleep(0.01)
+                    assert moved.reading("one")["where"] == "running"
+                    go.touch()
+                result = await asyncio.shield(after)
+                await asyncio.gather(*runs.tasks.values())
+                return result
+        finally:
+            go.touch()
+            for end in ends:
+                end.close("it has gone")
+            await asyncio.gather(before, after)
+
+    result = asyncio.run(run())
+    assert result["status"]["state"] == "succeeded", result
+    assert (computer.tmp / "after/logs/stdout.log").read_text() == "begun\nover\n"
+    assert (computer.tmp / "after/files/small").read_text() == "x" * 10
+    assert result["on_computer"] == {"large": 2000} and jobs._HELD == 0
+    assert not any((computer.directory.parents[1] / jobs.KEEP).glob("*/*"))
+
+
 def test_a_job_holds_its_sessions_memory_while_it_runs(computer):
     """What a job holds is its session's, beside its turn's (``durin.computer.resources``): the job
     here runs until it has been seen."""

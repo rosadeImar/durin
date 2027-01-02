@@ -88,7 +88,10 @@ folder, its session and its turns.
    session's socket, which the host carries to Rosadelmar, and owns a job from end to end: the
    commit of the agent's folder, its large files, and the files it brings back, laid before the
    result is said to be read. Jobs asked together (`rmd.parallel`) run over one commit, and their
-   files are laid once all have ended.
+   files are laid once all have ended. `work --detach-after SECONDS` stays that long for its job and
+   then leaves it running, with the folder as it was, for `result` to read. Of a job's output longer
+   than 64 KiB the agent is given the end, and all of it is kept in its folder's `.rmd/output`, which
+   Git is told to ignore and where the newest 50 stay.
    A run may lay its own client and commands in the session's folder, `tools/rmd.py` and
    `tools/lab_cli.py`. `lab_cli.configure` then copies them into the session's `client/`, which the
    agent's room holds read-only, and the shell runs them in place of this release's: they use the

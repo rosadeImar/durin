@@ -261,6 +261,155 @@ def test_a_detached_jobs_result_lays_its_files_before_it_is_said_read(
     ]
 
 
+@pytest.mark.parametrize("client", ["command", "script"])
+def test_a_job_its_caller_stays_for_no_longer_runs_on_and_is_read_later(
+    monkeypatch, clone, tmp_path, capfd, client
+):
+    """One that ends in time is whole. One that does not is left as ``detach`` leaves it: what its
+    pushes laid is put back, nothing cancels it, and its caller is told how to read it, or that it
+    may end its turn, and not that it should."""
+    push = made(tmp_path / "push", code_py="half\n", half_txt="half\n")["output_path"]
+    end = {**made(tmp_path / "end", out_txt="whole\n"), "stdout": "all\n", "stderr": ""}
+    left = threading.Event()
+
+    def answer(call):
+        name = call.get("request_id", "")
+        if call["operation"] == "result":
+            yield {"request_id": name, **end}
+            return
+        yield {"request_id": call["command"], "cores": 1}
+        if call["command"] == "slow":
+            yield {"pushed": {"path": push, "files": ["code.py", "half.txt"]}}
+            until(clone / "half.txt")
+            assert left.wait(10)
+            yield None
+        yield {**end, "output_digests": {}}
+
+    def work(line: str, seconds: float) -> dict:
+        if client == "script":
+            return rmd.work(line, detach_after=seconds)
+        # Its own process, with pipes, as a harness's shell runs it.
+        folder = os.environ["PATH"].split(":")[0]
+        words = ["work", "--detach-after", str(seconds), "--", line]
+        ran = subprocess.run(
+            [sys.executable, "-I", lab_cli.__file__, folder, *words], capture_output=True, text=True
+        )
+        assert ran.returncode == 0, ran.stderr
+        sys.stderr.write(ran.stderr)
+        return {"stdout": ran.stdout} if line == "fast" else json.loads(ran.stdout)
+
+    with session(monkeypatch, answer) as heard:
+        assert work("fast", 60)["stdout"] == "all\n"
+        assert "background" not in capfd.readouterr().err
+        assert work("slow", 1) == {"request_id": "slow", "status": "running", "detached": True}
+        assert (clone / "code.py").read_text() == "code\n" and not (clone / "half.txt").exists()
+        left.set()
+        reads = {
+            "command": "run `result slow --wait`",
+            "script": "call rmd.result('slow', wait=True)",
+        }
+        assert capfd.readouterr().err.endswith(
+            f"[work] slow is still running in the background: {reads[client]} when you want its "
+            "output, or if you end your turn, you'll be woken when it finishes.\n"
+        )
+        assert rmd.result("slow", wait=True)["stdout"] == "all\n"
+    assert (clone / "out.txt").read_text() == "whole\n"
+    asked = [each["operation"] for each in heard if isinstance(each, dict)]
+    assert asked == ["work", "work", "result"]
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["clone", "worktree"])
+@pytest.mark.parametrize("how", ["pushed", "ended", "filed", "read later"])
+def test_a_long_output_is_given_by_its_end_and_kept_whole_where_no_commit_takes_it(
+    monkeypatch, clone, tmp_path, how, linked
+):
+    """Its end is cut at a character, and the line after it names the file. The next work command
+    sends its job none of the folder they are in, where the newest stay."""
+    if linked:
+        named = ["-c", "user.name=lab", "-c", "user.email=lab@lab"]
+        subprocess.check_call(["git", *named, "commit", "-q", "--allow-empty", "-m", "Original"])
+        clone = tmp_path / "linked"
+        subprocess.check_call(["git", "worktree", "add", "-q", str(clone)])
+        monkeypatch.chdir(clone)
+        (clone / "code.py").write_text("code\n")
+    whole = {"stdout": "é" * 50_000 + "\n", "stderr": "short\n"}
+    size = len(whole["stdout"].encode())
+    filed = tmp_path / "stdout.log"
+    filed.write_text(whole["stdout"])
+    end = {**made(tmp_path / "end"), **whole}
+    if how in ("filed", "read later"):
+        place = os.path.relpath(filed, clone)
+        end |= {"stdout": whole["stdout"][-9:], "stdout_file": place, "stdout_bytes": size}
+    kept = clone / ".rmd" / "output"
+
+    def answer(call):
+        if call["operation"] == "result":
+            yield {"request_id": "w-1", **end}
+            return
+        yield {"request_id": "w-1", "cores": 1}
+        if how == "pushed":
+            yield {"pushed": {"stdout": whole["stdout"][:40_000], "files": [], "path": None}}
+            yield {**end, "stdout": whole["stdout"][40_000:]}
+        else:
+            yield end
+
+    with session(monkeypatch, answer) as heard:
+        done = rmd.result("w-1") if how == "read later" else rmd.work("make")
+        footer = f"\n[full stdout ({size} bytes) saved to .rmd/output/w-1.stdout.log]\n"
+        text = done["stdout"].removesuffix(footer)
+        assert done["stdout"] == text + footer and done["stderr"] == "short\n"
+        assert whole["stdout"].endswith(text)
+        assert rmd.STREAM_TAIL_BYTES - 1 == len(text.encode())
+        assert [path.name for path in kept.iterdir()] == ["w-1.stdout.log"]
+        assert (kept / "w-1.stdout.log").read_text() == whole["stdout"]
+
+        for age in range(rmd.OUTPUTS_KEPT + 5):
+            (kept / f"old-{age}.stderr.log").touch()
+            os.utime(kept / f"old-{age}.stderr.log", (1000 - age, 1000 - age))
+        rmd.work("make")
+    commit = [each for each in heard if isinstance(each, dict)][-1]["commit"]
+    listed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", commit], text=True)
+    assert listed == "code.py\n"
+    stay = {f"old-{age}.stderr.log" for age in range(rmd.OUTPUTS_KEPT - 1)}
+    assert {path.name for path in kept.iterdir()} == {"w-1.stdout.log", *stay}
+    exclude = subprocess.check_output(["git", "rev-parse", "--git-path", "info/exclude"], text=True)
+    assert Path(exclude.strip()).read_text().count("/.rmd/") == 1
+
+
+def test_a_command_prints_a_long_output_as_it_comes_only_so_far_and_then_its_end(
+    monkeypatch, clone, tmp_path, capfd
+):
+    """A harness keeps what its shell prints, so a noisy job is cut there as it runs too."""
+    end, pieces = made(tmp_path / "end"), [letter * 50_000 for letter in "abcd"]
+
+    def answer(call):
+        yield {"request_id": "w-1", "cores": 1}
+        for piece in pieces[:3]:
+            yield {"pushed": {"stdout": piece, "files": [], "path": None}}
+        yield {**end, "stdout": pieces[3]}
+
+    with session(monkeypatch, answer):
+        folder = os.environ["PATH"].split(":")[0]
+        assert lab_cli.main(["lab_cli.py", folder, "work", "--", "make"]) == 0
+    tail = "".join(pieces)[-rmd.STREAM_TAIL_BYTES :]
+    assert capfd.readouterr().out == (
+        f"{pieces[0]}\n[{150_000 - len(tail)} bytes left out]\n{tail}"
+        "\n[full stdout (200000 bytes) saved to .rmd/output/w-1.stdout.log]\n"
+    )
+    assert (clone / ".rmd/output/w-1.stdout.log").read_text() == "".join(pieces)
+
+
+def test_an_output_that_cannot_be_kept_is_said_so_and_costs_the_job_nothing(
+    monkeypatch, clone, tmp_path
+):
+    (clone / ".rmd").symlink_to(tmp_path)
+    end = {**made(tmp_path / "end"), "stdout": "x" * 70_000}
+    with session(monkeypatch, lambda call: [{"request_id": "w-1", "cores": 1}, end]):
+        done = rmd.work("make")
+    assert done["exit_code"] == 0 and "(70000 bytes) not saved: " in done["stdout"]
+    assert not (tmp_path / "output").exists()
+
+
 def test_work_commands_at_once_run_over_one_snapshot_and_lay_their_files_in_their_order(
     monkeypatch, clone, tmp_path
 ):
@@ -372,6 +521,9 @@ def test_a_work_command_alone_among_other_calls_lays_its_pushes_as_they_come(
         (WORK, {"gpus": -1}, "whole number, 0 or above, not -1"),
         (WORK, {"gpus": 0.5}, "whole number, 0 or above, not 0.5"),
         (WORK, {"memory": "8Q"}, "'8Q'"),
+        (WORK, {"detach_after": -1}, "0 or above, not -1"),
+        (WORK, {"detach_after": float("nan")}, "0 or above, not nan"),
+        (WORK, {"detach_after": float("inf")}, "0 or above, not inf"),
         (WORK, {"with_paths": [""]}, "names no path"),
         (None, {}, "work is not enabled for this session"),
     ],

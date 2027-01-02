@@ -527,12 +527,12 @@ def test_interrupting_or_detaching_followed_work_never_clobbers_workspace(clone,
                 proc.send_signal(signal.SIGTERM)
                 assert proc.wait(timeout=10) == 128 + signal.SIGTERM
                 again = {
-                    "command": "or run result r1 --wait.",
-                    "script": "or call rmd.result('r1', wait=True).",
+                    "command": "run `result r1 --wait`",
+                    "script": "call rmd.result('r1', wait=True)",
                 }
                 assert (
-                    "[work] r1 is still running (not cancelled): end your turn to wake on it, "
-                    + again[client]
+                    f"[work] r1 is still running in the background: {again[client]} when you want "
+                    "its output, or if you end your turn, you'll be woken when it finishes.\n"
                 ) in proc.stderr.read().decode()
             elif how == "stderr_closed":
                 proc.stderr.close()
@@ -578,8 +578,10 @@ def test_a_grade_is_named_by_its_line_whatever_ends_it():
         assert lab_cli.requests(output) == {"grade": ["one"], "work": ["two"]}
 
 
-def test_wait_readable_closes_kqueue_without_context_manager(monkeypatch):
-    """CPython's ``select.kqueue`` exposes ``.close()`` without ``__enter__``/``__exit__``."""
+@pytest.mark.parametrize("silent", [False, True])
+def test_wait_readable_closes_kqueue_without_context_manager(monkeypatch, silent):
+    """CPython's ``select.kqueue`` exposes ``.close()`` without ``__enter__``/``__exit__``. A wait
+    that is given a time ends at it, where nothing comes."""
     import select as select_mod
     from types import SimpleNamespace
 
@@ -593,6 +595,9 @@ def test_wait_readable_closes_kqueue_without_context_manager(monkeypatch):
             self.calls += 1
             if changelist is not None:
                 assert max_events == 0 and timeout == 0
+                return []
+            if silent:
+                time.sleep(timeout)
                 return []
             if self.calls == 2:
                 # Initial writable edge on stderr pipe without EOF.
@@ -621,5 +626,9 @@ def test_wait_readable_closes_kqueue_without_context_manager(monkeypatch):
 
     reader = rmd._Reader(SimpleNamespace(fileno=lambda: 11))
     monkeypatch.setattr(reader, "detached", lambda: False)
-    reader._wait_readable(22)
+    if silent:
+        with pytest.raises(TimeoutError):
+            reader._wait_readable(22, time.monotonic() + 0.05)
+    else:
+        reader._wait_readable(22)
     assert closed == [True]
