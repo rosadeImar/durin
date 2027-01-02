@@ -9,6 +9,7 @@ starts.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import json
@@ -28,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from verifier.confine import ONE_THREAD, can_confine, seatbelt_command, task_data
+from verifier.confine import ONE_THREAD, can_confine, exit_reason, seatbelt_command, task_data
 from verifier.contract import Data
 from verifier.program import (
     GRADING,
@@ -134,19 +135,25 @@ def _roots(python: str) -> tuple[Path, ...]:
     return Path(python), *map(Path, dict.fromkeys(json.loads(said.stdout)))
 
 
-def _less(path: Path, apart: Sequence[Path]) -> Iterator[Path]:
-    """What to grant of `path` so that nothing in `apart` is. A fence takes nothing back from a
-    folder it grants, so one that holds any of `apart` is granted by its entries, but for links,
-    each of which would grant what it leads to."""
+def _exclude_paths(path: Path, excluded: Sequence[Path]) -> Iterator[Path]:
+    """What to grant of `path` so that nothing of `excluded`, paths with their links followed, is.
+    A fence takes nothing back from a folder it grants, so one that holds any of them is granted by
+    its entries, but for links, each of which would grant what it leads to. One whose entries this
+    user may not list grants none."""
     real = path.resolve()
-    if any(real.is_relative_to(each) for each in apart):
+    if any(real.is_relative_to(each) for each in excluded):
         return
-    if not any(each.is_relative_to(real) for each in apart):
+    within: dict[str, list[Path]] = {}  # by the entry that is or holds it
+    for each in excluded:
+        if each.is_relative_to(real):
+            within.setdefault(each.relative_to(real).parts[0], []).append(each)
+    if not within:
         yield path
         return
-    for entry in path.iterdir():
-        if not entry.is_symlink():
-            yield from _less(entry, apart)
+    with contextlib.suppress(PermissionError):
+        for entry in path.iterdir():
+            if not entry.is_symlink():
+                yield from _exclude_paths(entry, within.get(entry.name, ()))
 
 
 def _taken(call: Callable, **named: Any) -> dict[str, Any]:
@@ -270,17 +277,16 @@ class _Crew:
     ) -> subprocess.Popen:
         """The process of `role`, with its `order` on its standard input, where no other process
         can read it, and the descriptors `held`. It reads what every process may and `readable`,
-        less any folder that holds what is `hidden` from it. It has `cores` with all it starts,
-        and a library starts `threads` in each."""
+        less what is `hidden` from it. It has `cores` with all it starts, and a library starts
+        `threads` in each."""
         writable = list(writable)
         for folder in writable:
             folder.mkdir(parents=True, exist_ok=True)
+        excluded = [*self._apart, *(path.resolve() for path in hidden)]
         named = [path for path in (*self._shared, *readable) if path.exists()]
-        reads = dict.fromkeys(part for path in named for part in _less(path, self._apart))
-        hides = [path.resolve() for path in hidden]
-        granted = [
-            path for path in reads if not any(each.is_relative_to(path.resolve()) for each in hides)
-        ]
+        granted = list(
+            dict.fromkeys(part for path in named for part in _exclude_paths(path, excluded))
+        )
         order = order | {
             "tie": self._tie,
             "fence": self._fence,
@@ -363,8 +369,9 @@ class _Crew:
         if not FORK and process.returncode is None:
             _kill(process)
 
-    def ended(self, process: subprocess.Popen) -> None:
-        """Wait for a process that was told to end, and count what it used with all it started."""
+    def ended(self, process: subprocess.Popen) -> str | None:
+        """Wait for a process that was told to end, count what it used with all it started, and say
+        how it ended, None when it ended well."""
         deadline, pause = time.monotonic() + GRACE_SECONDS, 0.0005
         while process.returncode is None:
             try:
@@ -382,6 +389,7 @@ class _Crew:
             pause = min(2 * pause, 0.05)
         if not FORK:
             _kill(process)  # What it left in its group.
+        return exit_reason(process.returncode)
 
     def __exit__(self, *_: object) -> None:
         if self._timer is not None:
@@ -581,7 +589,9 @@ def _built(crew: _Crew, folder: _Folder, role: str, room: Path, built: Path, cor
     try:
         said = crew.heard(ours)
     except EOFError:
-        raise _Stopped(CANDIDATE, f"its {role} ended before it was done") from None
+        crew.stop()  # One that lives on and only fell silent is not waited for.
+        how = crew.ended(process) or "ended before it was done"
+        raise _Stopped(CANDIDATE, f"its {role} {how}") from None
     try:
         while True:
             crew.heard(ours)
@@ -771,7 +781,7 @@ def _verified(
         "programs": [mine.fileno() for mine, _ in programs],
     }
     reads = [*folder.public, *([] if built is None else [built])]
-    crew.start(
+    process = crew.start(
         "verifier",
         order,
         said="verifier",
@@ -819,7 +829,9 @@ def _verified(
                 for number in range(1, min(workers, len(said["units"]))):
                     start_program(number)
     except EOFError:
-        raise _Stopped(TASK, "the grading's process ended, saying nothing") from None
+        crew.stop()  # One that lives on and only fell silent is not waited for.
+        how = crew.ended(process) or "ended, saying nothing"
+        raise _Stopped(TASK, f"the grading's process {how}") from None
     except _Stopped as stopped:
         if stopped.words["kind"] == TIMEOUT and not said["units"]:
             # The program had not been touched.

@@ -2,12 +2,13 @@
 a task or a program.
 
 `confine` is the last step: from there on a process opens no file for writing but `/dev/null`,
-makes and removes none, and starts no process, a thread included. A task that runs tools
-(`[program] tools`) gives it a scratch folder, beneath which it may write, and lets it start
-processes; `sweep_local` then ends all it started before the next unit begins. `restrict` is the
-fence around a whole room: what it may read and write, and, on a kernel that can say so, no TCP and
-no signal beyond itself. Linux enforces both with Landlock. A Mac's process is started under
-`seatbelt_command`, which says the same in Seatbelt's words.
+makes and removes none, starts no process, a thread included, and, on a kernel that can say so,
+signals none but itself. A task that runs tools (`[program] tools`) gives it a scratch folder,
+beneath which it may write, and lets it start processes; `sweep_local` then ends all it started
+before the next unit begins. `restrict` is the fence around a whole room: what it may read and
+write, no TCP, and no signal beyond itself. Linux enforces both with Landlock. A Mac's process is
+started under `seatbelt_command`, which says the same in Seatbelt's words, but that a room's
+processes may signal each other.
 
 A thread counts as a process, so a library that starts one hangs or fails where none may start:
 `ONE_THREAD` tells the common ones to run on the thread they are called from.
@@ -38,6 +39,7 @@ __all__ = [
     "can_confine",
     "confine",
     "describe",
+    "exit_reason",
     "harden",
     "has_model",
     "landlock",
@@ -162,26 +164,28 @@ def harden() -> None:
         LIBC.ptrace(PT_DENY_ATTACH, 0, 0, 0)
 
 
-def restrict(readable: Iterable[Path] | None, writable: Iterable[Path] = ()) -> None:
-    """From here on this process, and all it starts, writes only `NULL` and beneath `writable`,
-    and, unless `readable` is None, reads only beneath the two, opens no TCP connection and
-    signals nothing outside, as far as the kernel's Landlock can say so. A path that is not there
-    grants nothing. What a descriptor it already holds may do stays. A kernel that refuses raises.
-    On a Mac the process was started under all of it (`seatbelt_command`)."""
+def restrict(readable: Iterable[Path] | None, writable: Iterable[Path] | None = ()) -> None:
+    """From here on this process, and all it starts, signals nothing outside, whoever started it
+    among them; writes only `NULL` and beneath `writable`, unless that is None; and, unless
+    `readable` is None, reads only beneath the two and opens no TCP connection: the signals and
+    the TCP as far as the kernel's Landlock can say so. A path that is not there grants nothing.
+    What a descriptor it already holds may do stays. A kernel that refuses raises. On a Mac the
+    process was started under all of it (`seatbelt_command`)."""
     harden()
     if sys.platform != "linux":
         return
-    version, fenced = landlock(), readable is not None
-    attribute = [WRITES | (READS if fenced else 0)]
-    if fenced and version >= LANDLOCK_TCP:
-        attribute.append(0b11)  # to bind and to connect
-    if fenced and version >= LANDLOCK_SCOPES:
-        attribute.append(0b11)  # unnamed sockets and signals
-    packed = struct.pack(f"{len(attribute)}Q", *attribute)
+    version, reads, writes = landlock(), readable is not None, writable is not None
+    files = (READS if reads else 0) | (WRITES if writes else 0)
+    tcp = 0b11 if reads and version >= LANDLOCK_TCP else 0  # to bind and to connect
+    scopes = 0b11 if version >= LANDLOCK_SCOPES else 0  # unnamed sockets and signals
+    if not (files or tcp or scopes):
+        return
+    # A kernel takes the words it does not know yet, while they are zero.
+    packed = struct.pack("3Q", files, tcp, scopes)
     ruleset = _checked(LIBC.syscall(CREATE_RULESET, packed, len(packed), 0), "Landlock's ruleset")
     try:
         granted = [(path, READS) for path in readable or ()]
-        granted += [(path, READS | WRITES) for path in (NULL, *writable)]
+        granted += [(path, READS | WRITES) for path in ((NULL, *writable) if writes else ())]
         for path, rights in granted:
             try:
                 held = os.open(path, os.O_PATH | os.O_CLOEXEC)
@@ -189,7 +193,7 @@ def restrict(readable: Iterable[Path] | None, writable: Iterable[Path] = ()) -> 
                 continue
             try:
                 own = rights if stat.S_ISDIR(os.fstat(held).st_mode) else rights & OF_A_FILE
-                rule = struct.pack("=Qi", own & attribute[0], held)
+                rule = struct.pack("=Qi", own & files, held)
                 _checked(LIBC.syscall(ADD_RULE, ruleset, 1, rule, 0), "Landlock's rule")
             finally:
                 os.close(held)
@@ -207,16 +211,14 @@ def use_scratch(scratch: Path) -> None:
 def confine(scratch: Path | None = None, *, files: bool = True) -> None:
     """From here on this process writes no file but `NULL` and starts no process or thread; or,
     given a `scratch` folder, writes beneath it alone, has it as its `$TMPDIR` and may start
-    processes, which are held to the same and which a sweep finds however they hid. What it could
-    read it still reads. Without `files`, for a caller whose container holds the files, only the
-    limits on processes are taken."""
+    processes, which are held to the same and which a sweep finds however they hid. It signals no
+    process outside (`restrict`). What it could read it still reads. Without `files`, for a caller
+    whose container holds the files, only the limits on processes are taken."""
     if scratch is not None:
         use_scratch(scratch)
         subreaper()
-    if files:
-        restrict(None, () if scratch is None else (scratch,))
-    else:
-        harden()
+    beneath = () if scratch is None else (scratch,)
+    restrict(None, beneath if files else None)
     if scratch is None:
         resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
 
@@ -374,6 +376,13 @@ def task_data(
     public = Path(public_dir) if public_dir is not None else Path(task_dir) / "data"
     private = Path(private_dir) if private_dir is not None else Path(task_dir) / "private"
     return Data(public if public.is_dir() else None, private if private.is_dir() else None, part)
+
+
+def exit_reason(code: int) -> str | None:
+    """How a process ended, by its exit code, negative for a signal. None when it ended well."""
+    if code == 0:
+        return None
+    return f"was killed by signal {-code}" if code < 0 else f"exited with status {code}"
 
 
 def describe(exc: BaseException, file: Path) -> str:
