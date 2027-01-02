@@ -1,50 +1,42 @@
 """One turn of a harness that speaks the Agent Client Protocol (ACP): the client of ours that is the
 turn's process, run as ``python -I acp_client.py --record FOLDER [--word W] [--model M] [--effort E]
-[--mode M] [--meta JSON] [--harness H] [--thread ID] [--cwd FOLDER] [--system-prompt FILE]
-[--mcp JSON] [--fence JSON] [--refuse] [--fails WORDS] [--failing UPDATE] -- AGENT ...``
-(``durin.harness.acp``, which reads what it keeps).
+[--mode M] [--meta JSON] [--thread ID] [--system-prompt FILE] [--fence JSON] [--fails WORDS]
+[--failing UPDATE] -- AGENT ...`` (``durin.harness.harnesses.start``). ``durin.harness.acp`` reads
+the record it keeps, and ``durin.harness.adapter`` what it prints.
 
-ACP (agentclientprotocol.com, protocol 1) is JSON-RPC over a child's stdin and stdout, one message
-a line. The client reads the turn's message on stdin and starts the agent as its child, with the
-environment it was given, in the folder it was started in, or the one ``--cwd`` names. It says
-``initialize``, offering no file system and no terminal of its own, so the agent runs its own tools;
-opens a session (``session/new``), or goes on with the one ``--thread`` names (``session/resume``,
-else ``session/load``; a replay of the session's history, which a load gives and some agents give as
-they resume, it leaves out of the record), opened
-with ``--meta`` where given (what an agent takes beside ACP's own: Claude Code's settings kept out),
-with the MCP servers ``--mcp`` gives, as ACP's ``mcpServers`` has them (the oversight's look's grade
-tools), and with the text of ``--system-prompt`` as its system prompt where the agent takes one
-(ACP's ``systemPrompt``: replacing its own instructions where it offers that, ``override``, else
-added to them, ``append``), else before the first message; names a session it opens by its folder
-where the agent takes a title (``session/set_title``), so that the agent asks its model for none of
-its own with the session's first message in it; sets the session's model, ``--model`` less its
-harness's word, its effort and its mode (``--mode``: a lab's, the one whose approvals and sandbox
-are off; a single-shot session's, the one in which it asks before it acts) among the session's
-options once open (``session/set_config_option``, or ``session/set_model`` and ``session/set_mode``
-where only those are offered), checking what the agent says it holds before every prompt
-(``settle``), and failing the turn in its words where it refuses one. It sets a lab's mode only
-where its agent offers it. It sends the message (``session/prompt``) and answers each permission
-the agent asks (``session/request_permission``): with ``--refuse``, a single-shot session's,
-refusing every one; with ``--fence``, refusing any whose target path lies outside the active
-fence's readable/writable roots or inside a protected folder, and granting allowed ones once so
-later paths are checked too; else granting always where it may.
-A turn whose agent ended it as answered, its error said as its model's last words, failed with
-them: where they are those
-``--fails`` names, or where, once the message was sent, it sent the update ``--failing`` names
-(codex-acp's session info that its thread failed, which it sends before every error of Codex's).
-An agent that ended before it answered fails the turn with the end of what it printed on its stderr,
-which goes on to this process's.
+ACP (agentclientprotocol.com, protocol 1) is JSON-RPC over a child's stdin and stdout, one message a
+line. The client reads the turn's message on stdin and starts the agent as its child, with the
+environment it was given, in the folder it was started in. It says ``initialize``, offering no file
+system and no terminal of its own, so the agent runs its own tools; opens a session
+(``session/new``), or goes on with the one ``--thread`` names (``session/resume``, else
+``session/load``; a replay of the session's history, which a load gives and some agents give as they
+resume, it leaves out of the record), opened with ``--meta`` where given (what an agent takes beside
+ACP's own: Claude Code's settings kept out) and with the text of ``--system-prompt`` as its system
+prompt where the agent takes one (ACP's ``systemPrompt``: replacing its own instructions where it
+offers that, ``override``, else added to them, ``append``), else before the first message; names a
+session it opens by its folder where the agent takes a title (``session/set_title``), so that the
+agent asks its model for none of its own with the session's first message in it; sets the session's
+model, ``--model`` less its harness's word, its effort and its mode (``--mode``, the one whose
+approvals and sandbox are off) among the session's options once open (``session/set_config_option``,
+or ``session/set_model`` and ``session/set_mode`` where only those are offered), checking what the
+agent says it holds before every prompt (``settle``), and failing the turn in its words where it
+refuses one. It sets the mode only where its agent offers it. It sends the message
+(``session/prompt``) and answers each permission the agent asks (``session/request_permission``):
+with ``--fence``, refusing any whose target path lies outside the active fence's readable/writable
+roots or inside a protected folder, and granting allowed ones once so later paths are checked too;
+else granting always where it may. A turn whose agent ended it as answered, its error said as its
+model's last words, failed with them: where they are those ``--fails`` names, or where, once the
+message was sent, it sent the update ``--failing`` names (codex-acp's session info that its thread
+failed, which it sends before every error of Codex's). An agent that ended before it answered fails
+the turn with the end of what it printed on its stderr, which goes on to this process's.
 
-Each message of the turn but such a replay is one line of the session's record,
-``FOLDER/<session id>.jsonl``, which holds a tool's answer once (``_once``), beside the client's own
-lines (the agent it reached, the folder, the settings asked for and held, any change during the
-turn, how it ended or why it failed). On stdout, which its session keeps as ``events.jsonl``, it
-names the session once settled and says how the turn ended. It exits 0 when the agent answered the
-message, and 1 when it refused it, failed, ended its turn on a call the client refused, or ended
-before it answered.
-In a lab's room it runs on the base of this process's
-Python, which holds none of its environment's packages, so it imports the standard library alone,
-as ``lab_cli`` does.
+Each message of the turn but such a replay is one line of the session's record, ``FOLDER/<session
+id>.jsonl``, which holds a tool's answer once (``_once``), beside the client's own lines (the agent
+it reached, the folder, the settings asked for and held, any change during the turn, how it ended or
+why it failed). On stdout, which its session keeps as ``events.jsonl``, it names the session once
+settled and says how the turn ended. It exits 0 when the agent answered the message, and 1 when it
+refused it, failed, ended its turn on a call the client refused, or ended before it answered. It
+imports the standard library alone, as ``lab_cli`` does.
 """
 
 from __future__ import annotations
@@ -484,19 +476,17 @@ class _Fence:
 class _Connection:
     """An agent's JSON-RPC on its stdin and stdout, each message one line of the session's record,
     held until the record's path is known (``named``), and a replay of its history left out; every
-    permission the agent asks answered according to ``refusing`` and ``fence``, and what it asks of
-    its person (``elicitation/create``) as ``on_elicitation`` answers it."""
+    permission the agent asks answered according to ``fence``, and what it asks of its person
+    (``elicitation/create``) as ``on_elicitation`` answers it."""
 
     def __init__(
         self,
         process: subprocess.Popen[bytes],
-        refusing: bool = False,
         quiet: bool = False,
         fence: _Fence | None = None,
         on_elicitation: Callable[[Mapping[str, Any]], Mapping[str, Any] | None] | None = None,
     ):
         self.process = process
-        self.refusing = refusing
         self.quiet = quiet
         self.fence = fence
         self.on_elicitation = on_elicitation
@@ -659,8 +649,8 @@ class _Connection:
             self.said = ""  # Only the words after the failure can explain it.
 
     def _answer(self, request: Mapping[str, Any]) -> None:
-        """An agent's request of the client: under ``refusing`` or when ``fence`` denies the
-        tool call's target path(s), refused (once where offered, else always, else cancelled);
+        """An agent's request of the client: where ``fence`` denies the tool call's target path(s),
+        refused (once where offered, else always, else cancelled);
         otherwise granted (preferring ``allow_once`` when ``fence`` is active so every later call
         is checked too). What it asks of its person has ``on_elicitation``'s answer, where that
         takes it. Any other request is refused, since the client offered no other."""
@@ -674,8 +664,7 @@ class _Connection:
                 if isinstance(identity, str) and identity in self._calls:
                     merged.update(self._calls[identity])
                 merged.update({k: v for k, v in tool_call.items() if v is not None})
-            refuse = self.refusing or (self.fence is not None and not self.fence.allows(merged))
-            if refuse:
+            if self.fence is not None and not self.fence.allows(merged):
                 kinds = ("reject_once", "reject_always")
             elif self.fence is not None:
                 kinds = ("allow_once", "allow_always")
@@ -786,11 +775,9 @@ def settle(
     opened: Mapping[str, Any],
     asked: Mapping[str, str | None],
     saved: Mapping[str, Any] | None = None,
-    *,
-    asking: bool = False,
 ) -> dict[str, Any]:
     """The session as its agent says it stands before a prompt. Each answer replaces all
-    options. A lab's mode is set only where offered, a single-shot session's asking mode always.
+    options. The mode is set only where offered.
     The older lists give no answer to read back, so only a listed value can be set there."""
     said = dict(opened)
     saved = saved or {}
@@ -814,7 +801,7 @@ def settle(
             continue
         value = _chosen(setting.choices, wanted)
         listed = value in dict(setting.choices)
-        if value == setting.value or (what == "mode" and not asking and not listed):
+        if value == setting.value or (what == "mode" and not listed):
             continue
         if setting.config is not None:
             method = "session/set_config_option"
@@ -906,30 +893,26 @@ def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="acp_client.py")
     parser.add_argument("--record", type=Path, required=True)
     parser.add_argument("--word", default="")
-    parser.add_argument("--harness")
     parser.add_argument("--model")
     parser.add_argument("--effort")
     parser.add_argument("--mode")
     parser.add_argument("--meta", type=json.loads)
     parser.add_argument("--thread")
     parser.add_argument("--client-version", default="0")
-    parser.add_argument("--cwd")
     parser.add_argument("--system-prompt", type=Path)
-    parser.add_argument("--mcp", type=json.loads, default=[])
     parser.add_argument("--fence", type=json.loads)
-    parser.add_argument("--refuse", action="store_true")
     parser.add_argument("--fails")
     parser.add_argument("--failing", type=json.loads)
     parser.add_argument("agent", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     agent = args.agent[1:] if args.agent[:1] == ["--"] else args.agent
     message = sys.stdin.read()
-    cwd = args.cwd or os.getcwd()
+    cwd = os.getcwd()
     fence = _Fence(args.fence, cwd) if isinstance(args.fence, Mapping) else None
     process = subprocess.Popen(
         agent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd
     )
-    connection = _Connection(process, args.refuse, fence=fence)
+    connection = _Connection(process, fence=fence)
     # Stopped, it stops its agent before it ends (``_end``), which outlives it otherwise (Cursor's).
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     try:
@@ -943,7 +926,7 @@ def main(argv: Sequence[str]) -> int:
         asked = {"model": named, "effort": args.effort, "mode": args.mode}
         opening = {
             "cwd": cwd,
-            "mcpServers": args.mcp,
+            "mcpServers": [],
             **({"_meta": args.meta} if args.meta else {}),
         }
         instructions = (
@@ -979,7 +962,7 @@ def main(argv: Sequence[str]) -> int:
         path = args.record / f"{session}.jsonl"
         connection.named(path)
         saved = _saved(path, asked) if args.thread else None
-        settings = settle(connection, session, opened, asked, saved, asking=args.refuse)
+        settings = settle(connection, session, opened, asked, saved)
         connection.watch(args.failing, args.word, asked, settings)
         _say({"type": "thread", "id": session})
         answer = connection.call(

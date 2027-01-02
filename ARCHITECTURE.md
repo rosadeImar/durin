@@ -67,9 +67,10 @@ folder, its session and its turns.
    nothing of it run (`host.Cache.toolchain`). One the computer cannot have is left out, and the
    agent starts without it.
 5. **The harness starts it.** The session runs its turns (`durin.session.session_program.turns`).
-   Each turn is one process of our ACP client (`durin.harness.acp_client`) around the harness's own
-   command (`durin.harness.harnesses`), in the agent's folder, as the computer's own user, tied so
-   that it ends with the host (`durin.session.isolation`). When a fence is active, the client checks
+   Each turn of every harness is started in one place (`durin.harness.harnesses.start`): one process
+   of our ACP client (`durin.harness.acp_client`) around the harness's own command, in the agent's
+   folder, as the computer's own user, tied so that it ends with the host
+   (`durin.session.isolation`). When a fence is active, the client checks
    every `session/request_permission` target path against the turn's `RoomContract` (resolving
    symlinks) and refuses out-of-fence or protected paths, granting allowed requests once so later
    paths are checked too; unfenced runs grant as before. The client keeps each message as a line of
@@ -106,7 +107,9 @@ folder, its session and its turns.
    (`durin.session.telemetry`): one small file, folded from what the transcripts gained since the
    last time, of the tokens the agent has used, what it says its session cost, its context, and when
    it was calling its model, a tool or `work`, so that a page shows a running session without its
-   transcripts. It holds no price of a model's.
+   transcripts. It holds no price of a model's. A harness that keeps a thread of its own, as Codex
+   and Claude Code do, keeps it in the session's home (`native-home/own`): it is read there for the
+   tokens of each request, which ACP does not say, and never goes up.
 8. **It rests.** A turn that ends with nothing pending rests, and calls no model while it rests. A
    post, a note to the run, or a person's word wakes it on the same thread; a turn that failed
    rests until a person brings it back. When the run ends, so does the session.
@@ -211,7 +214,7 @@ For an added harness whose facts name a `room`, the host starts a second sandbox
 the sandboxed harness on every turn, including a resume, model change or move to another
 account. This also applies to threads outside runs. The host starts both because a Mac cannot
 nest its sandbox. A local job and Git reading or pushing the agent’s clone take the command
-sandbox too. The run machine’s wall is unchanged.
+sandbox too.
 
 One function makes every sandbox, `isolation.fenced`, from what a `Fence` names. On Linux it starts
 from an empty root: bubblewrap lays in it the system's programs and the paths named, each at its
@@ -238,8 +241,7 @@ the proxy is at the room's own loopback: `durin.session.door`, run as a program,
 network and nothing else of it, so that no command sees it or can end it, and carries what comes
 there to a Unix socket in a folder of the host's. On a Mac, and on a Linux that makes no room, it is
 at one port of the computer's loopback, the one address the sandbox allows. Where there is nothing
-to reach there is no proxy. The door and the proxy use the standard library alone, and a wall (below)
-may be made of the same two.
+to reach there is no proxy. The door and the proxy use the standard library alone.
 
 One list, `harnesses.WORKSPACE_CONTROL_MASK`, names what a checkout would set any harness up by. In
 each folder it works in, `sandbox.fence` makes these empty for the harness (`Fence.empty`) and
@@ -317,43 +319,6 @@ and answers as it goes, every text masked as what leaves the computer is:
   read, and a newer release asked for, one set aside here too, as `rosadelmar update` does. What it
   finds goes up in the computer's word. A release is still laid only where a key Durin carries
   signed it and its person has not turned updates off, and tried only once no agent is mid-turn.
-
-## A host can be given a wall
-
-Durin ships no wall. On a person's computer an agent runs as its person's own process, in its
-folder and in no container. Where Durin makes its sandbox (`durin.computer.sandbox`: the Mac's
-own, and Linux's bubblewrap and Landlock), that holds what the agent reads, writes and speaks to;
-elsewhere nothing of Durin's is around it. A run
-may instead send a session *walled* (`session_program.Lab.walled`): its agent must run inside a
-container its host is given, as Rosadelmar's own machines give theirs. The host is given one as a
-command, `durin host --wall COMMAND` (one string, split as a shell splits it); a host given none
-rests a walled agent and says why. What a wall is given and must do is the docstring of
-`durin.session.session_program.walled`:
-
-- **How it is started.** For each turn the host runs `COMMAND SESSION -- PROGRAM...` where it
-  would have run the harness's own command `PROGRAM...`: in the agent's folder, with the harness's
-  environment alone and its stdin, stdout and stderr, tied to the host and stopped as any turn is.
-  `SESSION` is the session's folder.
-- **What the host writes first.** Two files in `SESSION`, the turn's alone. `.session.json`
-  (`DOCUMENT`) is the session's document as this host runs it: the agent's grants, its network,
-  its memory and its CPU. `.wall.json` (`WALL`) is what the host's own side of the turn needs
-  inside the wall, every path absolute and none of the agent's grants: `readable`, what the turn
-  reads (Durin's installation and its Python, the harness's installation, the session's input
-  files and the configuration of its shell's commands); `writable`, what it writes (the agent's
-  folder, the harness's home in the session, a home shared with the computer's other sessions where
-  there is one, and the temporary folder); `work`, the agent's folder, where the program runs, and
-  `tmp`, its temporary folder, which is the program's `/tmp`; `model`, the address the harness
-  calls its model at; `hosts`, each `host:port` its login refreshes at; `report`, where the wall
-  writes what its room used as it ends; `scope`, where it names the room's holder, its process and
-  its unit, while the turn runs; and `unstarted`, a file the host removes before each turn.
-- **What the wall must do.** End with the program's exit code where it started it. Where it did
-  not start it, write why in the `unstarted` file (`UNSTARTED`): a turn whose wall wrote it never
-  started, whatever its code. Told to stop (SIGTERM), give the program the grace the host gives any
-  program it stops (`isolation.GRACE_SECONDS`), then stop its room and end within `ROOM_SECONDS`
-  more, after which the host kills it. Where the document grants the agent a network, serve it as
-  an HTTP proxy inside the wall at `PROXY`, which the agent's environment names
-  (`proxy_environment`). `durin.session.doors.Doors` are the outer ends of such a wall's doors, to
-  the model and to the proxy, and `durin.session.door` the inner ones.
 
 ## Releases and updates
 

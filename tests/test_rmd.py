@@ -17,7 +17,6 @@ import time
 import venv
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -149,102 +148,32 @@ def test_it_imports_the_standard_library_alone(tmp_path):
     subprocess.check_call([sys.executable, "-I", "-S", alone])
 
 
-@pytest.mark.parametrize("walled", [True, False], ids=["in a wall", "on a person's computer"])
-def test_its_shells_python_imports_it_whatever_its_pythonpath(tmp_path, walled):
-    """A lab runs its own code by ``PYTHONPATH=src``, which hides any folder our end puts there. In
-    a wall with no interpreter of its session's, its shell runs this process's; on a person's
-    computer the session's own, and its home, which shows its person's, is left as it is. Nothing is
-    laid outside the session's folder."""
-    directory, elsewhere = tmp_path / "session", tmp_path / "elsewhere"
+def test_its_shells_python_imports_it_whatever_its_pythonpath(tmp_path):
+    """A lab runs its own code by ``PYTHONPATH=src``, which hides any folder our end puts there. Its
+    shell's is the session's own interpreter, and its home, which shows its person's, is left as it
+    is."""
+    directory = tmp_path / "session"
     (directory / "lab" / "src").mkdir(parents=True)
-    interpreters = [directory / "python", elsewhere / "python"]
-    for each in interpreters:
-        venv.EnvBuilder(symlinks=True).create(each)
+    venv.EnvBuilder(symlinks=True).create(directory / "python")
     lab = session_program.Lab(
         network=session_program.Network.of("off"),
         readable=(),
         environment={"PYTHONPATH": "src"},
         cpu_percent=100,
         memory_bytes=2**30,
-        python=() if walled else (interpreters[0] / "bin",),
-        walled=walled,
+        python=(directory / "python/bin",),
     )
     client = lab_cli.configure(directory, lab)
     environment = session_program.shell(lab, directory)
-    for python in (
-        ("python3", getattr(sys, "_base_executable", sys.executable)) if walled else ("python3",)
-    ):
-        ran = subprocess.run(
-            ["/bin/sh", "-c", f"{python} - <<'PY'\nimport rmd\nprint(rmd.__file__)\nPY"],
-            cwd=directory / "lab",
-            env=environment,
-            capture_output=True,
-            text=True,
-        )
-        assert (ran.stdout, ran.stderr) == (f"{client / 'rmd.py'}\n", "")
-    home = Path(environment["HOME"])
-    assert (home / ".local").exists() is walled
-
-    # An interpreter others share, and a home whose lab laid a link out of it.
-    if walled:
-        shutil.rmtree(home / ".local")
-        (home / ".local").symlink_to(elsewhere)
-        shared = replace(lab, python=(interpreters[1] / "bin",))
-        lab_cli.configure(directory, shared)
-        ran = subprocess.run(
-            ["/bin/sh", "-c", "python3 - <<'PY'\nimport rmd\nprint(rmd.__file__)\nPY"],
-            cwd=directory / "lab",
-            env=session_program.shell(shared, directory),
-            capture_output=True,
-            text=True,
-        )
-        assert (ran.stdout, ran.stderr) == (f"{client / 'rmd.py'}\n", "")
-        # A non-venv interpreter mounted inside a container's own root is left first on PATH.
-        mounted = tmp_path / "mounted" / "bin"
-        mounted.mkdir(parents=True)
-        (mounted / "python").symlink_to("/nonexistent/image/bin/python3")
-        lab_cli.configure(directory, replace(lab, python=(mounted,)))
-        assert not (client / "python").exists()
-    assert not list(elsewhere.rglob("rmd.pth"))
-
-
-@pytest.mark.parametrize("client", ["script", "command"])
-def test_a_work_command_says_how_it_came_and_gives_its_job_none_of_that(monkeypatch, clone, client):
-    """A session reads the calls of one shell command together by its name, and tells a script's
-    from a command's; the name is the shell's, and no job's."""
-    monkeypatch.setenv(rmd.SHELL_ID, "shell-1")
-    monkeypatch.setenv("MINE", "typed")
-
-    def answer(call):
-        yield {"request_id": "w-1", "state": "pending", "cores": 2}
-
-    with session(monkeypatch, answer) as heard:
-        if client == "script":
-            accepted = rmd.work("make", cores=2, memory="1.5G", detach=True)
-            assert accepted == {"request_id": "w-1", "state": "pending", "cores": 2}
-        else:
-            folder = os.environ["PATH"].split(":")[0]
-            words = ["work", "--cores", "2", "--memory", "1.5G", "--detach", "--", "make"]
-            assert lab_cli.main(["lab_cli.py", folder, *words]) == 0
-    request = heard[0]
-    assert request["shell_id"] == "shell-1"
-    assert request.get("via") == ("sdk" if client == "script" else None)
-    assert request["variables"]["MINE"] == "typed" and rmd.SHELL_ID not in request["variables"]
-    assert (request["command"], request["cores"], request["memory_bytes"]) == ("make", 2, 3 << 29)
-
-
-@pytest.mark.parametrize(("gpus", "said"), [(0, {}), (2, {"gpus": 2})])
-def test_a_job_names_graphics_cards_only_where_it_asks_for_some(monkeypatch, clone, gpus, said):
-    """From a script or a command alike, so that a session which knows of none is asked as ever."""
-    with session(monkeypatch, lambda call: [{"request_id": "w-1", "state": "pending"}]) as heard:
-        rmd.work("make", gpus=gpus, detach=True)
-        folder = os.environ["PATH"].split(":")[0]
-        words = ["work", "--gpus", str(gpus), "--detach", "--", "make"]
-        assert lab_cli.main(["lab_cli.py", folder, *words]) == 0
-        assert lab_cli.main(["lab_cli.py", folder, "work", "--detach", "--", "make"]) == 0
-    calls = [each for each in heard if isinstance(each, dict)]
-    asked = [{"gpus": call["gpus"]} if "gpus" in call else {} for call in calls]
-    assert asked == [said, said, {}]
+    ran = subprocess.run(
+        ["/bin/sh", "-c", "python3 - <<'PY'\nimport rmd\nprint(rmd.__file__)\nPY"],
+        cwd=directory / "lab",
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    assert (ran.stdout, ran.stderr) == (f"{client / 'rmd.py'}\n", "")
+    assert not (Path(environment["HOME"]) / ".local").exists()
 
 
 def test_a_job_names_how_long_it_runs_only_where_it_asks_for_less(monkeypatch, clone):

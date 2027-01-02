@@ -397,7 +397,7 @@ def test_a_session_reaches_the_origin_its_run_laid_and_none_its_agent_writes(tmp
     git = ["git", "-C", str(clone)]
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "remote", "add", "origin", "https://git.example.com/a"], check=True)
-    lab = session_program.Lab(OFF, (), {}, 100, 2**30, walled=False)
+    lab = session_program.Lab(OFF, (), {}, 100, 2**30)
     session = session_program.Session(ours / "ada", "mine:one", None, "Go.", lab=lab)
     opened = {
         **{"kind": "open", "wire": relay.WIRE, "wakes": False, "cut": False, "socket": None},
@@ -443,7 +443,7 @@ def _through(path: Path, url: str) -> int:
         return client.getresponse().status
 
 
-def test_a_walls_model_on_this_machine_has_a_door_of_its_own_and_nothing_else():
+def test_a_containers_model_on_this_machine_has_a_door_of_its_own_and_nothing_else():
     """At the address its program calls it at, so that a network that is off needs no proxy; and
     the doors end with their turn, with what they carry."""
     with _site() as there:
@@ -462,7 +462,7 @@ def test_a_walls_model_on_this_machine_has_a_door_of_its_own_and_nothing_else():
         assert not opened.folder.exists()
 
 
-def test_a_walls_proxy_lets_through_its_model_elsewhere_and_its_hosts_alone():
+def test_a_containers_proxy_lets_through_its_model_elsewhere_and_its_hosts_alone():
     """With its network off. ``localhost`` is a name as any other, not this machine's address."""
     with _site() as model, _site() as login, _site() as other, tempfile.TemporaryDirectory() as at:
         url, hosts = f"http://localhost:{model}/v1", (f"LocalHost:{login}",)

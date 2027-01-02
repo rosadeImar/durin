@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from durin.computer import host, setups
-from durin.harness import acp, adapter
+from durin.harness import adapter, harnesses
 from durin.rosadelmar import relay
 from durin.session import frames, session_program
 from durin.session.telemetry import MOST, TELEMETRY, SessionTelemetry
@@ -72,7 +73,7 @@ def _write(path: Path, rows: list[dict], mode: str = "a") -> None:
 
 
 def _record(directory: Path) -> Path:
-    return directory / acp.THREAD / "thread-1.jsonl"
+    return directory / adapter.THREAD / "thread-1.jsonl"
 
 
 def _document(directory: Path) -> dict:
@@ -136,12 +137,9 @@ def test_a_session_whose_agent_says_its_cost_is_told_by_it_and_by_its_turns(tmp_
     ]
 
 
-def test_a_harness_that_keeps_its_own_thread_is_told_by_each_request_once(tmp_path):
-    """The thread of a harness on a run's machine says each request, so the turns' sums, which
-    count the same ones, are added to nothing; a request a resumed thread repeats counts once; and
-    one that names no model is the session's own."""
-    _write(_record(tmp_path), [*_asked(0, 1), _answered(30, 1, 900, 90)])
-    thread = tmp_path / adapter.harness_home(adapter.of("gpt-6").acp) / "sessions/rollout-1.jsonl"
+def _codex() -> list[dict]:
+    """A rollout of Codex's: three requests, the second said again as its thread was resumed, and a
+    compaction; the first before any turn named its model."""
 
     def used(seconds: float, response: str, read: int, wrote: int) -> dict:
         usage = {"input_tokens": read, "cached_input_tokens": read // 2, "output_tokens": wrote}
@@ -149,27 +147,80 @@ def test_a_harness_that_keeps_its_own_thread_is_told_by_each_request_once(tmp_pa
         return {"timestamp": _at(seconds), "type": "token_usage_record", "payload": said}
 
     context = {"model": "gpt-6-small", "model_context_window": 100_000}
-    _write(
-        thread,
-        [
-            used(5, "one", 100, 10),
-            {"timestamp": _at(6), "type": "turn_context", "payload": context},
-            used(10, "two", 300, 30),
-            used(11, "two", 300, 30),
-            {"timestamp": _at(12), "type": "compacted", "payload": {"message": ""}},
-            used(20, "three", 200, 20),
-        ],
-    )
-    SessionTelemetry(tmp_path, "gpt-6").update(final=True)
-    document = _document(tmp_path)
+    return [
+        used(5, "one", 100, 10),
+        {"timestamp": _at(6), "type": "turn_context", "payload": context},
+        used(10, "two", 300, 30),
+        used(11, "two", 300, 30),
+        {"timestamp": _at(12), "type": "compacted", "payload": {"message": ""}},
+        used(20, "three", 200, 20),
+    ]
+
+
+def _claude() -> list[dict]:
+    """A project file of Claude Code's: the same, each answer a line for each of its blocks."""
+
+    def answered(seconds: float, response: str, model: str, read: int, wrote: int) -> dict:
+        usage = {"input_tokens": read - read // 2, "cache_read_input_tokens": read // 2}
+        text = [{"type": "text", "text": "Done."}]
+        said = {"id": response, "model": model, "content": text}
+        said["usage"] = {**usage, "output_tokens": wrote}
+        return {"timestamp": _at(seconds), "type": "assistant", "message": said}
+
+    compacted = {"type": "user", "isCompactSummary": True, "message": {"content": "So far."}}
+    return [
+        answered(5, "one", "claude-opus-5-5", 100, 10),
+        answered(10, "two", "claude-haiku-5-5", 300, 30),
+        answered(10, "two", "claude-haiku-5-5", 300, 30),
+        {"timestamp": _at(12), **compacted},
+        answered(20, "three", "claude-haiku-5-5", 200, 20),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("word", "model", "file", "rows", "small"),
+    [
+        ("codex", "gpt-6", "sessions/2026/01/01/rollout-1.jsonl", _codex, "gpt-6-small"),
+        ("claude", "claude-opus-5-5", "projects/-lab/1.jsonl", _claude, "claude-haiku-5-5"),
+    ],
+    ids=["codex", "claude"],
+)
+def test_a_harness_that_keeps_its_own_thread_is_told_by_each_request_once(
+    tmp_path, monkeypatch, word, model, file, rows, small
+):
+    """A harness started here writes its own thread in a folder of its session's, each request in
+    it: the turns' sums, which count the same ones, are added to nothing; a request a resumed thread
+    repeats counts once; and one that names no model is the session's own. That folder, which holds
+    its login too, stays on the computer: what it says goes up as the telemetry alone."""
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    (tmp_path / "person").mkdir()
+    root = tmp_path / "run"
+    (root / "ada/lab").mkdir(parents=True)
+    facts = harnesses.facts(word)
+    harness = harnesses.Harness(word, facts.names[0], "1", None, (facts.command,), "")
+    monkeypatch.setattr(harnesses, "added", lambda: (harness,))
+    lab = session_program.Lab(session_program.Network(()), (), {}, 100, 2**30)
+    session = session_program.Session(root / "ada", model, None, "Go.", lab=lab)
+    session_program.profile(lab, session.directory)
+    _, environment = session_program.launch(session)
+    own = Path(environment[facts.own["variable"]])
+    _write(own / file, rows())
+    _write(_record(session.directory), [*_asked(0, 1), _answered(30, 1, 900, 90)])
+    SessionTelemetry(session.directory, model).update(final=True)
+    document = _document(session.directory)
     assert document["how"] == "requests" and document["agent_cost_usd"] is None
     counted = {
         model: (used["requests"], used["input_tokens"], used["cached_input_tokens"])
         for model, used in document["models"].items()
     }
-    assert counted == {"gpt-6": (1, 100, 50), "gpt-6-small": (2, 500, 250)}
+    assert counted == {model: (1, 100, 50), small: (2, 500, 250)}
     assert _points(document) == [(5, 110), (10, 440), (20, 660)]
     assert document["context"]["high_water"] == 300 and document["context"]["compactions"] == 1
+    assert own.is_relative_to(session.directory / adapter.OWN)
+    up = {name for name, _ in frames.up_files(session, root)}
+    assert up == {f"ada/{name}" for name in (f"{adapter.THREAD}thread-1.jsonl", TELEMETRY)} | {
+        "ada/command.json"
+    }
 
 
 def test_a_file_read_as_it_grows_says_what_one_read_at_its_end_does(tmp_path):
@@ -266,30 +317,32 @@ def test_a_host_sends_it_up_only_to_an_end_that_takes_it(tmp_path, monkeypatch, 
 
     program = scripted_harness.install(tmp_path / "scripted")
     monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
-    programs = adapter.programs
-    monkeypatch.setattr(adapter, "programs", lambda: (*programs(), scripted_harness.ADAPTER))
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    (tmp_path / "person").mkdir()
+    monkeypatch.setenv(scripted_harness.VARIABLE, str(tmp_path / "agent"))
+    mine, _ = harnesses.add(
+        "mine", (scripted_harness.COMMAND,), yes=True, fence=lambda *_, **__: None
+    )
+    monkeypatch.setattr(host.sandbox, "fence", lambda *_, **__: None)
     ours = tmp_path / "ours"
     for root in (ours, tmp_path / "host"):
         (root / "ada/lab").mkdir(parents=True)
-    row = setups.Setup("one", scripted_harness.COMMAND, None, scripted_harness.MODEL, "low")
+    row = setups.Setup("mine", "mine", None)
     sent: list[dict] = []
 
     async def run(server: messages.ScriptedMessagesServer) -> None:
-        variables = {
+        held = {
             scripted_harness.VARIABLE: str(tmp_path / "agent"),
             "SCRIPTED_URL": server.base_url,
-            "SCRIPTED_API_KEY": "placeholder",
         }
-        network = session_program.Network(())
+        monkeypatch.setattr(harnesses, "added", lambda: (replace(mine, env=held),))
         session = session_program.Session(
             directory=ours / "ada",
-            model=scripted_harness.MODEL,
+            model="mine:one",
             effort="low",
             prompt="Hello.",
-            harness=scripted_harness.COMMAND,
             setup=row.name,
-            one_launch=True,
-            lab=session_program.Lab(network, (), variables, 100, 2**30, walled=True),
+            lab=session_program.Lab(session_program.Network(()), (), {}, 100, 2**30),
         )
         opened = {"kind": "open", "wire": relay.WIRE, "wakes": False, "cut": False, "socket": None}
         opened |= {"session": session.document(ours), "lay": []}
@@ -303,9 +356,7 @@ def test_a_host_sends_it_up_only_to_an_end_that_takes_it(tmp_path, monkeypatch, 
             host.serve(
                 SimpleNamespace(send=send, receive=down.get),
                 tmp_path / "host",
-                provider=session_program.Provider(server.base_url, "placeholder", websockets=False),
                 rows=(row,),
-                wall=["sh", "-c", 'shift 2; exec "$@"', "wall"],
             ),
             30,
         )
@@ -315,7 +366,7 @@ def test_a_host_sends_it_up_only_to_an_end_that_takes_it(tmp_path, monkeypatch, 
     assert sent[-1]["kind"] == "ended" and sent[-1]["exit_code"] == 0, sent[-1]
     changes = [change for frame in sent if frame["kind"] == "files" for change in frame["changes"]]
     told = [change for change in changes if change["path"] == f"ada/{TELEMETRY}"]
-    assert any(change["path"].startswith(f"ada/{acp.THREAD}") for change in changes)
+    assert any(change["path"].startswith(f"ada/{adapter.THREAD}") for change in changes)
     if not takes:
         assert told == []
         return

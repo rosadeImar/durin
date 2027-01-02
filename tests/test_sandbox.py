@@ -156,26 +156,13 @@ def test_sandbox_required_refuses_unsandboxed_turn_every_time(tmp_path, monkeypa
         {},
         100,
         2**30,
-        walled=False,
         sandbox_required=True,
     )
     directory = tmp_path / "session"
     (directory / "lab").mkdir(parents=True)
     session = session_program.Session(directory, "claude-haiku-5-5", None, "Go.", lab=lab)
     with pytest.raises(harnesses.Refused, match="requires a sandbox"):
-        asyncio.run(
-            session_program._turn(
-                session,
-                session_program.program_of(session),
-                ["/bin/true"],
-                {},
-                "Go.",
-                directory / "r.json",
-                None,
-                None,
-                lambda: None,
-            )
-        )
+        asyncio.run(session_program._turn(session, ["/bin/true"], {}, "Go.", None, lambda: None))
 
     # Through host.serve: turning the sandbox off before a turn raises Refused and sends `ended`.
     person = tmp_path / "person"
@@ -196,7 +183,6 @@ def test_sandbox_required_refuses_unsandboxed_turn_every_time(tmp_path, monkeypa
         prompt="Go.",
         harness="claude",
         setup="claude",
-        one_launch=True,
         lab=lab,
     )
     sent: list[dict] = []
@@ -255,7 +241,6 @@ def test_sandbox_required_refuses_unsandboxed_turn_every_time(tmp_path, monkeypa
             prompt="Turn 1.",
             lab=lab,
             harness=mine.program.command,
-            one_launch=True,
         )
         session_program.write_texts(mid_session)
         wakes = [session_program.Message("wake", (("words", "Turn 2."),)), None]
@@ -642,7 +627,6 @@ def test_a_fenced_agent_cannot_list_or_read_the_grader_or_the_cache(tmp_path, mo
         100,
         2**30,
         writable=(checkout / ".git",),
-        walled=False,
     )
     session = Session(agent, None, None, "try", lab=lab, harness="codex")
     login = logins.folder("codex") / "auth.json"
@@ -728,7 +712,7 @@ def test_a_fenced_agent_reads_its_tasks_public_data_and_no_other_agents(
     (own / "tools/help.py").write_text("tool")
     (other / "lab/theirs").write_text("theirs")
     git = (own / "lab/.git",)
-    lab = Lab(Network.of("off"), (own,), {}, 100, 2**30, writable=git, walled=False)
+    lab = Lab(Network.of("off"), (own,), {}, 100, 2**30, writable=git)
     session = Session(agent, None, None, "try", lab=lab, harness="codex")
     fence = host._fence(session, root, cache, agent=room)
     assert fence is not None

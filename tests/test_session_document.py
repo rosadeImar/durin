@@ -11,12 +11,10 @@ from types import SimpleNamespace
 import pytest
 
 from durin import _json as json
-from durin.harness import codex
-from durin.session import frames
 from durin.session.session_program import Lab, Message, Network, Session
 
 
-def _session(root: Path, provider: codex.Provider | None = None) -> Session:
+def _session(root: Path) -> Session:
     sessions = root / "codex-sessions"
     directory, folder = sessions / "0123", sessions / "islands" / "0" / "ada"
     return Session(
@@ -28,7 +26,6 @@ def _session(root: Path, provider: codex.Provider | None = None) -> Session:
         thread="thread-1",
         retry=Message("retry", (("words", "Go on."),)),
         restart=Message("restart", (("words", "Your computer stopped. Go on."),)),
-        provider=provider,
         lab=Lab(
             network=Network(("pypi.org",), ("example.com",)),
             readable=(folder, Path("/task/data")),
@@ -63,11 +60,18 @@ def test_a_computer_opens_the_session_the_run_made_under_its_own_root(tmp_path):
     assert opened.lab.environment["PYTHONPATH"].endswith(os.pathsep + "/opt/site")
 
 
-def test_a_sessions_document_never_holds_its_providers_key(tmp_path):
-    provider = codex.Provider("https://proxy.example", "sk-the-key")
-    session = _session(tmp_path, provider)
-
-    assert "sk-the-key" not in json.dumps(session.document(tmp_path / "codex-sessions"))
+def test_a_document_reads_at_an_older_computer_and_one_of_a_session_no_more_opened_is_refused(
+    tmp_path,
+):
+    """A computer of an older release reads how a session starts from its document, which says it
+    still; and one this release opened no more, of no lab, in a wall or with a grader of its own,
+    is refused as it opens, not run as another."""
+    document = json.loads(json.dumps(_session(tmp_path).document(tmp_path)))
+    assert document["one_launch"] is True
+    assert document["lab"]["walled"] is False and document["lab"]["grader"] == []
+    for lab in (None, document["lab"] | {"walled": True}, document["lab"] | {"grader": ["python"]}):
+        with pytest.raises(ValueError, match="of one lab"):
+            Session.of(document | {"lab": lab}, tmp_path)
 
 
 @pytest.mark.parametrize("directory", ["/home/person", "../person", "0123/../.."])
@@ -92,23 +96,6 @@ def test_sandbox_required_round_trips_and_defaults_false_when_omitted(tmp_path):
     doc_req = json.loads(json.dumps(required.document(tmp_path / "codex-sessions")))
     assert doc_req["lab"]["sandbox_required"] is True
     assert Session.of(doc_req, tmp_path / "computer").lab.sandbox_required is True
-
-
-def test_what_an_agents_helpers_wrote_stays_on_the_computer_and_its_own_thread_comes_up(tmp_path):
-    """On a run's machine Claude Code's own thread, which prices the session, comes up beside the
-    record. Its helpers' threads were half of what an agent with a thousand of them sent up, and
-    nothing reads them: what they used is in its thread's own counts."""
-    session = replace(_session(tmp_path), model="claude-opus-5-5")
-    home = session.directory / "native-home"
-    thread = home / "claude/projects/-lab/thread-1.jsonl"
-    own = (home / "acp/thread-1.jsonl", thread, thread.parent / "thread-1/tool-results/1.txt")
-    for path in own:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{}\n")
-    helper = thread.parent / "thread-1/subagents/agent-1.jsonl"
-    helper.parent.mkdir()
-    helper.write_text("{}\n")
-    assert sorted(path for _, path in frames.up_files(session, tmp_path)) == sorted(own)
 
 
 def test_dead_peer_reads_is_absent_from_frames_up():

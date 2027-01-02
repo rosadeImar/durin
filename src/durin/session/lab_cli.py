@@ -122,7 +122,7 @@ _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 def config(directory: Path) -> Path:
     """The configuration of a session's client, which its shell's PATH holds: a folder of its
-    session's, read-only in its lab's container."""
+    session's, read-only in its lab's room."""
     return directory / CONFIG
 
 
@@ -201,15 +201,12 @@ def _laid(directory: Path, name: str) -> Path | None:
 
 def _importable(lab: Lab, directory: Path) -> None:
     """``import rmd`` in the lab's shell whatever its PYTHONPATH: a file naming the client's
-    configuration (``rmd.pth``) where each Python of its shell looks for packages. Where the
+    configuration (``rmd.pth``) where its shell's Python looks for packages. Where the
     session already owns its virtual environment inside ``directory``, the file sits in its
     ``site-packages``; where it runs a shared interpreter outside ``directory`` (which, when itself
     a virtual environment, ignores ``HOME``), a thin session virtual environment in the client's
-    configuration chains that interpreter's packages with ``rmd.pth``; and in a wall ``HOME`` holds
-    it too for any base Python called by path. Nothing is laid outside the session's folder: not in
-    an interpreter others share, nor through a link its lab made."""
-    from durin.session import session_program
-
+    configuration chains that interpreter's packages with ``rmd.pth``. Nothing is laid outside the
+    session's folder: not in an interpreter others share, nor through a link its lab made."""
     top = directory.resolve()
     chosen = lab.python[0] if lab.python else Path(sys.executable).parent
     root = chosen.parent
@@ -245,10 +242,6 @@ def _importable(lab: Lab, directory: Path) -> None:
             *lines,
         ]
         (overlay_site / "rmd.pth").write_text("\n".join(overlay_lines) + "\n", encoding="utf-8")
-    if lab.walled:
-        home = Path(session_program.shell(lab, directory)["HOME"])
-        versions = {"python{}.{}".format(*sys.version_info), *(p.parent.name for p in packages)}
-        packages += [home / ".local/lib" / version / "site-packages" for version in versions]
     for path in (each / "rmd.pth" for each in packages):
         if path.resolve().is_relative_to(top):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -686,15 +679,6 @@ def arguments(
         elif positional is not None and positional not in found:
             found[positional] = word
     return found
-
-
-def posted(command: str, tools: Sequence[Mapping[str, Any]] | None = None) -> list[str]:
-    """What a shell command posted on its lab's board: the text of each ``post`` it runs."""
-    return [
-        str(arguments(verb, words, tools).get("text") or "")
-        for verb, words in invocations(command, _forms(tools))
-        if verb == "post"
-    ]
 
 
 # The line each verb that makes a request writes on stderr as its session accepts it (``_asked``,

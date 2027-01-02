@@ -674,7 +674,7 @@ def test_a_host_serves_the_labs_of_every_wire_since_its_oldest():
     assert host._spoken({"wire": relays.OTHERS, "wakes": False}) is None
 
 
-def test_a_host_opened_at_a_newer_wire_asks_for_a_newer_release_now(tmp_path):
+def test_a_host_opened_at_a_newer_wire_asks_for_a_newer_release_now(tmp_path, monkeypatch):
     """A run that speaks a newer wire than its computer's host rests its labs there until the
     computer updates, which its host otherwise asks for only every six hours: so the open itself
     tells the host to ask now, and one it ends for another reason, at a wire it serves, does
@@ -682,8 +682,8 @@ def test_a_host_opened_at_a_newer_wire_asks_for_a_newer_release_now(tmp_path):
 
     class Frames:
         def __init__(self, wire):
-            lab = {"walled": True}
-            self.opened = {"kind": "open", "wire": wire, "wakes": False, "session": {"lab": lab}}
+            session = {"kind": "grader"}
+            self.opened = {"kind": "open", "wire": wire, "wakes": False, "session": session}
             self.sent = []
 
         async def send(self, frame):
@@ -698,10 +698,11 @@ def test_a_host_opened_at_a_newer_wire_asks_for_a_newer_release_now(tmp_path):
         await host.serve(frames, tmp_path, newer=newer)
         return newer.is_set(), frames.sent
 
+    monkeypatch.setattr(host.isolation, "can_grade", lambda: False)
     asked, sent = asyncio.run(opened(relays.WIRE + 1))
     assert asked and sent[0]["kind"] == "ended" and "update" in sent[0]["error"]
     asked, sent = asyncio.run(opened(relays.WIRE))
-    assert not asked and sent[0]["kind"] == "ended" and "wall" in sent[0]["error"]
+    assert not asked and sent[0]["kind"] == "ended" and "local grading needs" in sent[0]["error"]
 
 
 def _quick_redial(monkeypatch) -> None:

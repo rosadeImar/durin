@@ -14,15 +14,15 @@ from durin import _json as json
 from durin.computer.host import _Sender
 from durin.session import frames
 from durin.session.frames import Receiver, Refused, encoded
-from durin.session.session_program import SCOPE, SENT, Lab, Message, Network, Session
+from durin.session.session_program import SENT, Lab, Message, Network, Session
 
 WAKE = Message("wake", (("words", "Go on: "), ("data", "é")), ("new", None))
 RETRY = Message("retry", (("words", "Again."),))
 
 
-def _session(root: Path, *, walled: bool = False, **given) -> Session:
+def _session(root: Path, **given) -> Session:
     (root / "ada/lab/.git/logs/refs/heads").mkdir(parents=True)
-    lab = Lab(Network(()), given.pop("readable", ()), {}, 100, 2**30, walled=walled)
+    lab = Lab(Network(()), given.pop("readable", ()), {}, 100, 2**30)
     return Session(root / "ada", "m", None, "Go.", lab=lab, harness="codex", retry=RETRY, **given)
 
 
@@ -91,19 +91,11 @@ def test_what_a_computer_sends_is_what_our_end_then_holds(tmp_path, ours):
         "bob/events.jsonl",
         "ada/lab/work.py/../../../out",
         "ada/prompt.txt",
-        # Of an agent in no wall of ours, a process for our end to read.
-        f"ada/{SCOPE}",
     ],
 )
 def test_a_path_our_end_does_not_take_is_refused(ours, path):
     with pytest.raises(Refused):
         _receiver(ours).write([_whole(path)])
-
-
-def test_a_walled_sessions_scope_is_taken(tmp_path):
-    session = _session(tmp_path / "ours", walled=True)
-    _receiver(session).write([_whole(f"ada/{SCOPE}", b"{}")])
-    assert (session.directory / SCOPE).read_bytes() == b"{}"
 
 
 def test_a_file_our_end_has_no_name_for_is_kept_apart_and_gits_own_is_dropped(ours):
@@ -243,14 +235,6 @@ def test_an_open_lists_a_sessions_folders_and_a_file_goes_by_its_size(tmp_path, 
     assert not any("size" in entry for entry in going.values())
     inline = {entry["path"]: entry for entry in frames.going(entries, root)}
     assert inline["ada/lab/inputs/a.bin"]["data"] == encoded(b"large one")
-
-
-def test_a_walled_agents_links_out_of_the_run_are_laid(tmp_path):
-    """Its host is the run's own machine, where they lead somewhere."""
-    session = _session(tmp_path / "ours", walled=True)
-    (session.directory / "out").symlink_to("/usr")
-    link = {"path": "ada/out", "type": "link", "target": "/usr", "rooted": False}
-    assert link in frames.laid(session, tmp_path / "ours")
 
 
 def test_what_a_job_made_is_laid_and_named_from_the_agents_folder(ours):

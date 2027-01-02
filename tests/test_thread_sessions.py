@@ -549,7 +549,7 @@ def test_a_lab_whose_folder_holds_no_git_ends_saying_nothing_of_git(tmp_path, mo
     runs no Git and says nothing of it."""
     directory = tmp_path / "session"
     (directory / "lab").mkdir(parents=True)
-    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30, walled=False)
+    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
     session = session_program.Session(
         directory=directory, model="mine:one", effort=None, prompt="Look.", lab=lab
     )
@@ -563,7 +563,7 @@ def test_a_lab_whose_folder_holds_no_git_ends_saying_nothing_of_git(tmp_path, mo
 
 
 def test_missing_git_holds_only_an_agent_with_a_checkout(tmp_path, monkeypatch):
-    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30, walled=False)
+    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
     session = session_program.Session(
         directory=tmp_path, model="mine:one", effort=None, prompt="Look.", lab=lab
     )

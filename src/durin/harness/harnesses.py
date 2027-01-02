@@ -26,9 +26,9 @@ on that folder itself, which its sandbox lets it write and a lab's home shows in
 person's: whatever files its program keeps its login in, nothing of it passing through Durin, so
 that one program runs on several of its person's plans.
 
-``start`` is a lab's one launch on a person's computer (``session_program.one_launch``): the client
-of a turn (``durin.harness.acp_client``) around the harness's command, with its facts, on its
-person's own login or one of its accounts.
+``start`` is the launch of every turn of a harness, a lab's (``session_program.launch``) and a
+thread's (``durin.session.threads``): the client of a turn (``durin.harness.acp_client``) around the
+harness's command, with its facts, on its person's own login or one of its accounts.
 """
 
 from __future__ import annotations
@@ -217,7 +217,7 @@ class Harness:
 
     @property
     def program(self) -> adapter.Adapter:
-        """The record a lab on it is read by (``adapter.of``)."""
+        """Its record in the table (``adapter.of``)."""
         return adapter.of(f"{self.word}:")
 
     @property
@@ -1777,7 +1777,7 @@ def home(
     A folder that holds some of those is a folder of links to them alone, so that nothing else of
     theirs is there, neither to be refused nor to set a harness up: no server, hook or rule of its
     person's own. On a Mac, its ``Library`` is a folder whose entries are links, since the
-    keychains are one already (``session_program.keychains``). A link a home laid before to what it
+    keychains are one already (``session_program.profile``). A link a home laid before to what it
     now holds as a folder, or that leads elsewhere where a login now shows, goes; what its harness
     made itself where a login now shows stays."""
     reached = None if fence is None else (*fence.readable, *fence.writable)
@@ -1903,10 +1903,8 @@ def _protected(
     and temporary home, login copies, Durin account folders, ``/proc``, declared login paths, the
     active account folder, and any per-turn runner folder (``extra``), each with its resolved
     symlink variant."""
-    from durin.harness import acp
-
     raw: list[Path] = [
-        directory / acp.HOME,
+        directory / adapter.HOME,
         directory / "tmp/home",
         *((logins.folder(harness.word),) if harness is not None else ()),
         logins.ROOT.expanduser(),
@@ -2364,26 +2362,25 @@ def start(
     directory: Path,
     account: logins.Account | None = None,
 ) -> tuple[list[str], dict[str, str], str]:
-    """A lab's one launch of ``harness``: the client of a turn around its command, given where the
+    """The launch of a turn of ``harness``: the client of a turn around its command, given where the
     session's record lies in its ``directory`` and the ``model`` (its harness's word off) and
     ``effort`` its session names; the variables its facts set, on its person's login or its
     ``account``; and where else its programs are, the
     PATH of the shell that added it, which comes last on the lab's."""
-    from durin.harness import acp
-
-    held, record = harness.facts, adapter.on(harness.program)
-    named, word = adapter.unworded(model), record.prefix or ""
+    held, named = harness.facts, adapter.unworded(model)
+    # The word its models' names start with in its session's record: none where a name alone says
+    # whose it is (Codex's, Claude Code's).
+    prefix = harness.program.prefix or ""
+    word = prefix if adapter.WORD.fullmatch(prefix) else ""
     meta = _meta(harness, directory, account)
     command = [
         sys.executable,
         "-I",
-        str(acp.CLIENT),
+        acp_client.__file__,
         "--record",
-        str(directory / acp.THREAD),
+        str(directory / adapter.THREAD),
         "--client-version",
         __version__,
-        "--harness",
-        record.command,
         "--word",
         word,
         *(("--model", f"{word}{named}") if named is not None else ()),
@@ -2401,28 +2398,20 @@ def start(
         account,
         model=named,
         effort=effort,
-        session=str(directory / acp.HOME),
+        session=str(directory / adapter.HOME),
         lab=str((directory / "lab").resolve()),
     )
     # Its person's login's copies as they stand, which its own folder links.
     if account is None and (signed := login(harness)) is not None:
         logins.keep(harness.word, signed)
-    own = _own(harness, directory / acp.HOME / "own", account)
-    environment.update(own)
-    # A thread its harness began in its person's folder, before its session had one of its own
-    # (Durin 2.3 and before), goes on there, linked into its own once: by a hard link, which Codex
-    # finds where it looks first, or across disks by a symbolic one, which it finds later.
-    inner, thread = adapter.harness_of(record), record.thread_of(directory)
-    if held is not None and held.own is not None and inner is not None and thread is not None:
-        ours = Path(own[held.own["variable"]])
-        theirs = logins.rooted(Path(held.own["from"]).expanduser(), account)
-        for path in () if inner.thread_files(ours, thread) else inner.thread_files(theirs, thread):
-            (ours / path).parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.link(theirs / path, ours / path)
-            except OSError:
-                (ours / path).symlink_to(theirs / path)
+    environment.update(_own(harness, directory / adapter.OWN, account))
     return command, environment, _path(harness)
+
+
+def resume(command: list[str], thread: str) -> list[str]:
+    """The ``command`` that ``start`` gives, going on with ``thread``."""
+    at = command.index("--")
+    return [*command[:at], "--thread", thread, *command[at:]]
 
 
 def _own(harness: Harness, folder: Path, account: logins.Account | None = None) -> dict[str, str]:

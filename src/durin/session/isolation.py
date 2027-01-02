@@ -31,7 +31,6 @@ import resource
 import select
 import shutil
 import signal
-import socket
 import stat
 import struct
 import subprocess
@@ -213,15 +212,7 @@ class Fence:
 @dataclass(slots=True)
 class RunningIsolation:
     process: subprocess.Popen[bytes]
-    protocol: socket.socket | None = None
-    completed_work_units: Callable[[], int] | None = None
-    on_stop: Callable[[], None] | None = None
     process_group: int | None = None
-    # Asks a running process to claim no further work; set by one that can stop early.
-    request_stop: Callable[[], None] | None = None
-    # Hands it what its run asks each time that changes: a pause, a drain or a stop, what it may
-    # claim, and what a person asked of one lab.
-    apply_asks: Callable[[Any], None] | None = None
 
 
 def launch_process(
@@ -795,22 +786,8 @@ def stop_process(running: RunningIsolation, grace: float = GRACE_SECONDS) -> Non
             if group is not None:
                 held |= groups(group)
     finally:
-        try:
-            running.process_group = None
-            _kill(held)
-        finally:
-            try:
-                if running.protocol is not None:
-                    running.protocol.close()
-                    running.protocol = None
-            finally:
-                cleanup, running.on_stop = running.on_stop, None
-                if cleanup is not None:
-                    try:
-                        if running.request_stop is not None:
-                            running.request_stop()
-                    finally:
-                        cleanup()
+        running.process_group = None
+        _kill(held)
 
 
 async def stop_async(

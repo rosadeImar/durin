@@ -48,18 +48,3 @@ def jsonl_records(
                     yield {**location, "document": document}
     except (zstd.ZstdError, EOFError) as exc:
         raise ValueError(f"encoded evidence is corrupt: {physical_evidence_path(path)}") from exc
-
-
-def jsonl_gained(path: Path, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
-    """The whole records a JSONL file holds past ``offset``, its bytes as written, and the offset
-    after them, from which a reader that keeps it reads on; none, at ``offset``, for a file that is
-    not there yet. A line that holds no object is passed over."""
-    found = []
-    try:
-        for record in jsonl_records(path, offset=offset, complete_only=True):
-            offset = record["end"]
-            if "document" in record:
-                found.append(record["document"])
-    except FileNotFoundError:
-        pass
-    return found, offset

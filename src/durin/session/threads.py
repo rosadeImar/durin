@@ -43,7 +43,7 @@ from typing import Any
 from durin import _json as json
 from durin.harness import adapter, harnesses
 from durin.session import isolation, mask
-from durin.session.session_program import identity, system_path
+from durin.session.session_program import SYSTEM_PATH, identity
 
 # Where a computer's threads are under its host's root, each thread's own working folder, and the
 # file of a turn's system context in its thread's folder.
@@ -232,7 +232,7 @@ def run(
     except (ValueError, OSError) as error:
         said.error(str(error))
         return
-    record = directory / adapter.on(harness.program).thread
+    record = directory / adapter.THREAD
     session = turn.session_id if _held(record, turn.session_id) else None
     on = account
     for _ in range(STARTS):
@@ -298,7 +298,7 @@ def _once(
         return ran
     command, environment, path = harnesses.start(harness, turn.model, None, directory, login)
     if session is not None:
-        command = adapter.on(harness.program).resume(command, session)
+        command = harnesses.resume(command, session)
     if turn.system:
         (directory / SYSTEM).write_text(turn.system, encoding="utf-8")
         at = command.index("--")
@@ -312,7 +312,7 @@ def _once(
         **{key: os.environ[key] for key in KEPT if key in os.environ},
         **environment,
         **identity(),
-        "PATH": f"{path}{os.pathsep}{system_path(None)}",
+        "PATH": f"{path}{os.pathsep}{SYSTEM_PATH}",
         "HOME": str(home),
         **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(temporary)),
         # Its person's Git settings (a signing key, a helper) are none of its commits'.

@@ -438,69 +438,6 @@ def sql(query: str, limit: int | None = None) -> dict[str, Any]:
     return call("sql", query=query, **_given(limit=limit))
 
 
-# --- the oversight's director's look and words
-
-
-def log(
-    kinds: Sequence[str] | None = None,
-    lab: str | None = None,
-    since: int | None = None,
-    until: int | None = None,
-    after: int | None = None,
-    limit: int | None = None,
-) -> dict[str, Any]:
-    """The run's log lines, a page of them from ``after`` (``next_after``, ``more``)."""
-    page = {"since": since, "until": until, "after": after, "limit": limit}
-    return call("log", **_given(kinds=_listed(kinds), lab=lab, **page))
-
-
-def lab(name: str, after: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """One lab's trace, a page of its records."""
-    return call("lab", name=name, **_given(after=after, limit=limit))
-
-
-def program(request: str, against: str | None = None, *, raw: bool = True) -> dict[str, Any]:
-    """A graded program's files, or their difference from another's, whole unless ``raw`` is
-    false."""
-    return call("program", request=request, raw=raw, **_given(against=against))
-
-
-def process(name: str, *, raw: bool = True) -> dict[str, Any]:
-    """One of the run's own logs, whole unless ``raw`` is false, when it is its tail."""
-    return call("process", name=name, raw=raw)
-
-
-def health() -> dict[str, Any]:
-    return call("health")
-
-
-def queue() -> dict[str, Any]:
-    return call("queue")
-
-
-def word(
-    summary: str,
-    proposals: Sequence[Mapping[str, Any]] | None = None,
-    reading: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    return call("word", summary=summary, **_given(proposals=_listed(proposals), reading=reading))
-
-
-def note(text: str, to: str, why: str) -> dict[str, Any]:
-    return call("note", text=text, to=to, why=why)
-
-
-def watch(
-    minutes: int,
-    script: str | None = None,
-    script_file: str | None = None,
-    on: Sequence[Mapping[str, Any]] | None = None,
-    interval_s: int | None = None,
-) -> dict[str, Any]:
-    asked = {"script": script, "script_file": script_file, "interval_s": interval_s}
-    return call("watch", minutes=minutes, **_given(on=_listed(on), **asked))
-
-
 # --- a work command's job
 
 

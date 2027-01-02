@@ -266,7 +266,6 @@ LAB = Lab(
     memory_bytes=2**30,
     task=Path("/task"),
     path=("/task/toolchains/rust/bin", "/task/bin"),
-    walled=False,
 )
 
 
@@ -289,7 +288,7 @@ def test_an_agent_on_the_images_platform_takes_the_trees_own_programs(
     tree = tmp_path / "tree"
 
     laid, left_out = host._toolchains(_world(vendor), host.Cache(tmp_path / "cache"))
-    lab = host._unwalled(LAB, tree, laid)
+    lab = host._equipped(LAB, tree, laid)
 
     assert lab.path == (f"{tree}/toolchains/rust/bin", f"{tree}/bin")
     assert lab.environment["CC"] == "gcc" and vendor.asked == [] and left_out == []
@@ -302,7 +301,7 @@ def test_an_agent_elsewhere_takes_the_toolchains_laid_for_its_platform(
     cache = tmp_path / "cache"
 
     laid, left_out = host._toolchains(_world(vendor), host.Cache(cache))
-    lab = host._unwalled(LAB, tmp_path / "tree", laid)
+    lab = host._equipped(LAB, tmp_path / "tree", laid)
 
     (rust,) = (cache / "toolchains").glob("*/")
     assert lab.path == (str(rust / "bin"),) and lab.environment["CC"] == "cc" and left_out == []
