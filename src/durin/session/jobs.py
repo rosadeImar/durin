@@ -43,7 +43,11 @@ agent asked for, is how long it may run: past it, the job ends ``timed_out``. On
 under ``FREE_DISK_BYTES`` of disk left, a job that runs ends ``disk_limit`` and none starts. Each
 piece is masked (``durin.session.mask``) and at most ``CHUNK`` bytes, so that
 its frame is one of the relay's and neither end holds a file whole; a piece at offset 0 starts its
-file again.
+file again, whatever landed of it before.
+
+Our end may be another by the time a job ends, its board having moved: it then sends the job again
+under its name, which starts nothing the computer holds. The computer says again that it runs and
+what it waits for, and sends its logs from their start, or all an ended one had sent.
 
 An output of at most ``home`` bytes comes home at the job's end: what a commit holds itself. A
 larger one, which a commit names by its pointer, stays at its place on the computer, where its lab
@@ -315,9 +319,9 @@ class _Landing:
         self.asked, self.running, self.copying = time.time(), None, None
         self.sizes: dict[tuple[str, str], int] = {}
         self.hashes: dict[str, Any] = {}
-        # Why what came cannot be kept, a piece that does not go on from what landed, and whether
-        # it passed its bound.
-        self.broken: str | None = None
+        # Why what came of each file cannot be kept, a piece that does not go on from what landed,
+        # until it starts again; and whether the job passed its bound.
+        self.broken: dict[tuple[str, str] | None, str] = {}
         self.over = False
         self.result: dict[str, Any] | None = None
         self.done = threading.Event()
@@ -327,7 +331,7 @@ class _Landing:
         return sum(size for (kind, _), size in self.sizes.items() if kind == "log")
 
     def write(self, frame: Mapping[str, Any]) -> None:
-        if self.over or self.broken is not None:
+        if self.over:
             return
         try:
             if "log" in frame:
@@ -340,10 +344,14 @@ class _Landing:
                 self.copying = self.copying or time.time()
             offset, data = frame["offset"], decoded(frame["data"])
         except (KeyError, ValueError) as error:
-            self.broken = str(error)
+            self.broken[None] = str(error)
             return
-        if offset != 0 and offset != self.sizes.get(key):
-            self.broken = f"{key[1]} goes on at {offset}, not at {self.sizes.get(key, 0)}"
+        if offset == 0:
+            self.broken.pop(key, None)
+        elif offset != self.sizes.get(key):
+            at = self.sizes.get(key, 0)
+            self.broken.setdefault(key, f"{key[1]} goes on at {offset}, not at {at}")
+        if key in self.broken:
             return
         others = sum(size for each, size in self.sizes.items() if each != key)
         if others + offset + len(data) > self.bound:
@@ -372,12 +380,12 @@ class _Landing:
             self.files.mkdir(parents=True, exist_ok=True)
             digests, there = {}, {}
         elif (
-            self.broken is not None
+            self.broken
             or any(landed.get(n) != s for n, s in outputs.items() if n not in there)
             or any(n not in outputs or not _SHA256.fullmatch(str(d)) for n, d in there.items())
         ):
             status["state"] = "failed"
-            error = self.broken or "its outputs did not land whole"
+            error = next(iter(self.broken.values()), "its outputs did not land whole")
             digests, there = {}, {}
         else:
             digests = {
@@ -525,24 +533,34 @@ class Runs:
                 str(session.lab.python[0] / "python") if session.lab.python else sys.executable
             )
         self.tasks: dict[str, asyncio.Task[None]] = {}
-        # Why each job asked to end does, each running one's process group, and how far each of
-        # its logs has gone up.
+        # Why each job asked to end does, each running one's process group, and, of each that has
+        # started and has not gone up, how far each of its logs has.
         self.stopping: dict[str, str] = {}
         self.groups: dict[str, int] = {}
         self.sent: dict[str, dict[str, int]] = {}
-        # What each job waits for of our end: as it is about to run, the links of what it lacks, and
-        # as it ends, those its large outputs go to its run's store by.
-        self.asking: dict[str, asyncio.Future[Mapping[str, Any]]] = {}
+        # What each job waits for of our end, its ask and what answers it: as it is about to run,
+        # the links of what it lacks, and as it ends, those its large outputs go to its run's store
+        # by.
+        self.asking: dict[str, tuple[Mapping[str, Any], asyncio.Future[Mapping[str, Any]]]] = {}
 
     async def handle(self, frame: Mapping[str, Any]) -> None:
         name = below(frame["job"])
         if "cancel" in frame:
             self._stop(name, "cancelled")
         elif "links" in frame or "put_links" in frame:
-            if (waiting := self.asking.get(name)) is not None and not waiting.done():
-                waiting.set_result(frame)
+            self._answered(name, frame)
         elif frame.get("taken"):
             await asyncio.to_thread(shutil.rmtree, self.keep / name, True)
+        elif (ended := _read(self.keep / name / END)) is not None:
+            if (going := self.tasks.get(name)) is not None:
+                going.cancel()
+                await asyncio.wait([going])
+            self._ends(name, ended)
+        elif name in self.sent:
+            self.sent[name] = {}
+            await self.send({"kind": KIND, "job": name, "running": True})
+            if name in self.asking:
+                await self.send(self.asking[name][0])
         elif name not in self.tasks and not (self.keep / name).exists():
             if "fetch" not in frame:
                 self._within(frame)
@@ -588,7 +606,19 @@ class Runs:
                     "error": "its computer's durin started again while it ran",
                 }
                 _write(folder / END, ended)
-            self.tasks[name] = asyncio.ensure_future(self._held(self._up(name, folder, ended)))
+            self._ends(name, ended)
+
+    def _ends(self, name: str, ended: Mapping[str, Any]) -> None:
+        """A kept job's end goes up, all of it from its start."""
+        self.sent.pop(name, None)
+        self.tasks[name] = asyncio.ensure_future(
+            self._held(self._up(name, self.keep / name, ended))
+        )
+
+    def _answered(self, name: str, answer: Mapping[str, Any]) -> None:
+        _, waiting = self.asking.get(name, (None, None))
+        if waiting is not None and not waiting.done():
+            waiting.set_result(answer)
 
     async def close(self) -> None:
         """The session ends: each job it holds is ended, and its end goes up."""
@@ -606,8 +636,7 @@ class Runs:
 
     def _stop(self, name: str, why: str) -> None:
         self.stopping.setdefault(name, why)
-        if (waiting := self.asking.get(name)) is not None and not waiting.done():
-            waiting.set_result({})
+        self._answered(name, {})
         group = self.groups.get(name)
         if group is None:
             return
@@ -683,6 +712,7 @@ class Runs:
                 status["state"] = self.stopping[name]
             else:
                 started = time.time()
+                self.sent[name] = {}
                 await self.send({"kind": KIND, "job": name, "running": started})
                 status |= {"started_at": _iso(started), "queue_wait_seconds": started - asked}
                 ran, error = await self._ran(frame, folder, started)
@@ -753,9 +783,10 @@ class Runs:
         """Every ``LIVE_SECONDS`` while it runs, what its logs gained goes up; a job whose logs and
         output pass its bound is ended, as is one past its time, or that fills the disk."""
         name, began = frame["job"], time.monotonic()
-        sent = self.sent.setdefault(name, {})
         while True:
             await asyncio.sleep(LIVE_SECONDS)
+            # Afresh each time: our end, once it is another, has none of it.
+            sent = self.sent[name]
             for log in frame["logs"]:
                 sent[log] = await self._piece(name, folder / log, "log", log, sent.get(log, 0))
             size = await asyncio.to_thread(_size, folder, frame["logs"])
@@ -871,10 +902,12 @@ class Runs:
     ) -> tuple[Mapping[str, Any], str | None]:
         """The links our end answers the job ``name``'s ``ask`` with, as ``said`` names them, by
         SHA-256; and why some do not come, where it says why or does not answer."""
-        self.asking[name] = asyncio.get_running_loop().create_future()
+        asks = {"kind": KIND, "job": name, ask: asked}
+        waiting = asyncio.get_running_loop().create_future()
+        self.asking[name] = asks, waiting
         try:
-            await self.send({"kind": KIND, "job": name, ask: asked})
-            answer = await asyncio.wait_for(self.asking[name], ASK_SECONDS)
+            await self.send(asks)
+            answer = await asyncio.wait_for(waiting, ASK_SECONDS)
         except TimeoutError:
             # An end that has gone, or whose store does not answer: a job about to run holds its
             # turn of this computer's queue while it waits, so it waits no longer.

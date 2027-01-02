@@ -28,7 +28,9 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import hashlib
+import io
 import json
+import math
 import os
 import re
 import select
@@ -65,6 +67,11 @@ READ = b'{"read": true}\n'
 # folder where the lab's folder is on its person's computer, as our end gives it.
 PUSHED = ("path", "files")
 ENDED = ("output_path", "output_digests")
+# What a job prints, by the name of each stream; the most bytes of one that its caller is given at
+# its job's end; and where, from the lab's folder, a longer one is kept whole, the newest so many.
+STREAMS = ("stdout", "stderr")
+STREAM_TAIL_BYTES = 64 * 1024
+OUTPUT, OUTPUTS_KEPT = ".rmd/output", 50
 # Where a work command's client keeps its index and what it knows of its folder's large files, in
 # its lab's clone's Git folder, so that Git's record of each file holds from command to command.
 STAGED = "durin"
@@ -165,9 +172,10 @@ class _Call:
     def __exit__(self, *_: object) -> None:
         self.connection.close()
 
-    def said(self, *, watch_caller: bool = False) -> dict[str, Any]:
-        """The next line its session says, and whether it asks for a word back (``asks``)."""
-        line = self.reader.readline(watch_caller=watch_caller)
+    def said(self, *, watch_caller: bool = False, until: float = math.inf) -> dict[str, Any]:
+        """The next line its session says, and whether it asks for a word back (``asks``);
+        ``TimeoutError`` where none has come by ``until``, a moment of ``time.monotonic``."""
+        line = self.reader.readline(watch_caller=watch_caller, until=until)
         if not line:
             raise ConnectionError(f"the session closed before it answered {self.verb}")
         said = json.loads(line)
@@ -194,14 +202,17 @@ class _Call:
 def call(verb: str, /, **arguments: Any) -> dict[str, Any]:
     """The reply to one call of ``verb``, its ``arguments`` as its listing names them, or ``work``'s
     for a work command; a refusal raises ``Refused``. The files a job's ``result`` brings are laid
-    first, in the lab's folder or ``into`` another."""
+    first, in the lab's folder or ``into`` another, and what it printed is cut as ``work`` cuts
+    it."""
     if verb == "work":
         return work(**arguments)
     into = arguments.pop("into", None) if verb == "result" else None
     with _Call(address(), verb, arguments) as asked:
         reply = asked.said()
         if verb == "result" and ENDED[1] in reply:
-            _brought(reply, _folder(_configured(SETTINGS) or {}), into)
+            folder = _folder(_configured(SETTINGS) or {})
+            _brought(reply, folder, into)
+            reply |= {stream: _printed(folder, reply, stream) for stream in _named_streams(reply)}
         asked.taken()
     if "error" in reply:
         raise Refused(reply)
@@ -402,6 +413,7 @@ def work(
     at: str | None = None,
     with_paths: Sequence[str] = (),
     detach: bool = False,
+    detach_after: float | None = None,
     into: str | Path | None = None,
 ) -> dict[str, Any]:
     """``command``, as a shell runs it, on a job of its own over the lab's folder as it stands, or
@@ -413,8 +425,11 @@ def work(
 
     Once its job has ended: its ``request_id``, its ``exit_code``, what it printed (``stdout``,
     ``stderr``), and the ``files`` it made or changed, by their names in the lab's folder, laid
-    there, or below ``into`` in place of it. With ``detach``, its acceptance, at once: ``result``
-    reads the rest later. A refusal raises ``Refused``."""
+    there, or below ``into`` in place of it. Of a stream longer than ``STREAM_TAIL_BYTES`` it gives
+    the end, and names the file below ``OUTPUT`` that holds it whole. With ``detach``, its
+    acceptance, at once; with ``detach_after``, where its job has not ended that many seconds after
+    it was asked, its ``request_id`` with ``detached`` true, the folder as it was: ``result`` reads
+    the rest later. A refusal raises ``Refused``."""
     job = _Job(
         _Script(),
         _tool("work"),
@@ -427,6 +442,7 @@ def work(
         at=at,
         with_paths=with_paths,
         detach=detach,
+        detach_after=detach_after,
         into=into,
     )
     job.stage({})
@@ -444,21 +460,21 @@ def sql(query: str, limit: int | None = None) -> dict[str, Any]:
 class _Script:
     """Who asks for a job and hears of it: a script, this module's caller, as a command is
     (`durin.session.lab_cli`), which says each of these its own way. Where its session is, and how
-    its calls say they came; what it is told on stderr; and what its job prints, kept for ``work``
-    to give."""
+    its calls say they came; what it is told on stderr; and what its job prints, kept whole
+    (``heard``) for its end to give."""
 
     via: str | None = "sdk"
     # Its job as its session accepts it, by which a reader of what its shell printed names the
-    # request (`lab_cli.requests`), attached or detached; its job begun again; its wait cut short;
-    # and its job's end, before what ``_ended`` says of it.
+    # request (`lab_cli.requests`), attached or detached; its job begun again; its wait over
+    # before its job; and its job's end, before what ``_ended`` says of it.
     RUNS = DETACHED = (
         "[work] {id} runs on {cores} cores: rmd.result({id!r}, wait=True) waits for its result and "
         "lays its files.\n"
     )
     AGAIN = "[work] {id} began again (attempt {attempt}).\n"
     LEFT = (
-        "[work] {id} is still running (not cancelled): end your turn to wake on it, or call "
-        "rmd.result({id!r}, wait=True).\n"
+        "[work] {id} is still running in the background: call rmd.result({id!r}, wait=True) when "
+        "you want its output, or if you end your turn, you'll be woken when it finishes.\n"
     )
     END = "[work] {id} ended"
     # Whether what its job printed found no reader.
@@ -472,12 +488,19 @@ class _Script:
         return address()
 
     def again(self) -> None:
-        """Its job prints from its start."""
-        self.stdout, self.stderr = "", ""
+        """Its job prints from its start: what of each stream it was told, and how many bytes of
+        that it has shown already."""
+        self.heard = {stream: bytearray() for stream in STREAMS}
+        self.shown = dict.fromkeys(STREAMS, 0)
 
-    def show(self, stdout: str, stderr: str) -> None:
-        self.stdout += stdout
-        self.stderr += stderr
+    def hear(self, said: Mapping[str, Any]) -> None:
+        """What its job printed since, as it runs."""
+        for stream in STREAMS:
+            self.heard[stream] += _bytes(said, stream)
+
+    def show(self, printed: Mapping[str, str]) -> None:
+        """What of each stream it has not shown, as its job's end gives it (``_printed``): a
+        script's is ``work``'s to return."""
 
 
 class _Job:
@@ -517,6 +540,7 @@ class _Job:
         at: str | None = None,
         with_paths: Sequence[str] = (),
         detach: bool = False,
+        detach_after: float | None = None,
         into: str | Path | None = None,
     ) -> None:
         if tool is None:
@@ -529,8 +553,14 @@ class _Job:
             raise _refused(
                 f"work takes wall_seconds as a whole number above 0, not {wall_seconds!r}"
             )
+        if detach_after is not None and (
+            type(detach_after) not in (int, float) or not 0 <= detach_after < math.inf
+        ):
+            raise _refused(f"work takes detach_after as seconds, 0 or above, not {detach_after!r}")
         self.caller, self.tool = caller, tool
-        self.at, self.with_paths, self.detach, self.into = at, with_paths, detach, into
+        self.at, self.with_paths, self.into = at, with_paths, into
+        # How long after it is asked its caller stays for its end: not at all where it is detached.
+        self.stays = 0 if detach else math.inf if detach_after is None else detach_after
         size = None if memory is None else _size(memory)
         # None is said as nothing: a session that has none to give may not know the word.
         asked = _given(
@@ -581,10 +611,10 @@ class _Job:
 
     def done(self) -> dict[str, Any]:
         """Its acceptance where it is detached, else its end: its files laid, and then its result
-        taken, unless what it printed found no reader."""
+        taken, unless what it printed found no reader; or that it runs on, past ``stays``."""
         with self._asked("work", self.request) as asked:
             accepted = self._accepted(asked)
-            if self.detach:
+            if not self.stays:
                 return accepted
             ended = self._followed(asked)()
             if not self.caller.gone:
@@ -598,7 +628,7 @@ class _Job:
         once its files are laid."""
         with self._asked("work", self.request) as asked:
             accepted = self._accepted(asked)
-            if self.detach:
+            if not self.stays:
                 return accepted
             end = self._followed(asked)
             asked.hang_up()
@@ -618,7 +648,7 @@ class _Job:
 
     def _accepted(self, asked: _Call) -> dict[str, Any]:
         """Its session's acceptance, once it has the bytes it asks for."""
-        self.started = time.time()
+        self.started = time.monotonic()
         while "send" in (accepted := asked.said()):
             form, commit = self.tool["staging"]["pointer"], self.request["commit"]
             _sent(asked.connection, self.folder, commit, form, accepted["send"])
@@ -626,15 +656,16 @@ class _Job:
             words = accepted.get("error") or "the session refused it"
             raise Refused({**accepted, "error": f"work: {words}"})
         self.identity = accepted["request_id"]
-        said = self.caller.DETACHED if self.detach else self.caller.RUNS
+        said = self.caller.RUNS if self.stays else self.caller.DETACHED
         said = said.format(id=self.identity, cores=accepted.get("cores"))
-        _tell(said if self.detach else _waiting(accepted) + said)
+        _tell(_waiting(accepted) + said if self.stays else said)
         return accepted
 
     def _followed(self, asked: _Call) -> Callable[[], dict[str, Any]]:
         """Wait for its end, saying what it prints and laying what its pushes bring as they come,
-        and give what ends it (``_ended``). Cut short, by an interrupt or because who asked has
-        gone, it leaves the folder as it was before the pushes and the job running, and says so.
+        and give what ends it (``_ended``). Cut short, by an interrupt, because who asked has gone
+        or because its caller stays no longer (``stays``), it leaves the folder as it was before the
+        pushes and the job running, and says so; in the last case that is what it gives.
 
         A push is laid only on the main thread, the one a signal reaches, so that a stop always
         puts it back, and only where the end is laid in its place."""
@@ -643,7 +674,7 @@ class _Job:
         try:
             with _stoppable(), _Pushed(Path(self.folder)) as pushes:
                 while True:
-                    line = asked.said(watch_caller=True)
+                    line = asked.said(watch_caller=True, until=self.started + self.stays)
                     said = line.get("pushed", line)
                     if attempt is not None and said.get("attempt") not in (None, attempt):
                         _tell(caller.AGAIN.format(id=self.identity, attempt=said["attempt"]))
@@ -655,16 +686,22 @@ class _Job:
                     # the end.
                     if live:
                         pushes.lay(_at(self.folder, said[PUSHED[0]]), said[PUSHED[1]])
-                    caller.show(said.get("stdout", ""), said.get("stderr", ""))
+                    caller.hear(said)
                 # A file a push laid that the job's end does not hold, as it ended, is as it was.
                 pushes.undo(said.get(ENDED[1]) or ())
         except (KeyboardInterrupt, SystemExit):
             with contextlib.suppress(SystemExit):
                 _tell(caller.LEFT.format(id=self.identity))
             raise
+        except TimeoutError:
+            # Its session hears that this side has ended as it hears of an interrupt's, and is not
+            # waited for, which may be out of reach.
+            asked.connection.close()
+            _tell(caller.LEFT.format(id=self.identity))
+            return partial(dict, request_id=self.identity, status="running", detached=True)
         except (ConnectionError, ValueError):
             raise ConnectionError(f"the session closed before {self.identity} ended") from None
-        seconds = time.time() - self.started
+        seconds = time.monotonic() - self.started
         result = {"request_id": self.identity, **said}
         return partial(_ended, caller, result, seconds, self.folder, self.into)
 
@@ -1047,7 +1084,8 @@ def _pipe_fd(stream) -> int | None:
 
 
 class _Reader:
-    """Line reader over a work socket that also detects caller stderr pipe closure while waiting."""
+    """Line reader over a work socket that also detects caller stderr pipe closure while waiting,
+    and waits no longer than it is told."""
 
     def __init__(self, connection) -> None:
         self._connection = connection
@@ -1066,38 +1104,30 @@ class _Reader:
             for _, events in watcher.poll(0)
         )
 
-    def _wait_readable(self, stderr_fd: int) -> None:
+    def _wait_readable(self, stderr_fd: int | None, until: float = math.inf) -> None:
+        """Until the socket can be read: ``SystemExit(1)`` once the pipe ``stderr_fd`` closes, where
+        one is watched, and ``TimeoutError`` at ``until``."""
         conn_fd = self._connection.fileno()
         if hasattr(select, "kqueue"):
             kq = select.kqueue()
             try:
-                kq.control(
-                    [
-                        select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD),
-                        select.kevent(
-                            stderr_fd,
-                            select.KQ_FILTER_WRITE,
-                            select.KQ_EV_ADD | select.KQ_EV_CLEAR,
-                        ),
-                    ],
-                    0,
-                    0,
-                )
+                watched = [select.kevent(conn_fd, select.KQ_FILTER_READ, select.KQ_EV_ADD)]
+                if stderr_fd is not None:
+                    edge = select.KQ_EV_ADD | select.KQ_EV_CLEAR
+                    watched.append(select.kevent(stderr_fd, select.KQ_FILTER_WRITE, edge))
+                kq.control(watched, 0, 0)
                 while True:
-                    if self.detached():
+                    if stderr_fd is not None and self.detached():
                         raise SystemExit(1)
                     try:
-                        events = kq.control(None, 2)
+                        events = kq.control(None, 2, _remaining(until))
                     except InterruptedError:
                         continue
-                    if (
-                        any(
-                            ev.ident == stderr_fd
-                            and (ev.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR))
-                            for ev in events
-                        )
-                        or self.detached()
-                    ):
+                    if any(
+                        ev.ident == stderr_fd
+                        and (ev.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR))
+                        for ev in events
+                    ) or (stderr_fd is not None and self.detached()):
                         raise SystemExit(1)
                     if any(ev.ident == conn_fd for ev in events):
                         return
@@ -1105,17 +1135,20 @@ class _Reader:
                 kq.close()
         watcher = select.poll()
         watcher.register(conn_fd, select.POLLIN)
-        watcher.register(stderr_fd, 0)
+        if stderr_fd is not None:
+            watcher.register(stderr_fd, 0)
         while True:
-            ready = dict(watcher.poll())
+            left = _remaining(until)
+            ready = dict(watcher.poll(None if left is None else math.ceil(left * 1000)))
             if ready.get(stderr_fd, 0) & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
                 raise SystemExit(1)
             if ready.get(conn_fd):
                 return
 
-    def readline(self, *, watch_caller: bool = False) -> bytes:
+    def readline(self, *, watch_caller: bool = False, until: float = math.inf) -> bytes:
         """Next newline-terminated line from the socket, raising ``SystemExit(1)`` if
-        ``watch_caller`` is true and the caller's stderr pipe closes."""
+        ``watch_caller`` is true and the caller's stderr pipe closes, and ``TimeoutError`` if none
+        is whole by ``until``."""
         stderr_fd = _pipe_fd(sys.stderr) if watch_caller else None
         while True:
             if stderr_fd is not None and self.detached():
@@ -1125,14 +1158,23 @@ class _Reader:
                 line = bytes(self._buffer[: at + 1])
                 del self._buffer[: at + 1]
                 return line
-            if stderr_fd is not None:
-                self._wait_readable(stderr_fd)
+            self._wait_readable(stderr_fd, until)
             chunk = self._connection.recv(65536)
             if not chunk:
                 line = bytes(self._buffer)
                 self._buffer.clear()
                 return line
             self._buffer.extend(chunk)
+
+
+def _remaining(until: float) -> float | None:
+    """The seconds a wait may take yet, a day at a time, since a poll takes no more than its own
+    count holds; None where nothing ends it, and ``TimeoutError`` where ``until`` has come."""
+    if until == math.inf:
+        return None
+    if (left := until - time.monotonic()) <= 0:
+        raise TimeoutError
+    return min(left, 86400.0)
 
 
 def _sent(connection, folder: str, commit: str, form: str, asked: Iterable[str]) -> None:
@@ -1152,6 +1194,80 @@ def _sent(connection, folder: str, commit: str, form: str, asked: Iterable[str])
             connection.sendall(b'{"size": null}\n')
             continue
         connection.sendall(json.dumps({"size": len(data)}).encode() + b"\n" + data)
+
+
+# --- what a job printed
+
+
+def _bytes(said: Mapping[str, Any], stream: str) -> bytes:
+    return (said.get(stream) or "").encode(errors="replace")
+
+
+def _named_streams(result: Mapping[str, Any]) -> list[str]:
+    """The streams of its job a result says anything of."""
+    return [each for each in STREAMS if each in result or f"{each}_file" in result]
+
+
+def _printed(
+    folder: str, result: Mapping[str, Any], stream: str, heard: bytes = b"", shown: int = 0
+) -> str:
+    """What a job's end gives of a ``stream`` of it past the ``shown`` bytes its caller has: all of
+    it, or, of one longer than ``STREAM_TAIL_BYTES``, its end and the line that names the file of
+    the lab's ``folder`` that now holds it whole (``_kept``). It is read from the file the
+    ``result`` names it by (``STREAM_file``, a place as ``_at`` takes it), or else is what was
+    ``heard`` of it and what the result says after that."""
+    source: Any = io.BytesIO(heard + _bytes(result, stream))
+    if (whole := _at(folder, result.get(f"{stream}_file"))) is not None:
+        try:
+            source = open(whole, "rb")
+        except OSError as error:
+            _tell(f"the whole {stream} did not come back: {error}\n")
+    with source:
+        size = source.seek(0, os.SEEK_END)
+        start = max(shown, size - STREAM_TAIL_BYTES)
+        source.seek(start)
+        # A character the cut split is left out.
+        text = source.read().decode(errors="ignore")
+        if size <= STREAM_TAIL_BYTES:
+            return text
+        skipped = f"\n[{start - shown} bytes left out]\n" if 0 < shown < start else ""
+        name = f"{OUTPUT}/{result['request_id']}.{stream}.log"
+        try:
+            _kept(folder, name, source)
+            said = f"saved to {name}"
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            said = f"not saved: {error}"
+    return f"{skipped}{text}\n[full {stream} ({size} bytes) {said}]\n"
+
+
+def _kept(folder: str, name: str, source: Any) -> None:
+    """All of ``source`` in the file ``name`` of the lab's ``folder``, beside which only the
+    ``OUTPUTS_KEPT`` newest stay. Git is told first to ignore them, so that no commit of the folder,
+    a work command's snapshot among them, holds one."""
+    if os.path.lexists(os.path.join(folder, ".git")):
+        listed = _git(folder, "rev-parse", "--git-path", "info/exclude")
+        exclude = Path(folder, os.fsdecode(listed.removesuffix(b"\n")))
+        exclude.parent.mkdir(exist_ok=True)
+        ignored = f"/{OUTPUT.partition('/')[0]}/".encode()
+        with open(exclude, "ab+") as rules:
+            rules.seek(0)
+            if ignored not in (held := rules.read()).splitlines():
+                ended = not held or held.endswith(b"\n")
+                rules.write((b"" if ended else b"\n") + ignored + b"\n")
+    target = _inside(folder, name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    beside = target.with_name(f".{target.name}.{uuid.uuid4().hex}")
+    try:
+        source.seek(0)
+        with open(beside, "xb") as copy:
+            shutil.copyfileobj(source, copy)
+        os.replace(beside, target)
+    finally:
+        beside.unlink(missing_ok=True)
+    with contextlib.suppress(FileNotFoundError):  # another command of the lab removed it first
+        logs = sorted(target.parent.glob("*.log"), key=lambda log: log.stat().st_mtime_ns)
+        for old in logs[:-OUTPUTS_KEPT]:
+            old.unlink()
 
 
 # --- the files a job made
@@ -1191,7 +1307,11 @@ def _ended(
     last hour among them). Returns what ``work`` gives of it."""
     _tell(_waiting(result))
     back = _brought(result, folder, into)
-    caller.show(result.get("stdout") or "", result.get("stderr") or "")
+    printed = {
+        stream: _printed(folder, result, stream, caller.heard[stream], caller.shown[stream])
+        for stream in STREAMS
+    }
+    caller.show(printed)
     usage, status = result.get("usage") or {}, result.get("returncode")
     # As its shell gives a command's: one a signal ended ends with 128 and its number.
     code = 1 if type(status) is not int else status if status >= 0 else 128 - status
@@ -1215,8 +1335,7 @@ def _ended(
     return {
         "request_id": result["request_id"],
         "exit_code": code,
-        "stdout": caller.stdout,
-        "stderr": caller.stderr,
+        **printed,
         "files": back,
         **{name: result[name] for name in _FACTS if name in result},
     }

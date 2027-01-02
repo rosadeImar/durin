@@ -34,15 +34,16 @@ own status, saying of no result printed after that that it showed it.
 
 ``work`` is the one verb whose command is no form of its schema (``work``): ``work [--why WHY]
 [--cores N] [--gpus N] [--memory SIZE] [--wall-seconds N] [--at COMMIT] [--with PATH]...
-[--detach] -- COMMAND`` runs
-COMMAND on a job over a commit, the lab's folder's or ``--at``'s (``rmd._Job``). Accepted, it says
-what waits for the lab, as every reply does, and on how many cores, and stays: it prints what its
-job prints and lays the files it made or changed as they come, and ends with its end line and the
-job's status.
-With ``--detach`` it prints the acceptance and leaves; ``result REQUEST_ID`` then reads it, and once
-its job has ended ends as the attached command would have, each time it is read, ``--wait`` holding
-until then: what waits for the lab, the tail of what its job printed, its files laid, its end line,
-its time its job's own, and its job's status.
+[--detach] [--detach-after SECONDS] -- COMMAND`` runs COMMAND on a job over a commit, the lab's
+folder's or ``--at``'s (``rmd._Job``). Accepted, it says what waits for the lab, as every reply
+does, and on how many cores, and stays: it prints what its job prints and lays the files it made or
+changed as they come, and ends with its end line and the job's status.
+With ``--detach`` it prints the acceptance and leaves, and with ``--detach-after`` it leaves a job
+that has not ended by then, exiting 0; ``result REQUEST_ID`` then reads it, and once its job has
+ended ends as the attached command would have, each time it is read, ``--wait`` holding until then:
+what waits for the lab, what its job printed, its files laid, its end line, its time its job's own,
+and its job's status. Of a stream longer than ``rmd.STREAM_TAIL_BYTES`` either prints the end, and
+names the file that holds it whole.
 
 ``operations`` reads the verbs a shell command ran back from what a program recorded of it, for a
 reader of transcripts: each verb with its arguments as the command typed them and the request it
@@ -370,7 +371,8 @@ def _printed(reply: Mapping[str, Any]) -> None:
 
 class _Command(rmd._Script):
     """A command as who asks: of the session its configuration names, told in a command's words, and
-    what its job prints its own output."""
+    what its job prints its own output: as it comes, until a stream is longer than its end gives of
+    one (``rmd.STREAM_TAIL_BYTES``), and then no more of it until that end."""
 
     via = None
     RUNS = (
@@ -386,8 +388,8 @@ class _Command(rmd._Script):
         "[work] Its job began again (attempt {attempt}); what it prints follows from its start.\n"
     )
     LEFT = (
-        "[work] {id} is still running (not cancelled): end your turn to wake on it, or run "
-        "result {id} --wait.\n"
+        "[work] {id} is still running in the background: run `result {id} --wait` when you want "
+        "its output, or if you end your turn, you'll be woken when it finishes.\n"
     )
     END = "[work] Its job ended"
 
@@ -398,9 +400,16 @@ class _Command(rmd._Script):
     def address(self) -> str:
         return self.settings["socket"]
 
-    def show(self, stdout: str, stderr: str) -> None:
-        _out(stdout)
-        rmd._tell(stderr)
+    def hear(self, said: Mapping[str, Any]) -> None:
+        super().hear(said)
+        held = {s: len(heard) for s, heard in self.heard.items()}
+        fits = [stream for stream in rmd.STREAMS if held[stream] <= rmd.STREAM_TAIL_BYTES]
+        self.shown |= {stream: held[stream] for stream in fits}
+        self.show({stream: said.get(stream) or "" for stream in fits})
+
+    def show(self, printed: Mapping[str, str]) -> None:
+        _out(printed.get("stdout", ""))
+        rmd._tell(printed.get("stderr", ""))
 
     @property
     def gone(self) -> bool:
@@ -447,11 +456,10 @@ def _replied(
 ) -> int:
     """A verb's last reply, shown, and its result then said taken: the command's status. A work
     job's result, once its job has ended, ends as an attached work command does: what it printed,
-    the tail of its logs here, its files laid, its end line and its job's status; a pending one
-    names no output, and prints as any reply."""
+    or the tail of its logs where its session names no stream, its files laid, its end line and its
+    job's status; a pending one names no output, and prints as any reply."""
     if verb == "result" and "work" in settings and ENDED[1] in reply:
-        log = reply.get("log_tail") or ""
-        ended = {**reply, "stdout": log if log.strip() else ""}
+        ended = reply if rmd._named_streams(reply) else {**reply, "stdout": reply.get("log_tail")}
         seconds = (reply.get("usage") or {}).get("allocated_seconds")
         folder = settings["work"]["folder"]
         status = rmd._ended(_Command(settings), ended, seconds, folder)["exit_code"]
@@ -468,7 +476,7 @@ def _replied(
 # The usage of the work verb, which the tool builds itself rather than from its schema.
 WORK_USAGE = (
     "work [--cores N] [--gpus N] [--memory SIZE] [--at COMMIT] [--with PATH]... [--detach] "
-    "-- COMMAND"
+    "[--detach-after SECONDS] -- COMMAND"
 )
 
 
@@ -529,6 +537,13 @@ def _work_parser(tool: Mapping[str, Any]):
         "REQUEST_ID reads its result later and, once it has ended, lays its files; --wait waits "
         "for that.",
     )
+    command.add_argument(
+        "--detach-after",
+        type=float,
+        metavar="SECONDS",
+        help="Stay for its end this long, and leave it to run, as --detach does, where it has not "
+        "ended by then.",
+    )
     command.add_argument("COMMAND", nargs="?", help="After --: the command, as its shell runs it.")
     return command
 
@@ -557,6 +572,7 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
             at=asked.at,
             with_paths=[path for each in paths for path in each],
             detach=asked.detach,
+            detach_after=asked.detach_after,
         )
     except rmd.Refused as refused:
         command.error(str(refused))
@@ -568,10 +584,10 @@ def work(settings: Mapping[str, Any], tool: Mapping[str, Any], words: Sequence[s
         return 1
     except KeyboardInterrupt:
         return 130  # as a shell says SIGINT
-    if asked.detach:
-        _printed(said)
-        return 0
-    return said["exit_code"]
+    if "exit_code" in said:
+        return said["exit_code"]
+    _printed(said)  # it runs on
+    return 0
 
 
 def sent_back(said: Any) -> list[tuple[dict[str, Any], str, Iterable[str]]]:
