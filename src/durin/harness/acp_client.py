@@ -1,8 +1,8 @@
 """One turn of a harness that speaks the Agent Client Protocol (ACP): the client of ours that is the
 turn's process, run as ``python -I acp_client.py --record FOLDER [--word W] [--model M] [--effort E]
-[--mode M] [--meta JSON] [--thread ID] [--system-prompt FILE] [--fence JSON] [--fails WORDS]
-[--failing UPDATE] -- AGENT ...`` (``durin.harness.harnesses.start``). ``durin.harness.acp`` reads
-the record it keeps, and ``durin.harness.adapter`` what it prints.
+[--mode M] [--meta JSON] [--mcp-servers JSON] [--thread ID] [--system-prompt FILE] [--fence JSON]
+[--fails WORDS] [--failing UPDATE] -- AGENT ...`` (``durin.harness.harnesses.start``).
+``durin.harness.acp`` reads the record it keeps, and ``durin.harness.adapter`` what it prints.
 
 ACP (agentclientprotocol.com, protocol 1) is JSON-RPC over a child's stdin and stdout, one message a
 line. The client reads the turn's message on stdin and starts the agent as its child, with the
@@ -11,24 +11,28 @@ system and no terminal of its own, so the agent runs its own tools; opens a sess
 (``session/new``), or goes on with the one ``--thread`` names (``session/resume``, else
 ``session/load``; a replay of the session's history, which a load gives and some agents give as they
 resume, it leaves out of the record), opened with ``--meta`` where given (what an agent takes beside
-ACP's own: Claude Code's settings kept out) and with the text of ``--system-prompt`` as its system
-prompt where the agent takes one (ACP's ``systemPrompt``: replacing its own instructions where it
-offers that, ``override``, else added to them, ``append``), else before the first message; names a
-session it opens by its folder where the agent takes a title (``session/set_title``), so that the
-agent asks its model for none of its own with the session's first message in it; sets the session's
-model, ``--model`` less its harness's word, its effort and its mode (``--mode``, the one whose
-approvals and sandbox are off) among the session's options once open (``session/set_config_option``,
-or ``session/set_model`` and ``session/set_mode`` where only those are offered), checking what the
-agent says it holds before every prompt (``settle``), and failing the turn in its words where it
-refuses one. It sets the mode only where its agent offers it. It sends the message
-(``session/prompt``) and answers each permission the agent asks (``session/request_permission``):
-with ``--fence``, refusing any whose target path lies outside the active fence's readable/writable
-roots or inside a protected folder, and granting allowed ones once so later paths are checked too;
-else granting always where it may. A turn whose agent ended it as answered, its error said as its
-model's last words, failed with them: where they are those ``--fails`` names, or where, once the
-message was sent, it sent the update ``--failing`` names (codex-acp's session info that its thread
-failed, which it sends before every error of Codex's). An agent that ended before it answered fails
-the turn with the end of what it printed on its stderr, which goes on to this process's.
+ACP's own: Claude Code's settings kept out), with the MCP servers of ``--mcp-servers``
+(``attached``; given again as a session is gone on with, as ACP asks) and with the text of
+``--system-prompt`` as its system prompt where the agent takes one (ACP's ``systemPrompt``:
+replacing its own instructions where it offers that, ``override``, else added to them, ``append``),
+else before the first message; names a session it opens by its folder where the agent takes a title
+(``session/set_title``), so that the agent asks its model for none of its own with the session's
+first message in it; sets the session's model, ``--model`` less its harness's word, its effort and
+its mode (``--mode``, the one whose approvals and sandbox are off) among the session's options once
+open (``session/set_config_option``, or ``session/set_model`` and ``session/set_mode`` where only
+those are offered), checking what the agent says it holds before every prompt (``settle``), and
+failing the turn in its words where it refuses one. It sets the mode only where its agent offers it.
+It sends the message (``session/prompt``) and answers each permission the agent asks
+(``session/request_permission``): with ``--fence``, refusing any whose target path lies outside the
+active fence's readable/writable roots or inside a protected folder, and granting allowed ones once
+so later paths are checked too; a call of a server of ``--mcp-servers`` it grants, since what that
+names is the server's and no path here, and with the fence's ``local_tools`` false it grants nothing
+else; without ``--fence``, granting always where it may. A turn whose agent ended it as answered,
+its error said as its model's last words, failed with them: where they are those ``--fails`` names,
+or where, once the message was sent, it sent the update ``--failing`` names (codex-acp's session
+info that its thread failed, which it sends before every error of Codex's). An agent that ended
+before it answered fails the turn with the end of what it printed on its stderr, which goes on to
+this process's.
 
 Each message of the turn but such a replay is one line of the session's record, ``FOLDER/<session
 id>.jsonl``, which holds a tool's answer once (``_once``), beside the client's own lines (the agent
@@ -37,12 +41,16 @@ why it failed). On stdout, which its session keeps as ``events.jsonl``, it names
 settled and says how the turn ended. It exits 0 when the agent answered the message, and 1 when it
 refused it, failed, ended its turn on a call the client refused, or ended before it answered. It
 imports the standard library alone, as ``lab_cli`` does.
+
+Run as ``python -I acp_client.py --mcp-http-bridge URL`` it is instead an MCP server on its stdin
+and stdout, which an agent that reaches none over HTTP starts for one that is (``bridge``).
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import itertools
 import json
 import os
@@ -53,6 +61,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -65,6 +74,8 @@ PROTOCOL = 1
 _ENDING_SECONDS = 5
 # The most of what an agent says beside an error's message that the turn's error holds.
 _SAID = 400
+# What starts this file as an MCP server's bridge, and the variable that holds the server's headers.
+_BRIDGE, _HEADERS = "--mcp-http-bridge", "DURIN_MCP_HEADERS"
 # The session options that hold a session's model, its effort and its mode: by their category,
 # else, for an agent that names no category, by their id.
 _KINDS = {
@@ -143,6 +154,83 @@ def initialize(version: str, *, terminal_auth: bool = False) -> dict[str, Any]:
         "clientCapabilities": capabilities,
         "clientInfo": {"name": "durin", "version": version},
     }
+
+
+def attached(servers: Sequence[Mapping[str, Any]], http: bool) -> list[dict[str, Any]]:
+    """The MCP ``servers`` a session is opened with, as ACP writes them: one over HTTP as it is
+    where its agent takes those (``mcpCapabilities.http``), else the command of its ``bridge``, its
+    headers in a variable, which no other user of the computer reads as they may a command's words.
+    One that is a command has no ``type``: Claude Code's adapter passes over one that says
+    ``stdio``."""
+    given: list[dict[str, Any]] = []
+    for server in servers:
+        if server.get("type") == "http" and not http:
+            headers = {each["name"]: each["value"] for each in server.get("headers") or ()}
+            server = {
+                "name": server["name"],
+                "command": sys.executable,
+                "args": ["-I", os.path.abspath(__file__), _BRIDGE, server["url"]],
+                "env": [{"name": _HEADERS, "value": json.dumps(headers)}],
+            }
+        if server.get("type", "stdio") == "stdio":
+            command = {key: value for key, value in server.items() if key != "type"}
+            given.append({"args": [], "env": [], **command})
+        else:
+            given.append({"headers": [], **server})
+    return given
+
+
+def bridge(url: str) -> int:
+    """An MCP server on stdin and stdout that is the one at ``url``: each message a line, sent on by
+    a POST in its turn, and each the server answers with a line, whether it answers in JSON or as
+    events. A request it does not answer is answered with why. It asks the server itself, by no
+    proxy, as one on this computer's loopback must be."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        **json.loads(os.environ.get(_HEADERS) or "{}"),
+    }
+
+    def say(text: str) -> None:
+        if text.strip():
+            _say(json.loads(text))
+
+    for line in filter(bytes.strip, sys.stdin.buffer):
+        try:
+            with opener.open(urllib.request.Request(url, line, headers)) as reply:
+                if session := reply.headers.get("Mcp-Session-Id"):
+                    headers["Mcp-Session-Id"] = session
+                if reply.headers.get_content_type() != "text/event-stream":
+                    say(reply.read().decode())
+                    continue
+                data: list[str] = []
+                for raw in itertools.chain(reply, (b"",)):
+                    said = raw.decode().rstrip("\r\n")
+                    if said.startswith("data:"):
+                        data.append(said[5:])
+                    elif not said:
+                        say("\n".join(data))
+                        data.clear()
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            identity = json.loads(line).get("id")
+            if identity is not None:
+                why = {"code": -32603, "message": f"its server did not answer: {error}"}
+                _say({"jsonrpc": "2.0", "id": identity, "error": why})
+    return 0
+
+
+def _unsaid(message: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A ``message`` of ours as the record keeps it, which leaves this computer: without the values
+    of its MCP servers' headers and variables, which may be keys."""
+    params = message.get("params")
+    if not isinstance(params, Mapping) or not params.get("mcpServers"):
+        return message
+    servers = [dict(server) for server in params["mcpServers"]]
+    for server in servers:
+        for key in server.keys() & {"headers", "env"}:
+            server[key] = [{**each, "value": "***"} for each in server[key]]
+    return {**message, "params": {**params, "mcpServers": servers}}
 
 
 def _now() -> str:
@@ -411,10 +499,16 @@ def _target_paths(call: Mapping[str, Any], name: str, *, is_execute: bool) -> li
 class _Fence:
     """Permission-request path policy derived from the turn's active ``isolation.Fence`` and
     protected directories. Resolves symlinks (including macOS ``/private/var`` and
-    ``/private/tmp``) so symlinks cannot escape the fence."""
+    ``/private/tmp``) so symlinks cannot escape the fence. A call of one of the session's MCP
+    ``servers`` is the server's to refuse; with the policy's ``local_tools`` false, every other call
+    is refused, whatever it names."""
 
-    def __init__(self, policy: Mapping[str, Any], cwd: str | Path) -> None:
+    def __init__(
+        self, policy: Mapping[str, Any], cwd: str | Path, servers: Sequence[str] = ()
+    ) -> None:
         self.cwd = _resolved(Path(cwd))
+        self.servers = tuple(servers)
+        self.local_tools = policy.get("local_tools", True)
         writable = [_resolved(Path(p)) for p in policy.get("writable") or ()]
         readable = [*writable, *(_resolved(Path(p)) for p in policy.get("readable") or ())]
         scratch = policy.get("scratch")
@@ -458,7 +552,31 @@ class _Fence:
             return any(_within(resolved, root) for root in self.writable)
         return any(_within(resolved, root) for root in self.readable)
 
+    def _served(self, call: Mapping[str, Any]) -> bool:
+        """Whether ``call`` is of one of ``servers``, by what its agent's adapter writes of it and
+        its model does not: the tool's name, where it says one (Claude Code's
+        ``mcp__SERVER__TOOL``), else an input that holds Codex's words of such a call, or of its
+        asking for one it cannot tell from another, and nothing else. A title alone says nothing: a
+        command's is the command."""
+        name, title, raw = call.get("name"), call.get("title"), call.get("rawInput")
+        if name:
+            words = (re.sub(r"[^A-Za-z0-9_-]", "_", server) for server in self.servers)
+            return str(name).startswith(tuple(f"mcp__{word}__" for word in words))
+        if not isinstance(raw, Mapping):
+            return False
+        if raw.keys() == {"server", "tool", "arguments"}:
+            server, said = raw["server"], f"{raw['server']}: {raw['tool']}"
+        elif raw.keys() == {"serverName", "description", "schema"}:
+            server, said = raw["serverName"], "MCP tool call approval"
+        else:
+            return False
+        return title == said and server in [re.sub(r"\s", "_", each) for each in self.servers]
+
     def allows(self, call: Mapping[str, Any]) -> bool:
+        if self._served(call):
+            return True
+        if not self.local_tools:
+            return False
         kind = str(call.get("kind") or "").lower()
         name = str(call.get("name") or "").lower()
         is_execute = kind == "execute"
@@ -547,7 +665,7 @@ class _Connection:
                 record.write(text)
 
     def send(self, message: Mapping[str, Any]) -> None:
-        self.keep({"from": "client", "message": message})
+        self.keep({"from": "client", "message": _unsaid(message)})
         assert self.process.stdin is not None
         try:
             self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
@@ -649,11 +767,11 @@ class _Connection:
             self.said = ""  # Only the words after the failure can explain it.
 
     def _answer(self, request: Mapping[str, Any]) -> None:
-        """An agent's request of the client: where ``fence`` denies the tool call's target path(s),
-        refused (once where offered, else always, else cancelled);
-        otherwise granted (preferring ``allow_once`` when ``fence`` is active so every later call
-        is checked too). What it asks of its person has ``on_elicitation``'s answer, where that
-        takes it. Any other request is refused, since the client offered no other."""
+        """An agent's request of the client: where ``fence`` denies the tool call, refused (once
+        where offered, else always, else cancelled); otherwise granted (preferring ``allow_once``
+        when ``fence`` is active so every later call is checked too). What it asks of its person has
+        ``on_elicitation``'s answer, where that takes it. Any other request is refused, since the
+        client offered no other."""
         if request["method"] == "session/request_permission":
             params = request.get("params") or {}
             options = params.get("options") or []
@@ -890,6 +1008,8 @@ def _momentary(error: Mapping[str, Any], reason: str) -> bool:
 
 
 def main(argv: Sequence[str]) -> int:
+    if argv[:1] == [_BRIDGE]:
+        return bridge(argv[1])
     parser = argparse.ArgumentParser(prog="acp_client.py")
     parser.add_argument("--record", type=Path, required=True)
     parser.add_argument("--word", default="")
@@ -897,6 +1017,7 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--effort")
     parser.add_argument("--mode")
     parser.add_argument("--meta", type=json.loads)
+    parser.add_argument("--mcp-servers", type=json.loads, default=[])
     parser.add_argument("--thread")
     parser.add_argument("--client-version", default="0")
     parser.add_argument("--system-prompt", type=Path)
@@ -908,7 +1029,8 @@ def main(argv: Sequence[str]) -> int:
     agent = args.agent[1:] if args.agent[:1] == ["--"] else args.agent
     message = sys.stdin.read()
     cwd = os.getcwd()
-    fence = _Fence(args.fence, cwd) if isinstance(args.fence, Mapping) else None
+    servers = [server["name"] for server in args.mcp_servers]
+    fence = _Fence(args.fence, cwd, servers) if isinstance(args.fence, Mapping) else None
     process = subprocess.Popen(
         agent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd
     )
@@ -926,7 +1048,9 @@ def main(argv: Sequence[str]) -> int:
         asked = {"model": named, "effort": args.effort, "mode": args.mode}
         opening = {
             "cwd": cwd,
-            "mcpServers": [],
+            "mcpServers": attached(
+                args.mcp_servers, bool((capabilities.get("mcpCapabilities") or {}).get("http"))
+            ),
             **({"_meta": args.meta} if args.meta else {}),
         }
         instructions = (

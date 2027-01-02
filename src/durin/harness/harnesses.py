@@ -152,6 +152,8 @@ class Facts:
     puts before each, ``prefix``, else by ``PROGRAMS``), which ``keys`` stay behind, and which
     folders of its home, whose files it would run, are ``empty`` for it, beside those of every
     checkout (``WORKSPACE_CONTROL_MASK``) (``room``);
+    the ``mode``, ``meta`` and ``env`` laid over these for a session with no tools of its own
+    (``toolless``: ``start``);
     the last words of a turn it ended as answered that failed (``fails``), or the update it sends as
     one does (``failing``); the words of a turn that failed on its plan's limit (``limited``, else
     ``LIMITED``); and the program of its own that says its plan's limits, and the method it is asked
@@ -177,6 +179,7 @@ class Facts:
     limited: str | None = None
     quota: Mapping[str, Any] | None = None
     room: Mapping[str, Any] | None = None
+    toolless: Mapping[str, Any] = field(default_factory=dict)
 
 
 @functools.cache
@@ -2136,8 +2139,12 @@ def apply_contract(
     if "--" in updated and any(Path(word).name == "acp_client.py" for word in updated):
         split = updated.index("--")
         head, tail = updated[:split], updated[split + 1 :]
+        toolless = {}
         if "--fence" in head:
             at = head.index("--fence")
+            # A turn started with no tools of its own (``start``) has none in any room.
+            if json.loads(head[at + 1]).get("local_tools") is False:
+                toolless = {"local_tools": False}
             head = [*head[:at], *head[at + 2 :]]
         if active.caller is not None and "--meta" in head:
             at = head.index("--meta")
@@ -2156,8 +2163,8 @@ def apply_contract(
                         dict.fromkeys((*deny, *extra_rules))
                     )
                     head[at + 1] = json.dumps(meta)
-        if active.readable or active.writable or active.denied or active.read_only:
-            head = [*head, "--fence", json.dumps(active.document())]
+        if toolless or active.readable or active.writable or active.denied or active.read_only:
+            head = [*head, "--fence", json.dumps({**active.document(), **toolless})]
         if active.harness_args:
             tail = [*tail, *active.harness_args]
         updated = [*head, "--", *tail]
@@ -2355,24 +2362,47 @@ def _meta(
     return meta
 
 
+def _over(base: Mapping[str, Any], laid: Mapping[str, Any]) -> dict[str, Any]:
+    """``base`` with ``laid`` over it, a table in a table."""
+    over = {
+        key: _over(base.get(key) or {}, value) if isinstance(value, Mapping) else value
+        for key, value in laid.items()
+    }
+    return {**base, **over}
+
+
 def start(
     harness: Harness,
     model: str | None,
     effort: str | None,
     directory: Path,
     account: logins.Account | None = None,
+    *,
+    mcp_servers: Sequence[Mapping[str, Any]] = (),
+    local_tools: bool = True,
 ) -> tuple[list[str], dict[str, str], str]:
     """The launch of a turn of ``harness``: the client of a turn around its command, given where the
     session's record lies in its ``directory`` and the ``model`` (its harness's word off) and
     ``effort`` its session names; the variables its facts set, on its person's login or its
     ``account``; and where else its programs are, the
-    PATH of the shell that added it, which comes last on the lab's."""
+    PATH of the shell that added it, which comes last on the lab's.
+
+    Its session has the MCP servers ``mcp_servers``, each as ACP writes one, on every turn
+    (``resume``). They are words of the command, which other users of the computer may read. With
+    ``local_tools`` false it works by those servers alone: its harness offers its model none of the
+    tools of its own that its facts can take away (``toolless``), and its client refuses each other
+    it asks for. Its facts' ``mode``, which asks for nothing, is then not set, since a client
+    refuses only what is asked."""
     held, named = harness.facts, adapter.unworded(model)
     # The word its models' names start with in its session's record: none where a name alone says
     # whose it is (Codex's, Claude Code's).
     prefix = harness.program.prefix or ""
     word = prefix if adapter.WORD.fullmatch(prefix) else ""
     meta = _meta(harness, directory, account)
+    if held is not None and not local_tools:
+        meta = _over(meta, held.toolless.get("meta", {}))
+        env = _over(held.env, held.toolless.get("env", {}))
+        held = dataclasses.replace(held, mode=held.toolless.get("mode"), env=env)
     command = [
         sys.executable,
         "-I",
@@ -2387,6 +2417,8 @@ def start(
         *(("--effort", effort) if effort is not None else ()),
         *(("--mode", held.mode) if held is not None and held.mode is not None else ()),
         *(("--meta", json.dumps(meta)) if meta else ()),
+        *(("--mcp-servers", json.dumps(list(mcp_servers))) if mcp_servers else ()),
+        *(() if local_tools else ("--fence", json.dumps({"local_tools": False}))),
         *(("--fails", held.fails) if held is not None and held.fails is not None else ()),
         *(("--failing", json.dumps(held.failing)) if held is not None and held.failing else ()),
         "--",
