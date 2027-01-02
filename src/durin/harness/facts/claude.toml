@@ -19,6 +19,11 @@ limited = '(?i)hit your [\w -]*limit|\b(?:session|weekly|usage|plan)[ _-]?limit\
 settingSources = []
 strictMcpConfig = true
 
+# With no tools of its own (`harnesses.start`): none of its built-in ones, in its mode that asks for the rest.
+[toolless]
+mode = "default"
+meta.claudeCode.options.tools = []
+
 [env]
 # Where it keeps its login, apart from its folder: empty, the Keychain's on a Mac, under no folder's name, and elsewhere
 # $HOME/.claude/.credentials.json, whose folder a lab's home shows as its copy's (`harnesses.home`), so it renames a token it

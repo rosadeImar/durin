@@ -49,6 +49,15 @@ remote_plugin = false
 [env.CODEX_CONFIG.projects."{lab}"]
 trust_level = "trusted"
 
+# With no tools of its own (`harnesses.start`): no shell, and no image of this computer's. Its `apply_patch` no setting
+# takes away, so it runs in its mode that asks before each patch, which its client refuses.
+[toolless]
+mode = "read-only"
+
+[toolless.env.CODEX_CONFIG.features]
+shell_tool = false
+view_image = false
+
 # Its folder links the copy of its login, and Codex writes its login by a rename where the link leads, in the copy's folder,
 # which the copy keeps in step with its person's. One it keeps in the system keychain (`cli_auth_credentials_store`, not its default) it files under its folder's path, which an agent's own
 # folder does not reach, and it then removes that file.

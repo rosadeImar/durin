@@ -187,6 +187,17 @@ name. A change during a turn goes in the record too. The next turn restores what
 unless the person has switched settings. Once its turn has ended, an agent that offers to close its
 session (ACP's `session/close`) is asked to, and then its stdin closes.
 
+A session may be opened with MCP servers (`harnesses.start`'s `mcp_servers`, which the client hands
+to ACP's `mcpServers` on every turn). One over HTTP is given as it is to an agent that says it
+reaches those (`mcpCapabilities.http`), as Claude Code's adapter and Codex's do; to any other it is
+given as a command, the client's own file run as a bridge (`acp_client.bridge`). The fence grants a
+call of such a server, known by the words the adapter writes of it: a path in it is the server's,
+and none of this computer's. With `local_tools` false an agent works by those servers alone. Its
+facts take away the tools of its own that they can (`toolless`) and put it in a mode that asks, and
+the fence refuses every call that is not a server's. Codex's `apply_patch` is such a call, and
+Codex ends its turn on one refused. The session's record keeps no header's value; the client's
+command line holds them.
+
 Each check, sign-in and quota reading starts in a folder of Durin's own
 (`~/.local/state/durin/tmp`, `harnesses.temporary`), whatever `TMPDIR` names, and leaves nothing
 there. A check has a fresh home and an empty working folder in it. Where the facts name a folder of

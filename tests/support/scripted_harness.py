@@ -17,6 +17,12 @@ the file of each ``write`` call, says each as a tool call and how it ended, and 
 with the turn's usage, once an answer calls nothing, or with an error that says the status its model
 refused it with.
 
+It works too by the MCP servers a client opens its session with (``_Server``), a command's or, with
+``mcp_http`` among its settings, one over HTTP: what each says of itself follows its instructions,
+each of its tools is one of its model's, named and said as Claude Code's adapter does
+(``mcp__SERVER__TOOL``), and a call of one is asked for as any other is. With
+``SCRIPTED_LOCAL_TOOLS`` at ``0`` it has no tools but those.
+
 Production runs no part of it, and no production table lists it: a test adds it as a computer's
 person adds theirs (``durin.harness.harnesses.add``). It runs from the one ``install`` lays where a
 computer finds a program, its folder named by ``SCRIPTED_HOME`` and its model's address in
@@ -54,6 +60,8 @@ SYSTEM_PROMPT = "SCRIPTED_SYSTEM_PROMPT"
 RESUME = "SCRIPTED_RESUME"
 # A session's choices, and what it forgets, ignores or changes of them.
 SETTINGS = "SCRIPTED_SETTINGS"
+# The variable that, at ``0``, leaves it no tools but its MCP servers'.
+LOCAL_TOOLS = "SCRIPTED_LOCAL_TOOLS"
 _TOOLS = [
     {
         "name": "shell",
@@ -73,12 +81,81 @@ _TOOLS = [
 _KINDS = {"shell": "execute", "write": "edit"}
 
 
+class _Server:
+    """One MCP server of a session, as ACP describes it: asked over HTTP, or as a command of its own
+    on its stdin and stdout; what it says of itself, and its tools, by the names the model has."""
+
+    def __init__(self, said: Mapping[str, Any]):
+        self.said, self.ids = said, 0
+        self.process = None
+        if said.get("type") != "http":
+            self.process = subprocess.Popen(
+                [said["command"], *said["args"]],
+                env={**os.environ, **{each["name"]: each["value"] for each in said["env"]}},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        opening = {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "scripted", "version": "1"},
+        }
+        self.instructions = self.ask("initialize", opening).get("instructions") or ""
+        self.send({"method": "notifications/initialized"})
+        self.tools = {
+            f"mcp__{said['name']}__{tool['name']}": tool
+            for tool in self.ask("tools/list", {})["tools"]
+        }
+
+    def send(self, message: Mapping[str, Any]) -> dict[str, Any] | None:
+        """``message`` sent, and the server's answer where it is a request."""
+        line = json.dumps({"jsonrpc": "2.0", **message})
+        if self.process is not None:
+            self.process.stdin.write(line + "\n")
+            self.process.stdin.flush()
+            return json.loads(self.process.stdout.readline()) if "id" in message else None
+        headers = {each["name"]: each["value"] for each in self.said["headers"]}
+        request = urllib.request.Request(
+            self.said["url"],
+            data=line.encode(),
+            headers={"content-type": "application/json", **headers},
+        )
+        with urllib.request.urlopen(request, timeout=120) as reply:
+            return json.loads(reply.read() or "null")
+
+    def ask(self, method: str, params: Mapping[str, Any]) -> Mapping[str, Any]:
+        self.ids += 1
+        answer = self.send({"id": self.ids, "method": method, "params": params})
+        if "error" in answer:
+            raise _Failed(answer["error"])
+        return answer["result"]
+
+    def call(self, name: str, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        """What a tool answers, and whether it says it failed."""
+        asked = {"name": self.tools[name]["name"], "arguments": arguments}
+        try:
+            said = self.ask("tools/call", asked)
+        except _Failed as failed:
+            return str(failed), True
+        texts = [block["text"] for block in said["content"] if block["type"] == "text"]
+        return "\n".join(texts), bool(said.get("isError"))
+
+    def close(self) -> None:
+        if self.process is not None:
+            self.process.stdin.close()
+            self.process.wait(10)
+            self.process.stdout.close()
+
+
 class _Agent:
     """One ACP agent on stdin and stdout, its sessions kept in its folder."""
 
     def __init__(self, home: Path):
         self.home = home
         self.ids = 0
+        self.tools = [] if os.environ.get(LOCAL_TOOLS) == "0" else _TOOLS
+        self.servers: list[_Server] = []
         self.settings = json.loads(os.environ.get(SETTINGS, "{}"))
         self.models = self.settings.get("models", MODELS)
         self.environment = {k: v for k, v in os.environ.items() if k not in (_URL, _KEY)}
@@ -148,12 +225,12 @@ class _Agent:
 
     def instructions(self, state: Mapping[str, Any]) -> str:
         """What a session's model is told as its system prompt: its own instructions, replaced by
-        its client's or followed by them."""
-        given = state.get("system")
-        if given is None:
-            return INSTRUCTIONS
-        mode, text = given
-        return text if mode == "override" else f"{INSTRUCTIONS}\n\n{text}"
+        its client's or followed by them, then its MCP servers'."""
+        mode, text = state.get("system") or ("append", "")
+        own = () if mode == "override" else (INSTRUCTIONS,)
+        return "\n\n".join(
+            filter(None, (*own, text, *(server.instructions for server in self.servers)))
+        )
 
     def serve(self) -> None:
         for line in sys.stdin:
@@ -166,6 +243,8 @@ class _Agent:
                 self.send({"id": message["id"], "error": failed.error})
             else:
                 self.send({"id": message["id"], "result": result})
+        for server in self.servers:
+            server.close()
 
     def answer(self, method: str, params: Mapping[str, Any]) -> Mapping[str, Any]:
         if method == "initialize":
@@ -178,10 +257,12 @@ class _Agent:
                 sessions["options"] = {}
             if self.settings.get("closes"):
                 sessions["close"] = {}
+            http = {"mcpCapabilities": {"http": True}} if self.settings.get("mcp_http") else {}
             return {
                 "protocolVersion": acp_client.PROTOCOL,
                 "agentCapabilities": {
                     "loadSession": True,
+                    **http,
                     **({"sessionCapabilities": sessions} if sessions else {}),
                 },
                 "agentInfo": {"name": "scripted", "version": "1"},
@@ -196,10 +277,12 @@ class _Agent:
             }
             if method == "session/options":
                 return {"configOptions": self.options(state)}
+            self.servers = [_Server(said) for said in params["mcpServers"]]
             self.saved({**state, "cwd": params["cwd"], "system": self.told(params), "messages": []})
             return {"sessionId": state["id"], "configOptions": self.options(state)}
         state = json.loads(self.path(params["sessionId"]).read_text(encoding="utf-8"))
         if method in ("session/load", "session/resume"):
+            self.servers = [_Server(said) for said in params["mcpServers"]]
             # Its history first, as a load replays it.
             for message in state["messages"]:
                 content = message["content"]
@@ -257,6 +340,18 @@ class _Agent:
         """A turn: its model asked until an answer calls nothing, each call its client allows
         run."""
         url, key = os.environ[_URL], os.environ.get(_KEY, "")
+        tools = [
+            *self.tools,
+            *(
+                {
+                    "name": name,
+                    "description": tool.get("description", ""),
+                    "input_schema": tool["inputSchema"],
+                }
+                for server in self.servers
+                for name, tool in server.tools.items()
+            ),
+        ]
         session, messages = state["id"], state["messages"]
         # Each message is kept as it comes, so that a turn its process did not finish goes on with
         # all it held.
@@ -269,7 +364,7 @@ class _Agent:
                 "max_tokens": 1024,
                 "system": self.instructions(state),
                 "messages": messages,
-                "tools": _TOOLS,
+                "tools": tools,
             }
             request = urllib.request.Request(
                 f"{url}/v1/messages",
@@ -330,9 +425,13 @@ class _Agent:
         """One tool call, said as ACP says one, run once its client allows it."""
         session, identity, name = state["id"], block["id"], block["name"]
         arguments = block.get("input") or {}
+        server = next((each for each in self.servers if name in each.tools), None)
         kind = _KINDS.get(name, "other")
         title = arguments.get("command") if name == "shell" else arguments.get("path", name)
         call = {"toolCallId": identity, "title": str(title), "kind": kind, "rawInput": arguments}
+        if server is not None:
+            title = f"{server.said['name']}: {server.tools[name]['name']}"
+            call = {**call, "name": name, "title": title}
         self.notify(session, {"sessionUpdate": "tool_call", **call, "status": "pending"})
         allowed = self.ask(
             "session/request_permission",
@@ -351,6 +450,8 @@ class _Agent:
         raw: dict[str, Any] = {}
         if outcome.get("optionId") not in ("once", "always"):
             output, failed = "its user refused this call", True
+        elif server is not None:
+            output, failed = server.call(name, arguments)
         elif name == "shell":
             ran = subprocess.run(
                 ["/bin/bash", "-c", arguments["command"]],

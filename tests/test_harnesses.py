@@ -23,8 +23,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from support import scripted_harness
+from support import scripted_harness, scripted_mcp_server
 from support import scripted_messages_server as messages
+from support.scripted_mcp_server import ScriptedMcpServer
 
 from durin import cli
 from durin.computer import resources, setups
@@ -834,6 +835,31 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     assert (own / "config.yaml").resolve() == tmp_path / ".hermes/config.yaml"
 
 
+def test_a_harness_started_with_no_tools_of_its_own_keeps_none_in_any_room(tmp_path, monkeypatch):
+    """Started for its MCP servers alone, a harness is opened with its own tools taken away and in a
+    mode that asks for what is left, its other facts as they were; and the fence of each turn's
+    room, laid over the command as it goes on with its thread, still refuses them."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    servers = [{"type": "http", "name": "program", "url": "http://127.0.0.1:1/mcp", "headers": []}]
+    given = {"mcp_servers": servers, "local_tools": False}
+    claude = harnesses.Harness("claude", "", "1", "claude-acp", ("/c",), "/bin")
+    command, _, _ = harnesses.start(claude, None, None, tmp_path / "a", **given)
+    options = json.loads(command[command.index("--meta") + 1])["claudeCode"]["options"]
+    assert options["tools"] == [] and options["strictMcpConfig"] is True
+    assert command[command.index("--mode") + 1] == "default"
+    codex = harnesses.Harness("codex", "", "1", "codex-acp", ("/x",), "/bin")
+    command, environment, _ = harnesses.start(codex, None, None, tmp_path / "b", **given)
+    features = json.loads(environment["CODEX_CONFIG"])["features"]
+    assert features["shell_tool"] is features["apps"] is False
+    assert command[command.index("--mode") + 1] == "read-only"
+
+    room = harnesses.RoomContract(writable=(tmp_path,))
+    resumed, _ = harnesses.apply_contract(harnesses.resume(command, "t-1"), None, room)
+    assert json.loads(resumed[resumed.index("--mcp-servers") + 1]) == servers
+    policy = json.loads(resumed[resumed.index("--fence") + 1])
+    assert policy["local_tools"] is False and policy["writable"] == [str(tmp_path)]
+
+
 def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path, monkeypatch):
     """A person whose Codex keeps its login in the system keychain, which no agent's own folder
     reaches, is told that its agents read the file and how to keep it there; one who has the file
@@ -1393,6 +1419,149 @@ def test_acp_client_fence_enforces_paths_and_symlinks_on_request_permission(
         {"outcome": "selected", "optionId": "once"},
         {"outcome": "selected", "optionId": "no"},
     ]
+
+
+@pytest.fixture
+def remote(scripted, tmp_path, monkeypatch):
+    """One real client process per turn whose session has a server of a run's, ``scripted_mcp``:
+    what its model was asked, and the session's record."""
+    monkeypatch.setenv(scripted_harness.RESUME, "1")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def run(script, server, *given, settings=None):
+        monkeypatch.setenv(scripted_harness.SETTINGS, json.dumps(settings or {}))
+        said = {
+            "type": "http",
+            "name": "program",
+            "url": server.url,
+            "headers": [{"name": "Authorization", "value": f"Bearer {server.key}"}],
+        }
+        record = tmp_path / "record"
+        with messages.ScriptedMessagesServer(script) as model:
+            monkeypatch.setenv("SCRIPTED_URL", model.base_url)
+            ran = subprocess.run(
+                [sys.executable, "-I", acp_client.__file__, "--record", str(record)]
+                + ["--mcp-servers", json.dumps([said]), *given, "--", str(scripted)],
+                cwd=work,
+                input="Go.",
+                text=True,
+                capture_output=True,
+            )
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+        (path,) = record.glob("*.jsonl")
+        return model.requests, path
+
+    return run
+
+
+def _ended(path: Path) -> list[tuple[str, str]]:
+    """How each tool call of a session's record ended, and what it answered."""
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    updates = [row["message"].get("params", {}).get("update") for row in rows if "message" in row]
+    return [
+        (update["status"], update["content"][-1]["content"]["text"])
+        for update in updates
+        if update and update["sessionUpdate"] == "tool_call_update"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "events"),
+    [({"mcp_http": True}, False), ({}, False), ({}, True)],
+    ids=["over HTTP", "by the bridge", "by the bridge, answered as events"],
+)
+def test_a_session_works_by_the_mcp_server_it_is_given_on_every_turn(remote, settings, events):
+    """Whether its agent reaches one over HTTP or not, its model has what the server says of itself
+    and its tools, on its first turn and as it goes on with its thread; what a tool answers, or that
+    it failed, is in the session's record, which never holds the server's key."""
+
+    def script(request, turn):
+        path = {0: "src/lib.rs", 2: "none.rs"}.get(turn)
+        return [
+            messages.tool("mcp__program__read", {"path": path}) if path else messages.text("Ok")
+        ]
+
+    with ScriptedMcpServer({"src/lib.rs": "fn main() {}"}, "k-1", events=events) as server:
+        first, path = remote(script, server, settings=settings)
+        later, path = remote(script, server, "--thread", path.stem, settings=settings)
+    assert len(first) == len(later) == 2
+    for request in (*first, *later):
+        assert request["system"].endswith(scripted_mcp_server.INSTRUCTIONS)
+        assert "mcp__program__read" in [tool["name"] for tool in request["tools"]]
+    assert _ended(path) == [("completed", "fn main() {}"), ("failed", "no such file")]
+    assert "k-1" not in path.read_text()
+
+
+def test_the_bridge_answers_a_request_its_server_does_not():
+    """An agent waits for an answer to each request, so one the server refuses has the reason."""
+    asked = {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}
+    with ScriptedMcpServer({}, "k-1") as server:
+        ran = subprocess.run(
+            [sys.executable, "-I", acp_client.__file__, "--mcp-http-bridge", server.url],
+            input="".join(json.dumps(each) + "\n" for each in ({"method": "told"}, asked)),
+            text=True,
+            capture_output=True,
+        )
+    (answer,) = [json.loads(line) for line in ran.stdout.splitlines()]
+    assert answer["id"] == 7 and "401" in answer["error"]["message"]
+
+
+@pytest.mark.parametrize("local_tools", [True, False])
+def test_the_fence_lets_a_servers_call_name_any_path_and_holds_the_agents_own(
+    remote, tmp_path, monkeypatch, local_tools
+):
+    """What a call of the session's server names is the server's, so a fence grants it where it
+    refuses the same path to a tool of the agent's own; and with ``local_tools`` false it refuses
+    each of those, inside its folders too, should a model call one it is not offered."""
+    monkeypatch.setenv(scripted_harness.LOCAL_TOOLS, str(int(local_tools)))
+    outside = tmp_path / "outside.txt"
+
+    def script(request, turn):
+        if turn:
+            return [messages.text("Done.")]
+        return [
+            messages.tool("mcp__program__read", {"path": str(outside)}),
+            messages.tool("write", {"path": str(outside), "text": "out"}),
+            messages.tool("write", {"path": "in.txt", "text": "in"}),
+            messages.tool("shell", {"command": "echo ran"}),
+        ]
+
+    policy = {"writable": [str(tmp_path / "work")], "local_tools": local_tools}
+    with ScriptedMcpServer({str(outside): "theirs"}, "k-1") as server:
+        (request, _), path = remote(script, server, "--fence", json.dumps(policy))
+    offered = {tool["name"] for tool in request["tools"]}
+    assert offered == {"mcp__program__read", *(("shell", "write") if local_tools else ())}
+    refused = ("failed", "its user refused this call")
+    own = [("completed", "wrote in.txt"), ("completed", "ran\n")] if local_tools else [refused] * 2
+    assert _ended(path) == [("completed", "theirs"), refused, *own]
+    assert not outside.exists()
+
+
+@pytest.mark.parametrize(
+    ("call", "served"),
+    [
+        ({"name": "mcp__my_program__read", "rawInput": {"path": "/etc"}}, True),
+        ({"name": "mcp__other__read", "title": "my program: read"}, False),
+        # Codex's, which names no tool, and its asking for one of several at once.
+        ({"title": "my_program: read", "rawInput": "called"}, True),
+        ({"title": "MCP tool call approval", "rawInput": "asked"}, True),
+        # A command whose words are those of a server's call, as its model may write one.
+        ({"name": "Bash", "title": "my_program: read", "rawInput": "called"}, False),
+        ({"title": "my_program: read", "rawInput": {"command": "my_program: read"}}, False),
+    ],
+)
+def test_only_its_adapters_words_make_a_call_a_servers(tmp_path, call, served):
+    """Claude Code's adapter and Codex's each say a server's call in words of their own, and no
+    words a model writes in a call of another tool pass for them."""
+    inputs = {
+        "called": {"server": "my_program", "tool": "read", "arguments": {"path": "/etc"}},
+        "asked": {"serverName": "my_program", "description": "Allow?", "schema": {}},
+    }
+    raw = call.get("rawInput")
+    call = {**call, "kind": "execute", "rawInput": inputs[raw] if isinstance(raw, str) else raw}
+    fence = acp_client._Fence({"local_tools": False}, tmp_path, ["my program"])
+    assert fence.allows(call) is served
 
 
 def test_the_fence_refuses_no_search_or_read_for_words_that_are_no_path(tmp_path):
