@@ -2,10 +2,9 @@
 ``durin.computer.host``, ``durin doctor`` and ``durin status``.
 
 A row is a ``name``; a ``harness``, the command of the program it runs (``codex``, ``claude``,
-``hermes``); and, where it names them, a ``model`` and an ``effort``; and the ``folder`` its login
-is in: on a run's machine, the home its program shares, and on a person's computer, the folder of
-the ``account`` it runs on. A row that names no folder runs, on a run's machine, its harness on the
-model its service's environment names, and on a person's computer on its person's own login.
+``hermes``); and, where it names them, a ``model`` and an ``effort``, and the ``account`` it runs on
+with the ``folder`` its login is in. A row that names no account runs its harness on its person's
+own login, and on a run's machine on the model its service's environment names.
 
 A person's computer has one row for each harness its person added (``durin.harness.harnesses``),
 named for its program's command, on their own login, and one for each account of it, named
@@ -35,8 +34,7 @@ each lab at a number its computer serves.
 
 A run's own machine is a computer too: our end writes its rows for the host it starts there
 (``durin.computer.carriage.Ours``), one for each model and effort the run's credential serves, each
-named by its model and effort and naming no folder, in a file of this form (``write``), which that
-host reads (``read``).
+named by its model and effort, in a file of this form (``write``), which that host reads (``read``).
 """
 
 from __future__ import annotations
@@ -58,8 +56,8 @@ from durin.session import isolation, mask
 
 # The name of the file of rows our end writes for its run's machine.
 FILE = "setups.toml"
-# What a row may say.
-_KEYS = ("name", "harness", "folder", "model", "effort")
+# What a row of that file may say.
+_KEYS = ("name", "harness", "model", "effort")
 # The most rows a computer says it offers, and the longest word of one, as the relay takes them:
 # a word it refuses would close the connection each time the host dials.
 MOST = 64
@@ -178,13 +176,10 @@ def read(path: Path) -> tuple[Setup, ...]:
         if not all(
             isinstance(value, str) and value for value in words.values() if value is not None
         ):
-            raise ValueError(f"{path}: {words['name']}'s folder, model and effort are words")
-        folder = None if words["folder"] is None else Path(words["folder"]).expanduser()
-        if folder is not None and not folder.is_absolute():
-            raise ValueError(f"{path}: {words['name']}'s folder is absolute, or starts with ~")
+            raise ValueError(f"{path}: {words['name']}'s model and effort are words")
         if any(row.name == words["name"] for row in rows):
             raise ValueError(f"{path}: two setups are named {words['name']}")
-        rows.append(Setup(words["name"], words["harness"], folder, words["model"], words["effort"]))
+        rows.append(Setup(words["name"], words["harness"], None, words["model"], words["effort"]))
     return tuple(rows)
 
 
@@ -321,11 +316,7 @@ def chosen(
         row = next((row for row in rows if row.name == named), None)
     else:
         row = next(
-            (
-                row
-                for row in rows
-                if row.name == row.harness and program in (row.program, row.program.acp)
-            ),
+            (row for row in rows if row.name == row.harness and row.program is program),
             None,
         )
     if row is None or limited is None:
@@ -364,8 +355,7 @@ def write(path: Path, rows: Sequence[Setup], written: str) -> None:
     ``written``, how it was written."""
     lines = [
         "# This computer's setups, which its labs run on. Each",
-        "# [[setup]] is a name, a harness (codex, claude), the folder its login is in, and a model",
-        f"# and an effort. {written}",
+        f"# [[setup]] is a name, a harness (codex, claude), a model and an effort. {written}",
     ]
     for row in rows:
         lines += ["", "[[setup]]"]

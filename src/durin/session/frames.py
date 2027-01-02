@@ -20,29 +20,19 @@ from typing import Any, Protocol
 from durin import _json as json
 from durin.harness import adapter
 from durin.session import lab_cli, mask
-from durin.session.session_program import ROOMS, SCOPE, SENT, Message, Session, program_of
+from durin.session.session_program import SENT, Message, Session
 from durin.session.telemetry import TELEMETRY
 
 # The texts our side sends a session, which our end writes and the computer never sends back.
 OURS = ("prompt.txt", "charter.txt", "task-brief.txt", "instructions.txt")
 # What an end took of a session's folder before its ``open`` said which it takes (``up``) beside its
-# program's inputs and what its seal keeps of its home: its program's stream and errors, its
-# retries, its rooms and what they used, its command, and each message sent after the first, which
-# our end checks is one it sent. A host sends that end no other, since its boundary refuses one it
-# does not know and ends the session.
-BEFORE_UP = (
-    "events.jsonl",
-    "stderr.log",
-    "lab-retries.jsonl",
-    ROOMS,
-    "lab-resources.json",
-    "command.json",
-    SENT,
-)
-# What comes up of it to our end: those, of a walled lab alone, its room's holder as the turn runs,
-# which our end reads the room's memory by, what its computer masked (`durin.session.mask`), and
-# what it has used and done so far (`durin.session.telemetry`).
-UP = (*BEFORE_UP, SCOPE, mask.MASKED, TELEMETRY)
+# record (``adapter.THREAD``): its harness's stream and errors, its retries, its command, and each
+# message sent after the first, which our end checks is one it sent. A host sends that end no other,
+# since its boundary refuses one it does not know and ends the session.
+BEFORE_UP = ("events.jsonl", "stderr.log", "lab-retries.jsonl", "command.json", SENT)
+# What comes up of it to our end: those, what its computer masked (`durin.session.mask`), and what
+# it has used and done so far (`durin.session.telemetry`).
+UP = (*BEFORE_UP, mask.MASKED, TELEMETRY)
 # The largest file our end lays on a computer in a frame; a larger one goes by its link.
 INLINE = 2**20
 # The folder of a session's, at our end, of what came up that our end has no name for.
@@ -72,26 +62,16 @@ def decoded(text: str) -> bytes:
     return base64.b64decode(text.encode("ascii"), validate=True)
 
 
-def comes_up(name: str, program: adapter.Adapter, up: Collection[str] = UP) -> bool:
-    """Whether a file of a session's folder, by its path in it, comes up from the computer: a name
-    of ``up``, the names of ``UP`` its end takes, or of its program's inputs, or what its seal keeps
-    of its home, and never one of ``OURS``."""
-    if name in OURS:
-        return False
-    return (
-        name in up
-        or name in program.inputs
-        or any(
-            name.startswith(entry) if entry.endswith("/") else name == entry
-            for entry in program.kept
-        )
-    )
+def comes_up(name: str, up: Collection[str] = UP) -> bool:
+    """Whether a file of a session's folder, by its path in it, comes up from the computer: one of
+    ``UP`` that its end takes (``up``), or its record. The rest of its home stays, its harness's own
+    folder (``adapter.OWN``) among it."""
+    return (name in UP and name in up) or name.startswith(adapter.THREAD)
 
 
-def lab_git(session: Session) -> Path | None:
-    """The ``.git`` of a lab's folder, of which its reflogs come up (``reflog``), or None for a
-    single-shot session."""
-    return None if session.lab is None else (session.directory / "lab").resolve() / ".git"
+def lab_git(session: Session) -> Path:
+    """The ``.git`` of a lab's folder, of which its reflogs come up (``reflog``)."""
+    return (session.directory / "lab").resolve() / ".git"
 
 
 def reflog(name: str) -> bool:
@@ -104,19 +84,14 @@ def reflog(name: str) -> bool:
 def up_files(session: Session, root: Path, up: Collection[str] = UP) -> Iterator[tuple[str, Path]]:
     """The files of a session that come up from its computer, as an end holds them under its
     ``root``, each by its path under it: those of the session's folder that come up to an end that
-    takes ``up`` (``comes_up``), but its helpers' threads (``Adapter.helpers``), and its lab's
-    reflogs (``reflog``)."""
-    program = program_of(session)
-    directory = session.directory
+    takes ``up`` (``comes_up``), and its lab's reflogs (``reflog``)."""
+    directory, git = session.directory, lab_git(session)
     for path in _files(directory):
-        name = path.relative_to(directory)
-        if comes_up(name.as_posix(), program, up) and program.helpers not in name.parts:
+        if comes_up(path.relative_to(directory).as_posix(), up):
             yield path.relative_to(root).as_posix(), path
-    git = lab_git(session)
-    if git is not None and (git / "logs").is_dir():
-        for path in _files(git / "logs"):
-            if reflog(path.relative_to(git).as_posix()):
-                yield path.relative_to(root).as_posix(), path
+    for path in _files(git / "logs"):
+        if reflog(path.relative_to(git).as_posix()):
+            yield path.relative_to(root).as_posix(), path
 
 
 def _files(top: Path) -> Iterator[Path]:
@@ -141,17 +116,14 @@ class Refused(Exception):
 
 
 def taken(session: Session) -> tuple[str, ...]:
-    """The names this end takes of ``session``, those of ``UP`` and ``TELEMETRY``: its room's
-    holder of a walled lab's alone, since a computer whose lab runs in no room of ours would name a
-    process here for this end to read."""
-    walled = session.lab is not None and session.lab.walled
-    return tuple(name for name in dict.fromkeys((*UP, TELEMETRY)) if walled or name != SCOPE)
+    """The names this end takes of ``session`` (``UP``), as its ``open`` says them."""
+    return UP
 
 
 def held(session: Session, root: Path) -> dict[str, list[Any]]:
     """What this end holds of the files that come up of a session: each one's size and digest."""
     found = {}
-    for name, path in up_files(session, root, taken(session)):
+    for name, path in up_files(session, root):
         data = path.read_bytes()
         found[name] = [len(data), hashlib.sha256(data).hexdigest()]
     return found
@@ -164,30 +136,27 @@ def laid(
     views: Mapping[Path, Mapping[str, Mapping[str, Any]]] | None = None,
     written: Collection[Path] = (),
 ) -> list[dict[str, Any]]:
-    """The folders a session works in, under ``root``, as ``open`` lists them for the computer:
-    its own, its lab's, and every folder its lab is granted, less the folders ``here`` names, which
+    """The folders a session works in, under ``root``, as ``open`` lists them for the computer: its
+    own, its lab's, and every folder its lab is granted, less the folders ``here`` names, which
     nothing on the computer reads; and each of the ``views`` its lab reads through a link of this
     end's at a place under ``root``, laid in the link's place: its files, read through the link,
     named by their rows, ``{"size", "sha256"}`` by each one's path below the place, as the view's
     producer named them, and never hashed here. Each entry is a folder, a file with its mode and
     size, a view's read-only and with its SHA-256, one of the folders ``written`` names, which this
     end writes, with its time here (``stamp``, in nanoseconds), or a link, whose target under
-    ``root`` is given relative to it. For an unwalled lab, on its person's computer, a link to a
-    place of this machine outside ``root`` names nothing there and is left out: a groupmate's
-    ``inputs/`` links, which its own open lays there as folders, and a link laid first would be in
-    their way; the run machine's own host reads them where they lead. No byte of a file is read
+    ``root`` is given relative to it. A link to a place of this machine outside ``root`` names
+    nothing on the computer and is left out: a groupmate's ``inputs/`` links, which its own open
+    lays there as folders, and a link laid first would be in their way. No byte of a file is read
     here: one goes once the computer lacks it (``going``)."""
     views = views or {}
-    folders = [session.directory]
-    if session.lab is not None:
-        folders += [(session.directory / "lab").resolve(), *session.lab.readable]
-        folders += session.lab.writable
+    lab = session.lab
+    folders = [session.directory, (session.directory / "lab").resolve(), *lab.readable]
+    folders += lab.writable
     folders = [path for path in dict.fromkeys(folders) if path.is_relative_to(root)]
     tops = [
         path for path in folders if not any(path.is_relative_to(o) and path != o for o in folders)
     ]
-    away = session.lab is not None and not session.lab.walled
-    entries = [entry for top in tops for entry in _walk(top, root, (*here, *views), written, away)]
+    entries = [entry for top in tops for entry in _walk(top, root, (*here, *views), written)]
     for place, rows in views.items():
         below = place.relative_to(root)
         entries.append({"path": str(below), "type": "folder"})
@@ -224,11 +193,10 @@ def _walk(
     root: Path,
     left: Collection[Path] = (),
     stamped: Collection[Path] = (),
-    away: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """What ``laid`` lays of the folder ``top``, but for the folders it ``left``, each file of the
-    folders ``stamped`` names with its time, and, ``away`` on another computer, no link to a place
-    of this machine outside ``root``."""
+    folders ``stamped`` names with its time, and no link to a place of this machine outside
+    ``root``."""
     if top.is_symlink() or not top.exists() or top in left:
         return
     for folder, names, found in os.walk(top):
@@ -240,7 +208,7 @@ def _walk(
             if path.is_symlink():
                 target = Path(os.readlink(path))
                 rooted = target.is_absolute() and target.is_relative_to(root)
-                if away and target.is_absolute() and not rooted:
+                if target.is_absolute() and not rooted:
                     continue
                 yield {
                     "path": str(path.relative_to(root)),
@@ -317,10 +285,9 @@ class Receiver:
 
     def __init__(self, session: Session, root: Path, budget_bytes: int) -> None:
         self.root, self.budget_bytes = root, budget_bytes
-        self.program, self.up = program_of(session), taken(session)
         self.directory = session.directory.relative_to(root)
         git = lab_git(session)
-        self.git = None if git is None or not git.is_relative_to(root) else git.relative_to(root)
+        self.git = git.relative_to(root) if git.is_relative_to(root) else None
         self.held = 0
         # The messages this end sent after the first, as ``SENT`` holds them, each by its digest: a
         # lab that is woken for weeks is sent thousands.
@@ -408,9 +375,7 @@ class Receiver:
             inside = str(relative.relative_to(self.directory))
             if inside in OURS:
                 raise Refused(f"{name} is a file of ours, which never comes up")
-            if inside in UP and inside not in self.up:
-                raise Refused(f"{name} is no file this session's end takes")
-            if not comes_up(inside, self.program, self.up):
+            if not comes_up(inside):
                 # A file a newer computer sends: kept as unknown, which the trace counts.
                 relative = self.directory / UNKNOWN / inside
         else:

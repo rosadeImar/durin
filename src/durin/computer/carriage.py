@@ -2,10 +2,9 @@
 --carriage``), in place of the relay: one Unix socket in a short private folder of its own, which
 our end serves (``Ours``) and the host dials (``Theirs``). Each process of a run that runs sessions
 on the machine holds one, and starts its host as its child, the program a person's computer runs
-(``PROGRAM``) given the wall its caller names, as each such process dials the relay as
-an end of its own for its people's computers: our end's process that runs the run's labs, and the
-one that watches the run. Both ends are on the one machine, so it carries what the relay carries
-of a session and none of its pacing, admission or persons.
+(``PROGRAM``), as each such process dials the relay as an end of its own for its people's computers.
+Both ends are on the one machine, so it carries what the relay carries of a session and none of its
+pacing, admission or persons.
 
 Each line is one JSON frame of one session, by the name our end gives it: ``{"session": NAME,
 "frame": FRAME}``. Our end numbers each line it sends (``"n"``), keeps it until the host says it
@@ -86,10 +85,9 @@ class _Ours:
 class Ours:
     """Our end of a carriage, served from ``start`` to ``stop`` at ``path``, a socket in a short
     private folder of its own (a socket's path holds 108 characters at most). It starts its host as
-    its child, ``durin host --carriage PATH --wall WALL ROOT`` (``PROGRAM``, found once on its
-    PATH: where there is none, ``start`` fails at once, saying what lays it), its walled labs'
-    turns in the ``wall`` it is given (``durin.computer.host``'s ``--wall``), its sessions under
-    ``root``, a folder of its own in the temporary folder (the run job's disk on a run machine),
+    its child, ``durin host --carriage PATH ROOT`` (``PROGRAM``, found once on its PATH: where there
+    is none, ``start`` fails at once, saying what lays it), its sessions under ``root``, a folder of
+    its own in the temporary folder (the run job's disk on a run machine),
     and starts it again ``AGAIN_SECONDS`` after it alone ends, the same root holding what it held
     so that it goes on with every session. ``stop`` closes the carriage, which ends the host, and
     removes both folders, so that a process started again in its place has a host and a root of its
@@ -100,15 +98,9 @@ class Ours:
     a room of ours, and ``wire`` the oldest and newest wire whose labs it serves, each None until it
     has said them (``said``; a host older than ``wire`` never says it)."""
 
-    def __init__(
-        self,
-        hosted: bool = True,
-        setups: Sequence[setup_rows.Setup] = (),
-        wall: str | None = None,
-    ) -> None:
+    def __init__(self, hosted: bool = True, setups: Sequence[setup_rows.Setup] = ()) -> None:
         self.hosted = hosted
         self.setups = tuple(setups)
-        self.wall = wall
         self.offered: list[dict[str, Any]] | None = None
         self.unready: dict[str, str] | None = None
         self.room: bool | None = None
@@ -197,7 +189,6 @@ class Ours:
             str(self.path),
             "--setups",
             str(offers),
-            *(() if self.wall is None else ("--wall", self.wall)),
             str(self.root),
         ]
         while True:

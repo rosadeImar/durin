@@ -1,95 +1,43 @@
-"""Claude Code, Anthropic's session program (``session_program``), for every ``claude-`` model.
+"""Claude Code, the harness of every ``claude-`` model (``durin.harness.adapter``), and the reader
+of its own files (``decode``). Its labs start through the ACP project's adapter, as its facts say
+(``durin.harness.harnesses``), and the session's transcript is our client's record
+(``durin.harness.acp``); its own files, in the folder of its own in the session's home, are read
+for each request's usage, which the record, a turn a line, does not say.
 
-What is Claude Code's own: its models, its launches and its records. A lab starts the one way
-(``start``, ``session_program.one_launch``), on the Claude Code its computer has
-(``adapter.found``): durin lays none. It runs single-shot sessions too, for the run's
-directions on a computer that has a Claude login alone and for the oversight agent on our Anthropic
-keys: no tools, our instructions as the whole system prompt and the prompt on stdin. Its request is
-never plain, since only ``--bare`` drops what it adds and ``--bare`` reads no login, so
-``check_single_shot`` holds it to ours and its own words beside them.
-
-A turn of the run's own sessions (``launch``) is a ``claude -p``, its prompt on stdin: our
-instructions are the whole system prompt, and its program loads no MCP server
-(``--strict-mcp-config``; a session that names a grader, the oversight's look, has its tools from
-the one ``mcp.json`` names), and ``settings.json`` holds the rest. A turn runs outside ``--bare``,
-which reads no login, and switches off, one by one, what ``--bare`` kept off (``_UNBARE``). The
-look runs in its container, which starts it in its folder, its own sandbox and permission checks
-off; it has no web or sub-agent tool. Its thread is the session id chosen at the first turn, and
-a later turn resumes it.
-
-Its records are one session file under its home, ``projects/<folder>/<session id>.jsonl``:
-an assistant record for each content block, with its message's id and real usage, and
-``cost-state`` records, the session's usage by model added up across its turns, resumes and
-compactions, written as a turn ends. ``decode`` is their one reader, for the evidence and every
-reader of what a session did. Its stream on stdout is kept in ``events.jsonl`` and read for the
-thread and how a turn ended, never for usage: its per-event usage is a placeholder and its cost
-adds up across resumes.
+They are one file for each thread, ``projects/<folder>/<session id>.jsonl``: an assistant record for
+each content block, with its message's id and real usage, and ``cost-state`` records, the session's
+usage by model added up across its turns, resumes and compactions, written as a turn ends.
 """
 
 from __future__ import annotations
 
 import hashlib
-import os
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
-import threading
-import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from functools import cache
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from durin import _json as json
-from durin.harness import acp, harnesses
-from durin.harness.adapter import Adapter, Login, Words, found
+from durin.harness.adapter import OWN, Adapter
 from durin.session import lab_cli
-from durin.session.reading import jsonl_records
-from durin.session.session_program import (
-    Lab,
-    Provider,
-    Session,
-    common_events,
-    decoder,
-    shell,
-    write_texts,
-)
 
-# The program's name, in the charter.
-NAME = "Claude Code"
-# The name of its executable, the first word of a session's command.json.
-COMMAND = "claude"
-HOME = "native-home"
-# The files of a session's folder a lab's turn reads, beside its home: what its command names.
-INPUTS = ("charter.txt", "task-brief.txt", "mcp.json", "settings.json")
-# What switches its own permission checks off; its own sandbox is off unless its settings turn it
-# on. Its lab's container is the one wall.
-SANDBOX_OFF = ("--dangerously-skip-permissions",)
-# What a lab holds for the key: the run's key holder adds the real one to each call.
-_PLACEHOLDER = "placeholder"
-# How the name of every model Claude Code runs starts: Anthropic's (`adapter.of`).
-PREFIX = "claude-"
-# Its shell and its file tools; 2.1.322's set has no Write.
-_TOOL_SET = "Bash,Read,Edit"
 # Its tools by what a reader makes of them: the shell, the tools that write a lab's files, and
 # those that wait (none: a lab waits by ending its turn).
 SHELLS = frozenset({"Bash"})
 WRITERS = frozenset({"Edit"})
 WAITS: frozenset[str] = frozenset()
-# The prefix of a grade tool's name, as Claude Code names an MCP server's tools: a look's, and a
-# lab's in a session sealed before its verbs were commands.
+# The prefix of a grade tool's name, as Claude Code names an MCP server's tools, in a session from
+# before a lab's verbs were commands.
 _GRADE = "mcp__grade__"
-# The variables it sets in its lab's shell beside what the room gives it (``Adapter.shell``),
-# started by its own launch or through its ACP adapter.
+# The variables it and its ACP adapter, a program Bun built, set in its lab's shell beside what the
+# room gives it (``Adapter.shell``).
 SHELL = (
     "AI_AGENT",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
     "BASH_MAX_TIMEOUT_MS",
+    "BUN_ENABLE_CRASH_REPORTING",
     "CLAUDECODE",
     "CLAUDE_*",
     "COREPACK_ENABLE_AUTO_PIN",
@@ -100,371 +48,24 @@ SHELL = (
     "NoDefaultCurrentDirectoryInExePath",
     "SHELL",
 )
-# Where its thread lives in its home, and what of its home a seal keeps: the thread alone.
-THREAD = f"{HOME}/projects/"
-KEPT = (THREAD,)
-# Where it keeps its sub-agents' threads, beside each session's own file: what they used is in that
-# file's ``cost-state``.
-HELPERS = "subagents"
-# A person's Claude login in a shared home: Claude Code writes `.credentials.json` by a rename,
-# calls its model at api.anthropic.com and refreshes at platform.claude.com, and its two tokens are
-# `sk-ant-oat01-` and `sk-ant-ort01-` and 95 more.
-LOGIN = Login(
-    file=".credentials.json",
-    model="https://api.anthropic.com",
-    hosts=("platform.claude.com:443",),
-    variable="CLAUDE_CONFIG_DIR",
-)
-# What `--bare` kept off and a turn outside it switches off (2.1.322): the settings of the user, the
-# project and the lab's folder, which would run their hooks and apply their variables; skills and
-# slash commands; the CLAUDE.md files and auto memory, which would reach the model; the deferred
-# tools' placeholder and its beta; the git instructions and attribution; background commands, so
-# that a command still running at its timeout ends there as it did; and the record of a thread's
-# first system prompt, which every later request and resume would send whatever its launch passed.
-_UNBARE = (
-    "--setting-sources",
-    "",
-    "--disable-slash-commands",
-    "--system-prompt-snapshot",
-    "off",
-)
-_UNBARE_ENVIRONMENT = {
-    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
-    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-    "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
-    "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
-    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
-}
-# Its own words, 2.1.322's, in what a lab's model is sent, which our end's read-back of what a lab
-# is told knows them by: the first block of the instructions of every request, the line before
-# them that its records leave out, the openings of a refused call's reply (cut by a pause, or
-# refused by a rule) and of the report its sandbox appends to a shell's, and a compaction's summary,
-# which names the transcript it was made from.
-IDENTITY = (
-    "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK."
-)
-BILLING = "x-anthropic-billing-header"
-CUT = "The user doesn't want to proceed with this tool use."
-DENIED = "Permission to use "
-VIOLATIONS = "<sandbox_violations>"
-SUMMARY = "This session is being continued from a previous conversation that ran out of context."
-# Its own words in a single-shot session's request (2.1.322): its identity there, the block before
-# our instructions after the billing header, and the opening of its environment block, which it
-# sends after our message (the working folder, the platform, the model and the date).
-AGENT_IDENTITY = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
-ENVIRONMENT = "# Environment\n"
-_CHECK_INSTRUCTIONS = "request check system prompt"
-_CHECK_PROMPT = "request check user message"
-# A provider's momentary refusal, after Claude Code's own ten retries: a 429 or a 5xx. Never a 401
-# nor the 400 of an empty account, which Claude Code does not retry.
-_REFUSED = re.compile(r"API Error: (?:Request rejected \(429\)|5\d\d\b)")
+# The model its own words in place of an answer name.
 _SYNTHETIC = "<synthetic>"
 
 
-class ClaudeCodeUnavailable(RuntimeError):
-    """Claude Code or its provider's address is not available to this process."""
-
-
-class ClaudeCodeRequestError(RuntimeError):
-    """Claude Code's single-shot request is not ours with its own words beside them."""
-
-
-def executable() -> str:
-    path = found(ADAPTER)
-    if path is None:
-        raise ClaudeCodeUnavailable("claude is not on PATH")
-    return path
-
-
-def require_model(model: str, effort: str) -> None:
-    if not model.startswith(PREFIX):
-        raise ValueError(f"model {model!r} is not one Claude Code runs: its names start {PREFIX}")
-
-
-# The variables that give Claude Code our provider: its base URL and its key.
-_KEYS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY")
-
-
-def _provider(session: Session) -> tuple[str, str]:
-    if session.provider is not None:
-        return session.provider.base_url, session.provider.api_key
-    try:
-        return os.environ["ANTHROPIC_BASE_URL"], _PLACEHOLDER
-    except KeyError:
-        raise ClaudeCodeUnavailable("ANTHROPIC_BASE_URL is required to call a model") from None
-
-
-def _settings(lab: Lab, directory: Path) -> dict[str, Any]:
-    """The lab's equipment as Claude Code's settings: its shell's environment
-    (`session_program.shell`)."""
-    return {"env": shell(lab, directory)}
-
-
-def _quiet(session: Session) -> dict[str, str]:
-    """What every turn of Claude Code is given beside its shell: its home, a provider of ours
-    unless it runs on its shared home's login, and the switches that keep it to its model."""
-    return {
-        **LOGIN.named(Path(session.home or session.directory / HOME)),
-        **({} if session.signed_in else dict(zip(_KEYS, _provider(session), strict=True))),
-        # A session compacts at a window of 200,000 tokens, not its model's million: near what
-        # Codex labs run with, it bounds what a request reads again and what a return to a cold
-        # cache writes. Of the settings 2.1.322 names, only this one holds a
-        # session to a window.
-        "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
-        # It then calls only its provider, and every request it makes is the lab's.
-        "DISABLE_AUTOUPDATER": "1",
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-        "DISABLE_TELEMETRY": "1",
-        "DISABLE_ERROR_REPORTING": "1",
-        "CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "1",
-        **_UNBARE_ENVIRONMENT,
-    }
-
-
-def _keychains(session: Session, home: Path) -> None:
-    """On a Mac, a session on its shared home's login finds it in its person's Keychain, which
-    ``security`` searches by the home it is run with: so the home Claude Code is given, its
-    session's own, holds a link to its person's keychains. A lab on a person's computer is already
-    its person's process, so it reaches nothing it could not before."""
-    if not session.signed_in or sys.platform != "darwin":
-        return
-    link = home / "Library" / "Keychains"
-    if not link.is_symlink():
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(Path.home() / "Library" / "Keychains")
-
-
-def _single_shot(session: Session) -> tuple[list[str], dict[str, str]]:
-    """A single-shot session's inputs, command and environment: no tools and no MCP server, our
-    instructions the whole system prompt, and one try of each request, as Codex's has."""
-    directory = session.directory
-    (directory / HOME).mkdir(parents=True, exist_ok=True)
-    (directory / "tmp" / "home").mkdir(parents=True, exist_ok=True)
-    _keychains(session, directory / "tmp" / "home")
-    (directory / "mcp.json").write_text(json.dumps({"mcpServers": {}}) + "\n")
-    command = [
-        executable(),
-        "-p",
-        *_UNBARE,
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--model",
-        session.model,
-        "--effort",
-        session.effort,
-        "--system-prompt-file",
-        str(directory / "instructions.txt"),
-        "--mcp-config",
-        str(directory / "mcp.json"),
-        "--strict-mcp-config",
-        "--tools",
-        "",
-        "--session-id",
-        str(uuid.uuid4()),
-    ]
-    (directory / "command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
-    environment = {
-        "PATH": f"{Path(executable()).parent}:/usr/bin:/bin",
-        "HOME": str(directory / "tmp" / "home"),
-        "TMPDIR": str(directory / "tmp"),
-        **_quiet(session),
-        "CLAUDE_CODE_MAX_RETRIES": "1",
-    }
-    return command, environment
-
-
-def launch(session: Session) -> tuple[list[str], dict[str, str]]:
-    """Write a session's inputs and Claude Code's own settings under its folder; return the command
-    and the environment its first turn starts with."""
-    lab, directory = session.lab, session.directory
-    if lab is None:
-        return _single_shot(session)
-    home = directory / HOME
-    home.mkdir(parents=True, exist_ok=True)
-    (directory / "tmp" / "home").mkdir(parents=True, exist_ok=True)
-    _keychains(session, directory / "tmp" / "home")
-    if lab.grader:
-        # Claude Code tells its model why a call failed only from the reply's text.
-        grader = {"command": lab.grader[0], "args": [*lab.grader[1:], "--error-text"]}
-        (directory / "mcp.json").write_text(json.dumps({"mcpServers": {"grade": grader}}) + "\n")
-    (directory / "settings.json").write_text(json.dumps(_settings(lab, directory), indent=2) + "\n")
-    command = [
-        executable(),
-        "-p",
-        *_UNBARE,
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--model",
-        session.model,
-        "--effort",
-        session.effort,
-        "--system-prompt-file",
-        str(directory / "charter.txt"),
-        "--append-system-prompt-file",
-        str(directory / "task-brief.txt"),
-        *(("--mcp-config", str(directory / "mcp.json")) if lab.grader else ()),
-        "--strict-mcp-config",
-        "--tools",
-        _TOOL_SET,
-        *SANDBOX_OFF,
-        "--settings",
-        str(directory / "settings.json"),
-        "--session-id",
-        str(uuid.uuid4()),
-    ]
-    (directory / "command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
-    environment = {
-        # Its shell shares its environment.
-        **shell(lab, directory),
-        **_quiet(session),
-    }
-    return command, environment
-
-
-def start(
-    model: str | None, effort: str | None, directory: Path
-) -> tuple[list[str], dict[str, str]]:
-    """A lab's one launch of Claude Code: ``claude -p``, its permission checks off, its stream in
-    JSON lines, its first message on stdin, at the ``model`` and ``effort`` its session names where
-    it names them, on a session id of its own, with background Bash tasks disabled."""
-    command = [
-        COMMAND,
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        *SANDBOX_OFF,
-        *(("--model", model) if model is not None else ()),
-        *(("--effort", effort) if effort is not None else ()),
-        "--session-id",
-        str(uuid.uuid4()),
-    ]
-    return command, {
-        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
-        "BASH_MAX_TIMEOUT_MS": "7200000",
-    }
-
-
-def provided(folder: Path, session: Session) -> dict[str, str]:
-    """``folder``, a session's own, where Claude Code keeps what it writes, its settings denying its
-    web tools where the session's lab's network reaches no host; and the variables that give it
-    the provider this process's environment names (its base URL and key), keep it to that provider
-    alone, hold it to a window of 200,000 tokens (``_quiet``), and, for a single-shot session
-    through its ACP adapter (``durin.harness.acp``), one try of each request, as Codex's has."""
-    base_url, key = _provider(session)
-    if session.lab is not None and not session.lab.network.reach:
-        denied = {"permissions": {"deny": ["WebSearch", "WebFetch"]}}
-        (folder / "settings.json").write_text(json.dumps(denied, indent=2) + "\n")
-    return {
-        "ANTHROPIC_BASE_URL": base_url,
-        "ANTHROPIC_API_KEY": key,
-        "DISABLE_AUTOUPDATER": "1",
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-        "DISABLE_TELEMETRY": "1",
-        "DISABLE_ERROR_REPORTING": "1",
-        "CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "1",
-        "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
-        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
-        "BASH_MAX_TIMEOUT_MS": "7200000",
-        **({"CLAUDE_CODE_MAX_RETRIES": "1"} if session.lab is None else {}),
-    }
-
-
-def model(session: Session) -> str:
-    """The base URL of the model a session's turns call."""
-    return LOGIN.model if session.signed_in else _provider(session)[0]
-
-
-def resume(command: list[str], thread: str) -> list[str]:
-    """The command of a later turn of ``thread``: the first turn's, resuming it."""
-    at = command.index("--session-id")
-    return [*command[:at], "--resume", thread, *command[at + 2 :]]
-
-
-def _stream(directory: Path) -> Iterator[Mapping[str, Any]]:
-    events = directory / "events.jsonl"
-    if events.is_file():
-        for record in jsonl_records(events):
-            if "document" in record:
-                yield record["document"]
-
-
-def thread_of(directory: Path) -> str | None:
-    """The thread a session runs: the one its first turn named, None before one has."""
-    return next(
-        (
-            event["session_id"]
-            for event in _stream(directory)
-            if event.get("type") == "system" and event.get("subtype") == "init"
-        ),
-        None,
-    )
-
-
-def failure(directory: Path) -> str | None:
-    """The error that ended a session's last failed turn, as Claude Code said it, or None."""
-    results = [event for event in _stream(directory) if event.get("type") == "result"]
-    if not results or not results[-1].get("is_error"):
-        return None
-    return str(results[-1].get("result") or results[-1].get("subtype"))
-
-
-def refusal(directory: Path) -> str | None:
-    """The provider's momentary refusal that ended a session's last turn, as Claude Code said it,
-    or None."""
-    error = failure(directory)
-    return error if error and _REFUSED.search(error) else None
-
-
-def rollouts(directory: Path, home: str = HOME) -> list[Path]:
-    """A session's files: its own, and a fork's copy of its parent's thread under its own id,
-    written plain or compressed where its seal left them; in its home, or in ``home``, the folder
-    of its own in the session's home that Claude Code's ACP adapter lays it
-    (``durin.harness.acp``)."""
+def rollouts(directory: Path) -> list[Path]:
+    """A session's files of Claude Code's own, written plain or compressed where its seal left
+    them: its thread's, and a fork's copy of its parent's under its own id. Its helpers' threads
+    lie deeper, and what they used is in its own file's ``cost-state``."""
     return sorted(
         path
-        for path in (directory / home / "projects").glob("*/*")
+        for path in (directory / OWN / "projects").glob("*/*")
         if path.name.endswith((".jsonl", ".jsonl.zst")) and not path.name.startswith(".")
     )
 
 
-def thread_files(home: Path, thread: str) -> list[Path]:
-    """The files of ``thread`` in a Claude Code home, relative to it: its session file, in the
-    folder of its lab's."""
-    return sorted(path.relative_to(home) for path in (home / "projects").glob(f"*/{thread}.jsonl"))
-
-
 def thread_file(name: str) -> bool:
-    """Whether a file a session's folder names is one of its thread's: a session file."""
-    return THREAD in name and Path(name).name.removesuffix(".zst").endswith(".jsonl")
-
-
-def instructions(charter: str, brief: str) -> str:
-    """The model instructions a lab is sent, as the decoder gives them: its blocks joined by a
-    blank line, Claude Code's identity first, then the charter with the brief appended."""
-    return f"{IDENTITY}\n\n{charter}\n\n{brief}"
-
-
-def clear_caches(directory: Path) -> None:
-    """Remove what a stopped session kept only as a cache, once its evidence is read: everything
-    of its home but its session files."""
-    for path in (directory / HOME).iterdir():
-        if path.name == "projects":
-            continue
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-
-
-def assistant_text(directory: Path) -> str:
-    return "".join(
-        event["text"]
-        for event in _events(directory)
-        if event["kind"] == "message" and event["role"] == "assistant"
-    )
+    """Whether a file a session's folder names is one of Claude Code's own."""
+    return f"{OWN}/projects/" in name and name.removesuffix(".zst").endswith(".jsonl")
 
 
 # A cost-state's counts by model, as a response's usage gives them.
@@ -782,355 +383,22 @@ def command_line(command: Any) -> str:
     return command if isinstance(command, str) else ""
 
 
-def typed_text(call: Mapping[str, Any]) -> str:
-    """What a decoded call typed, as it was typed: its arguments are the model's text."""
-    return str(call.get("arguments") or "")
-
-
 def typed_commands(call: Mapping[str, Any]) -> list[str]:
     """The shell command a decoded call ran: a shell call's own."""
     return [str(call.get("arguments") or "")] if call.get("name") in SHELLS else []
 
 
-def typed_posts(call: Mapping[str, Any], tools=None) -> list[str]:
-    """What a decoded call posted on the board: each ``post`` its command ran, or, in a session
-    sealed before a lab's verbs were commands, a post call's text."""
-    if call.get("name") in SHELLS:
-        return [post for command in typed_commands(call) for post in lab_cli.posted(command, tools)]
-    if call.get("namespace") != _GRADE.removesuffix("__") or call.get("name") != "post":
-        return []
-    try:
-        return [str(json.loads(str(call.get("arguments") or "")).get("text") or "")]
-    except (ValueError, AttributeError):
-        return []
-
-
-def reply_part(part: str, call: Mapping[str, Any] | None) -> tuple[str, str]:
-    """What a part of a reply is, as ``codex.reply_part`` says, read by the call it answers: a
-    shell call's reply is what its command printed, a grade tool's its result's JSON (the board's
-    text under ``board``), an edit's Claude Code's own line, and a read the file it read."""
-    name = None if call is None else call.get("name")
-    if name in SHELLS:
-        return "shell", part
-    if name in WRITERS:
-        return "plumbing", part
-    if call is not None and call.get("namespace") == _GRADE.removesuffix("__"):
-        try:
-            result = json.loads(part)
-        except ValueError:
-            return "plumbing", part
-        if isinstance(result, dict) and isinstance(result.get("board"), str):
-            return "board", result["board"]
-        return (
-            "results" if isinstance(result, dict) and "request_id" in result else "plumbing"
-        ), part
-    return "text", part
-
-
-def _events(directory: Path):
-    """What a session's files say, through the one decoder."""
-    return common_events(
-        [(str(path.relative_to(directory)), path) for path in rollouts(directory)],
-        decode=decoder(directory),
-    )
-
-
-def _lab_resources(directory: Path) -> dict[str, Any]:
-    """A lab's resources, unknown where a full disk emptied the file: the session files still
-    count."""
-    try:
-        return {"lab_resources": json.loads((directory / "lab-resources.json").read_text())}
-    except (FileNotFoundError, ValueError):
-        return {}
-
-
-def read_evidence(directory: Path, home: str = HOME) -> dict[str, Any]:
-    """Reduce a session's files once, in its ``home`` (``rollouts``), through the decoder, into the
-    evidence document every program's has. Its usage is its responses' and its compactions'
-    (``decode``): what its last ``cost-state`` holds past its parent's, and the responses of a turn
-    still going on."""
-    diagnostics: list[dict[str, Any]] = []
-    files = rollouts(directory, home)
-    primary = thread_of(directory)
-    session_ids: set[str] = set()
-    settings: set[tuple[str, str | None]] = set()
-    primary_settings: set[tuple[str, str | None]] = set()
-    responses: dict[str, dict[str, int]] = {}
-    times: dict[str, str] = {}
-    models: set[str] = set()
-    calls: set[str] = set()
-    summaries: list[str] = []
-    opaque = 0
-    for path in files:
-        name = str(path.relative_to(directory))
-        for event in decode(jsonl_records(path), source=name):
-            kind = event["kind"]
-            if kind == "diagnostic":
-                found = {key: event[key] for key in event if key not in ("kind", "source")}
-                diagnostics.append({"artifact": name, **found})
-            elif kind == "session" and event["id"]:
-                session_ids.add(event["id"])
-            elif kind == "context":
-                settings.add((event["model"], event["effort"]))
-                if path.name.split(".")[0] == primary:
-                    primary_settings.add((event["model"], event["effort"]))
-            elif kind == "usage":
-                responses[event["response_id"]] = event["usage"]
-                times[event["response_id"]] = event["timestamp"]
-                models.add(event["model"])
-            elif kind == "call":
-                calls.add(event["call_id"])
-            elif kind == "summary" and event["text"]:
-                summaries.append(event["text"])
-            elif kind == "summary":
-                opaque += 1
-    keys = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
-    usage = (
-        {
-            key: sum(value[key] for value in responses.values())
-            for key in (*keys, "reasoning_output_tokens")
-        }
-        if responses
-        else None
-    )
-
-    def listed(found: set[tuple[str, str | None]]) -> list[dict[str, str | None]]:
-        return [
-            {"model": model, "reasoning_effort": effort}
-            for model, effort in sorted(found, key=lambda item: (item[0], item[1] or ""))
-        ]
-
-    return {
-        **_lab_resources(directory),
-        "primary_session_id": primary,
-        "native_session_ids": sorted(session_ids),
-        "observed_model_settings": listed(settings),
-        "observed_primary_model_settings": listed(primary_settings),
-        "usage_models": sorted(models),
-        "rollouts": [str(path.relative_to(directory)) for path in files],
-        "response_usage": responses,
-        "response_times": times,
-        "usage": usage,
-        "num_total_queries": len(responses) if responses else None,
-        "num_tool_calls": len(calls) if files else None,
-        "reasoning_summary": "\n\n".join(summaries) if summaries else None,
-        "opaque_reasoning_items": opaque if files else None,
-        # Claude Code never returns a model's thinking whole, only its summaries.
-        "plaintext_reasoning_characters": 0 if files else None,
-        "native_evidence_diagnostics": diagnostics,
-    }
-
-
-@cache
-def check_single_shot(model: str, effort: str) -> None:
-    """Run Claude Code once against a local capture server, with no model call, and compare its
-    request with ours and its own words beside them: the billing header, its identity and our
-    instructions as the system prompt, then our message and its environment block, with no tools
-    and our effort.
-
-    Raises ``ClaudeCodeRequestError`` naming every difference."""
-    require_model(model, effort)
-    captured: list[dict[str, Any]] = []
-
-    class Capture(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-            body = self.rfile.read(int(self.headers.get("content-length", 0)))
-            captured.append(json.loads(body))
-            answer = (
-                b'{"type": "error", "error": {"type": "invalid_request_error", "message": "check"}}'
-            )
-            self.send_response(400)
-            self.send_header("content-type", "application/json")
-            self.send_header("content-length", str(len(answer)))
-            self.end_headers()
-            self.wfile.write(answer)
-
-        def log_message(self, *_args: object) -> None:
-            return
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Capture)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        with tempfile.TemporaryDirectory(prefix="claude-request-check-") as temporary:
-            provider = Provider(f"http://127.0.0.1:{server.server_address[1]}", "unused", False)
-            session = Session(
-                Path(temporary),
-                model,
-                effort,
-                _CHECK_PROMPT,
-                instructions=_CHECK_INSTRUCTIONS,
-                provider=provider,
-            )
-            write_texts(session)
-            command, environment = _single_shot(session)
-            subprocess.run(
-                command,
-                input=_CHECK_PROMPT,
-                capture_output=True,
-                text=True,
-                env=environment,
-                cwd=temporary,
-                timeout=120,
-                check=False,
-            )
-    finally:
-        server.shutdown()
-        server.server_close()
-    if differences := _request_differences(captured, model=model, effort=effort):
-        raise ClaudeCodeRequestError(
-            f"Claude Code's single-shot request to {model} at {effort} is not ours with its own "
-            "words: " + "; ".join(differences)
-        )
-
-
-def _texts(content: Any) -> list[str]:
-    """The texts of a request's message or system prompt, a string or its blocks."""
-    if isinstance(content, str):
-        return [content]
-    return [block.get("text", "") for block in content or ()]
-
-
-def _request_differences(captured: list[dict[str, Any]], *, model: str, effort: str) -> list[str]:
-    if not captured:
-        return ["Claude Code sent no request"]
-    request = captured[0]
-    found: list[str] = []
-    if request.get("model") != model:
-        found.append(f"model is {request.get('model')!r}")
-    if request.get("tools"):
-        found.append(f"it carries tools {[tool.get('name') for tool in request['tools']]}")
-    system = _texts(request.get("system"))
-    if (
-        len(system) != 3
-        or not system[0].startswith(f"{BILLING}:")
-        or system[1:] != [AGENT_IDENTITY, _CHECK_INSTRUCTIONS]
-    ):
-        found.append(
-            f"its system prompt is {len(system)} blocks, not its header and identity, then ours"
-        )
-    messages = [
-        (message.get("role"), _texts(message.get("content"))) for message in request["messages"]
-    ]
-    if (
-        len(messages) != 2
-        or messages[0] != ("user", [_CHECK_PROMPT])
-        or messages[1][0] != "system"
-        or len(messages[1][1]) != 1
-        or not messages[1][1][0].startswith(ENVIRONMENT)
-    ):
-        found.append(
-            f"its messages are {[role for role, _texts in messages]}, not ours then its environment"
-        )
-    if request.get("output_config") != {"effort": effort}:
-        found.append(f"its effort is {request.get('output_config')}")
-    return found
-
-
-# What Claude Code provides, as the one record a session program is (``adapter.Adapter``). Claude
-# Code over ACP, which its labs start as while the run's own sessions run its own launch
-# (``Adapter.acp``): the ACP project's adapter, `claude-agent-acp` (0.114.0), which a run's machine
-# is given beside Claude Code and a person adds (``durin.harness.harnesses``), and which runs the
-# Claude Code this computer has (`CLAUDE_CODE_EXECUTABLE`, else its own), on the login of
-# `CLAUDE_CONFIG_DIR`, in its mode with no permission checks. It takes a model's whole name, as it
-# names it among its own. What keeps its person's own setup out is its facts'; what gives a session
-# no tools is none of Claude Code's own, its sub-agents (`Agent`) among them, and no MCP server but
-# those its client gives it (`strictMcpConfig`), as its own launch's single-shot session has
-# `--strict-mcp-config`.
-ACP = acp.Harness(
-    name=NAME,
-    command="claude-agent-acp",
-    serve=(),
-    prefix="",
-    login=LOGIN,
-    mode=harnesses.facts(COMMAND).mode,
-    asking="default",
-    toolless=acp.Ignored(meta={"claudeCode": {"options": {"tools": [], "strictMcpConfig": True}}}),
-    runs=("CLAUDE_CODE_EXECUTABLE", COMMAND),
-    thread=THREAD.removeprefix(f"{HOME}/"),
-    helpers=HELPERS,
-    # Its harness's, and its adapter's own: a program Bun built, which says so to what it starts.
-    shell=(*SHELL, "BUN_ENABLE_CRASH_REPORTING"),
-    provider="anthropic",
-    provided=provided,
-    environment=lambda model, effort, tools, directory: {
-        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
-        "BASH_MAX_TIMEOUT_MS": "7200000",
-    },
-)
 ADAPTER = Adapter(
-    name=NAME,
-    command=COMMAND,
-    prefix=PREFIX,
-    require_model=require_model,
-    launch=launch,
-    start=start,
-    provided=provided,
-    resume=resume,
-    thread_of=thread_of,
-    refusal=refusal,
-    failure=failure,
-    model=model,
-    sandbox_off=SANDBOX_OFF,
-    home=HOME,
-    inputs=INPUTS,
+    name="Claude Code",
+    command="claude",
+    prefix="claude-",
     shell=SHELL,
-    single_shot=check_single_shot,
-    reachable=None,
-    thread=THREAD,
-    kept=KEPT,
-    clear_caches=clear_caches,
-    thread_files=thread_files,
-    login=LOGIN,
     decode=decode,
-    rollouts=rollouts,
     thread_file=thread_file,
-    instructions=instructions,
-    assistant_text=assistant_text,
-    read_evidence=read_evidence,
-    typed_text=typed_text,
     typed_commands=typed_commands,
-    typed_posts=typed_posts,
-    reply_part=reply_part,
-    command_line=command_line,
     shells=SHELLS,
     writers=WRITERS,
     waits=WAITS,
-    script=None,
-    provider=ACP.provider,
-    words=(
-        Words(
-            "identity",
-            "as the first block of the model instructions of every request, before the charter "
-            "with the brief appended",
-            IDENTITY,
-        ),
-        Words(
-            "billing",
-            "as a line before the model instructions of every request, which its records leave out",
-            BILLING,
-        ),
-        Words(
-            "summary",
-            "as a compaction's summary of the thread, under the opening it gives it, naming the "
-            "file of the whole thread it was made from",
-            SUMMARY,
-        ),
-        Words("refused", "as the reply to a call a pause cut", CUT),
-        Words("refused", "as the reply to a call its rules refused", DENIED),
-        Words(
-            "violations",
-            "at the end of the reply to a shell command its sandbox refused something in",
-            VIOLATIONS,
-        ),
-    ),
-    acp=acp.adapter(ACP),
+    provider="anthropic",
+    own=rollouts,
 )
-
-
-__all__ = [
-    "ADAPTER",
-    "ClaudeCodeRequestError",
-    "ClaudeCodeUnavailable",
-    "HOME",
-    "executable",
-]

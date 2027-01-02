@@ -1,30 +1,26 @@
-"""A harness of ours, scripted: a small agent that speaks the Agent Client Protocol (ACP), and its
-row (``ROW``), in this one file.
+"""A harness of ours, scripted: a small agent that speaks the Agent Client Protocol (ACP), in this
+one file.
 
 Run as a program (``python -I scripted_harness.py``), it is an ACP agent on its stdin and stdout, as
 Cursor's ``cursor-agent acp`` and Hermes's ``hermes acp`` are: one client's process
-(``durin.harness.acp``) for a turn. It opens a session or goes on with one it keeps in its folder,
-replaying its history as a load does, and, with ``SCRIPTED_RESUME`` set, as it resumes one
+(``durin.harness.acp_client``) for a turn. It opens a session or goes on with one it keeps in its
+folder, replaying its history as a load does, and, with ``SCRIPTED_RESUME`` set, as it resumes one
 (ACP's ``session/resume``), as Hermes does; it offers its model and its effort as the session's
 options; it takes a client's system prompt (ACP's ``systemPrompt``) in place of its own instructions
 (``INSTRUCTIONS``) or after them, in the modes ``SCRIPTED_SYSTEM_PROMPT`` says it offers (both
 unless it says ``append`` or ``none``), and refuses one in a mode it does not offer, as ACP asks;
-and for each message it is sent it holds the session's conversation with its model, which it
-reaches as Anthropic's Messages API (the scripted Messages server), its instructions the request's
-``system``. It asks its client's permission
-before each tool its model calls, as an agent in its asking mode does, runs each ``shell`` call in
-bash in the folder its session opened in and writes the file of each ``write`` call, says each as a
-tool call and how it ended, and answers the message, with the turn's usage, once an answer calls
-nothing, or with an error that says the status its model refused it with.
+and for each message it is sent it holds the session's conversation with its model, which it reaches
+as Anthropic's Messages API (the scripted Messages server), its instructions the request's
+``system``. It asks its client's permission before each tool its model calls, as an agent in its
+asking mode does, runs each ``shell`` call in bash in the folder its session opened in and writes
+the file of each ``write`` call, says each as a tool call and how it ended, and answers the message,
+with the turn's usage, once an answer calls nothing, or with an error that says the status its model
+refused it with.
 
-Imported, it is that harness's row and record (``ADAPTER``, ``durin.harness.acp.adapter``).
-Production runs no part of it, and no production table lists it. The kit of every session program
-(``verification/tests/research/test_research_adapter_kit.py``) stands it beside the table's by
-replacing ``durin.harness.adapter.programs``, and holds the ACP driver, through it, to every promise
-the table keeps. It runs from the one ``install`` lays where a computer finds a program
-(``durin.harness.adapter.found``), its folder named by ``SCRIPTED_HOME`` and its model's address in
-that folder's ``provider.json``, or in the variables a folder of the session's own is given
-(``provided``). It has no sandbox or board.
+Production runs no part of it, and no production table lists it: a test adds it as a computer's
+person adds theirs (``durin.harness.harnesses.add``). It runs from the one ``install`` lays where a
+computer finds a program, its folder named by ``SCRIPTED_HOME`` and its model's address in
+``SCRIPTED_URL`` and ``SCRIPTED_API_KEY``. It has no sandbox or board.
 """
 
 from __future__ import annotations
@@ -41,22 +37,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from durin.harness import acp, acp_client
-from durin.harness.adapter import Login
+from durin.harness import acp_client
 
-NAME = "Scripted"
 # The name of its launcher, which the client of a turn starts.
 COMMAND = "scripted"
-# The word its models' names start with, and its own names of the models it runs, with their
-# efforts.
-PREFIX = "scripted:"
+# The models it runs, with their efforts.
 MODELS: Mapping[str, tuple[str, ...]] = {"one": ("low", "high")}
-# The name a run gives its first model.
-MODEL = f"{PREFIX}one"
-# Its folder: the variable that names it, the file there that says where its model is, and the
-# variables that say it in place of that file, which it keeps from its commands.
+# The variable that names its folder, and those that say where its model is, which it keeps from its
+# commands.
 VARIABLE = "SCRIPTED_HOME"
-PROVIDER = "provider.json"
 _URL, _KEY = "SCRIPTED_URL", "SCRIPTED_API_KEY"
 # Its own instructions, and the variable that says in which modes it takes a client's system prompt.
 INSTRUCTIONS = "You are the scripted harness."
@@ -267,8 +256,7 @@ class _Agent:
     def prompt(self, state: dict[str, Any], told: str) -> Mapping[str, Any]:
         """A turn: its model asked until an answer calls nothing, each call its client allows
         run."""
-        said = json.loads((self.home / PROVIDER).read_text()) if not os.environ.get(_URL) else {}
-        url, key = os.environ.get(_URL, said.get("url")), os.environ.get(_KEY, said.get("key", ""))
+        url, key = os.environ[_URL], os.environ.get(_KEY, "")
         session, messages = state["id"], state["messages"]
         # Each message is kept as it comes, so that a turn its process did not finish goes on with
         # all it held.
@@ -425,35 +413,12 @@ def install(folder: Path, command: str = COMMAND) -> Path:
     (folder / "bin").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(__file__, folder / "scripted_harness.py")
     launcher = folder / "bin" / command
-    # Started as a program is, by no shell, so that it takes none of its commands' mark in its room
-    # (``durin_ours.wall``'s shims).
     launcher.write_text(
         f"#!{sys.executable} -I\nimport runpy\n"
         f"runpy.run_path({str(folder / 'scripted_harness.py')!r}, run_name='__main__')\n"
     )
     launcher.chmod(0o755)
     return launcher
-
-
-def _provided(folder: Path, session) -> dict[str, str]:
-    """A folder of the session's own, which needs nothing laid in it: the provider its session was
-    given, in the variables that say it."""
-    if session.provider is None:
-        raise ValueError("the scripted harness runs labs, on a provider it is given")
-    return {_URL: session.provider.base_url, _KEY: session.provider.api_key}
-
-
-# Its folder alone, which holds where its model is: it signs in nowhere.
-ROW = acp.Harness(
-    name=NAME,
-    command=COMMAND,
-    serve=(),
-    prefix=PREFIX,
-    login=Login(file=PROVIDER, model="", hosts=(), variable=VARIABLE),
-    shell=(VARIABLE,),
-    provided=_provided,
-)
-ADAPTER = acp.adapter(ROW)
 
 
 if __name__ == "__main__":

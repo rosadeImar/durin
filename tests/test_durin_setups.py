@@ -20,30 +20,31 @@ from durin.computer import host, quota, setups
 from durin.harness import adapter, harnesses, logins
 from durin.rosadelmar import relay
 
-CODEX = setups.Setup("luna", "codex", Path("/logins/codex"), "gpt-6-luna", "high")
+CODEX = setups.Setup("luna", "codex", None, "gpt-6-luna", "high")
 
 
 def test_a_row_is_offered_where_its_harness_runs_the_model_it_names_and_said_without_its_folder(
     tmp_path, monkeypatch
 ):
     """A row is offered where a model it names is its harness's; a row naming none is offered too.
-    It goes to the relay as its name, harness, model and effort, never its folder."""
+    It goes to the relay as its name, harness, model and effort, never its login's folder."""
     file = tmp_path / setups.FILE
     file.write_text(
-        '[[setup]]\nname = "luna"\nharness = "codex"\nfolder = "/logins/codex"\n'
+        '[[setup]]\nname = "luna"\nharness = "codex"\n'
         'model = "gpt-6-luna"\neffort = "high"\n\n'
-        '[[setup]]\nname = "crossed"\nharness = "codex"\nfolder = "~/logins/codex"\n'
+        '[[setup]]\nname = "crossed"\nharness = "codex"\n'
         'model = "claude-haiku-5-5"\neffort = "high"\n\n'
         '[[setup]]\nname = "other"\nharness = "gemini"\nmodel = "gpt-6-luna"\neffort = "high"\n\n'
-        '[[setup]]\nname = "own"\nharness = "claude"\nfolder = "/logins/claude"\n'
+        '[[setup]]\nname = "own"\nharness = "claude"\n'
     )
     luna, crossed, other, own = setups.read(file)
-    assert luna == CODEX and crossed.folder == Path("~/logins/codex").expanduser()
-    assert other.folder is None
-    assert setups.offered((luna, crossed, other, own)) == (luna, own)
-    assert setups.said((luna, crossed, other, own)) == [
+    work = setups.Setup("codex/work", "codex", Path("/logins/codex"), account="work")
+    assert luna == CODEX
+    assert setups.offered((luna, crossed, other, own, work)) == (luna, own, work)
+    assert setups.said((luna, crossed, other, own, work)) == [
         {"name": "luna", "harness": "codex", "model": "gpt-6-luna", "effort": "high"},
         {"name": "own", "harness": "claude", "model": None, "effort": None},
+        {"name": "codex/work", "harness": "codex", "model": None, "effort": None},
     ]
     assert crossed.unoffered() == "claude-haiku-5-5 runs on claude, not codex"
     assert other.unoffered() == "gpt-6-luna runs on codex, not gemini"
@@ -57,7 +58,7 @@ def test_a_row_is_offered_where_its_harness_runs_the_model_it_names_and_said_wit
         ('[[setup]]\nname = "a"\n', "names its name and its harness"),
         ('[[setup]]\nname = "a"\nharness = "codex"\nmodle = "m"\n', "says name, harness"),
         ('[[setup]]\nname = "a"\nharness = "codex"\neffort = 3\n', "are words"),
-        ('[[setup]]\nname = "a"\nharness = "codex"\nfolder = "logins"\n', "absolute"),
+        ('[[setup]]\nname = "a"\nharness = "codex"\nfolder = "/logins"\n', "says name, harness"),
         (
             '[[setup]]\nname = "a"\nharness = "codex"\n[[setup]]\nname = "a"\nharness = "claude"\n',
             "two",
@@ -75,7 +76,7 @@ def test_a_session_runs_on_the_setup_it_names_else_on_the_one_named_for_its_prog
     """A session our end opens on a setup runs on that row; one that names none, as an end before
     setups opens it, on the row named for the program that runs its model, else on none."""
     codex, claude = adapter.harness("codex"), adapter.harness("claude")
-    rows = (setups.Setup("codex", "codex", Path("/logins/codex")), CODEX)
+    rows = (setups.Setup("codex", "codex", None), CODEX)
     assert setups.chosen(rows, "luna", codex) == CODEX
     assert setups.chosen(rows, None, codex) == rows[0]
     assert setups.chosen(rows, "absent", codex) is None

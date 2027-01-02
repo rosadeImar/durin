@@ -110,19 +110,15 @@ def test_turns_beyond_the_pools_threads_run_bridged_calls_and_are_cut(tmp_path):
 
         def turn(name: str):
             directory = tmp_path / name
-            directory.mkdir()
-            session = session_program.Session(
-                directory=directory, model=None, effort=None, prompt=name, instructions=""
-            )
+            (directory / "lab").mkdir(parents=True)
+            network = session_program.Network.of("off")
+            lab = session_program.Lab(network, (), {}, 100, 2**30)
             return session_program._turn(
-                session,
-                None,  # type: ignore[arg-type] - a session with no lab runs no program's wall
+                session_program.Session(directory, None, None, name, lab=lab),
                 [sys.executable, "-c", PROGRAM],
                 {"BRIDGE": str(port)},
                 name,
-                directory / "report.json",
                 everyone.wait if name.startswith("wait-") else None,
-                None,
             )
 
         async with server:
@@ -131,8 +127,8 @@ def test_turns_beyond_the_pools_threads_run_bridged_calls_and_are_cut(tmp_path):
     began = time.monotonic()
     ended = asyncio.run(scripted())
     assert time.monotonic() - began < 30
-    for name, (how, code, unstarted) in zip(names, ended):
-        assert (how, code, unstarted) == ("exit", 0 if name.startswith("wait-") else 3, None)
+    for name, how in zip(names, ended):
+        assert how == ("exit", 0 if name.startswith("wait-") else 3)
         directory = tmp_path / name
         events = (directory / "events.jsonl").read_text()
         assert events == f"heard {name}\nanswered {name.upper()}\n"
@@ -185,7 +181,7 @@ def lab(tmp_path, monkeypatch):
     (clone / "answer.txt").write_text("42\n")
     subprocess.run([*git, "add", "answer.txt"], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "Answer"], check=True)
-    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30, walled=False)
+    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
     session = session_program.Session(
         directory=directory, model="mine:one", effort=None, prompt="Look.", lab=lab
     )

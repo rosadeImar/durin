@@ -121,15 +121,15 @@ ADDRESS = site.RELAY
 SITE = site.ORIGIN
 COMPUTER = "computer"
 # The number of what the two ends of a run's frames speak, raised only by a change an older end
-# cannot read: our end says it in each session's `open`, and a host
-# serves an open of its number or an older one (`durin.computer.host`), one that says none being of
-# an end before it, which speaks 1's frames. 2, a lab started the one way (`Session.one_launch`). 3,
-# a lab on a person's computer runs its harness over ACP, whose record is what comes up of it
-# (`durin.harness.acp`). 4, a message that wakes a lab may switch its model and effort
-# (`Message.switch`), which a host of 3 would drop. 5, a job that says ``store_puts`` has its
-# computer send its large outputs straight to its run's store (``durin.session.jobs``), which a
-# host of 4 would send in pieces. Our end says it of a lab alone, saying 2 of
-# every other session, which none of these changed, so that a host of 2 serves those.
+# cannot read: our end says it in each session's `open`, and a host serves an open of its number or
+# an older one (`durin.computer.host`), one that says none being of an end before it, which speaks
+# 1's frames. 2, a lab started from its charter, brief and prompt. 3, a lab on a person's computer
+# runs its harness over ACP, whose record is what comes up of it (`durin.harness.acp`). 4, a message
+# that wakes a lab may switch its model and effort (`Message.switch`), which a host of 3 would drop.
+# 5, a job that says ``store_puts`` has its computer send its large outputs straight to its run's
+# store (``durin.session.jobs``), which a host of 4 would send in pieces. Our end says it of a lab
+# alone, saying 2 of every other session, which none of these changed, so that a host of 2 serves
+# those.
 WIRE = 5
 # The oldest number whose labs a host serves: a lab of 3 is started as one of 4 is, and its end
 # never sends a switch. A host says both in its word (`durin.computer.setups.word`), so that our end

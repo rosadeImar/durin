@@ -2,33 +2,29 @@
 (``--carriage``).
 
 ``serve`` lays the folders ``open`` names under this computer's ``root``, around what it holds of
-them, and opens the session from its document, at the model and effort it names, with this
-computer's provider or on one of its setups (``durin.computer.setups``): the one the session names,
-else the one named for its program (on a person's computer the harness they added,
-``durin.harness.harnesses``), and a socket of its own, a bridge that carries each connection to our
-end's socket, which its lab's verbs, its Git and its client (or a
-look's grader) reach. A lab our end sends unwalled (``Lab.walled`` false), a person's, has no
-container of ours: its program runs as the computer's person's own process in its folder, with its
-session's environment, and whatever holds it is what its person sets up; its task's files are where
-the cache extracted them, named to its shell as ``TASK``, with its task's toolchains on its shell's
-PATH: the tree's own on a computer of the platform its task's image holds programs for, else those
-the task names files of for this computer's own, laid once in the cache (``_toolchains``,
-``_unwalled``); and its shell's ``python``, first on its PATH, is made here from this process's,
-durin's own interpreter, with its task's libraries as this computer lays them (``_laid``,
-``_lab_python``). A walled lab, the run's machine's, runs in the wall this computer is given
-(``--wall``, ``session_program.walled``), our end's container, with the interpreter our end made
-it; a computer given none rests it with why (``_unwallable``). It runs the
-session's turns (``session_program.turns``), its callbacks frames, its texts as our end's
-open laid them and how they ended its one word of them, since our end reads what it left from what
-comes up: ``wake`` sends ``rested``, with why where its turn failed (``failed``), and waits for
-``woken``, the turn in progress ends at once as our end sets its ``cut``, and the clock
-runs on the seconds left that every frame down carries. Every ``LIVE_SECONDS`` while it runs,
-``TURN_SECONDS`` after each turn starts, before each rest and at its end, it sends what changed of
-the session's evidence, its folder's files and its lab's reflogs (``frames.up_files``), so that our
-end's readers read a turn as it goes. However it ends, by a failure of its own too, it says how
-(``ended``), a lab after it pushed its ``HEAD`` through its ``origin`` to its own end in its
-island's repository (``_push_end``), which is what the run keeps of its folder, since its ``.git``
-stays here; a lab whose first turn cannot start here rests instead, with why (``serve``).
+them, and opens the session from its document, at the model and effort it names, on the setup of
+this computer's it names, else the one named for its program (``durin.computer.setups``; on a
+person's computer the harness they added, ``durin.harness.harnesses``), and a socket of its own, a
+bridge that carries each connection to our end's socket, which its lab's verbs, its Git and its
+client reach. Its program runs as the computer's person's own process in its folder, with its
+session's environment, within the sandbox its computer can give it (``durin.computer.sandbox``); its
+task's files are where the cache extracted them, named to its shell as ``TASK``, with its task's
+toolchains on its shell's PATH: the tree's own on a computer of the platform its task's image holds
+programs for, else those the task names files of for this computer's own, laid once in the cache
+(``_toolchains``, ``_equipped``); and its shell's ``python``, first on its PATH, is made here from
+this process's, durin's own interpreter, with its task's libraries as this computer lays them
+(``_laid``, ``_lab_python``). It runs the session's turns (``session_program.turns``), its callbacks
+frames, its texts as our end's open laid them and how they ended its one word of them, since our end
+reads what it left from what comes up: ``wake`` sends ``rested``, with why where its turn failed
+(``failed``), and waits for ``woken``, the turn in progress ends at once as our end sets its
+``cut``, and the clock runs on the seconds left that every frame down carries. Every
+``LIVE_SECONDS`` while it runs, ``TURN_SECONDS`` after each turn starts, before each rest and at its
+end, it sends what changed of the session's evidence, its folder's files and its lab's reflogs
+(``frames.up_files``), so that our end's readers read a turn as it goes. However it ends, by a
+failure of its own too, it says how (``ended``), a lab after it pushed its ``HEAD`` through its
+``origin`` to its own end in its island's repository (``_push_end``), which is what the run keeps of
+its folder, since its ``.git`` stays here; a lab whose first turn cannot start here rests instead,
+with why (``serve``).
 
 Of what ``open`` lists, it asks our end for the files it lacks (``lacks``): none it holds at its
 path, which stays as it is, but one our end keeps current that is not as listed (``_stale``), which
@@ -40,7 +36,7 @@ wrote as the session went that its lab is told to read, a board's whole reply or
 beside the line of a call's answer or the wake that may name it, before its client or its lab
 reads either; and a large file of a job's commit that the computer holds nowhere, which the job
 finds there once it has come (``durin.session.jobs``). No session's program is laid here: each runs
-the one this computer has (``adapter.found``).
+the one this computer has (``harnesses.start``).
 
 Run as a program, ``python -m durin.computer.host [RELAY] ROOT``, it is this computer's end of every
 session of every run its person has that wants a computer, which the relay at ``RELAY`` (the one the
@@ -58,12 +54,10 @@ website's document names the relay's second wire (``durin.rosadelmar.relay.DIAL`
 relay once (``durin.rosadelmar.relay.Computer``) and holds each run on that one connection, which
 brings the list as it changes in place of its asking for it; a run refused for now (503) is asked
 for again by itself, and one refused otherwise is tried again at the next list, as on the first.
-Every lab our end starts it starts the one way
-(``Session.one_launch``, an ``open`` of ``relay.LABS`` or later): it runs the harness its setup
-names, as its person added it there (``durin.harness.harnesses``), given its charter and brief as
-its first message (``session_program.one_launch``), and a computer whose harness does not start
-rests it with why (``_unready``); a lab an older end opens, of a run whose labs started another
-way, rests with why (``_spoken``), and that end's sessions it never wakes are served.
+A lab runs the harness its setup names, as its person added it there
+(``durin.harness.harnesses``), given its charter and brief as its first message
+(``session_program.first_message``), and a computer whose harness does not start rests it with why
+(``_unready``), as one an end older than ``relay.LABS`` opens rests (``_spoken``).
 Each run's sessions' folders are under ``ROOT/RUN``, and what it
 fetches in its cache (``--cache``, ``ROOT/.cache`` unless given, which every run of the computer
 shares). A lab's folder goes once it has ended (``_served``), its run's with the run, and what the
@@ -132,14 +126,13 @@ them.
 It keeps how each session stands under ``ROOT/RUN/.held`` (``HELD``), so that, started again after
 it stopped (its service stopped, the computer restarted), it goes on with every session it held.
 
-Run as ``durin host --carriage SOCKET [--setups FILE] --wall COMMAND ROOT``, it is the run's own
-machine's end of every session one process of our end opens there, that process's child
+Run as ``durin host --carriage SOCKET [--setups FILE] ROOT``, it is the run's own machine's end of
+every session one process of our end opens there, that process's child
 (``durin.computer.carriage.Ours``): its sessions come on the carriage at ``SOCKET``, not the relay,
 their folders under ``ROOT``, on the setups our end wrote at ``FILE`` (none unless given), which it
 says on the carriage as it connects, with which it can run now and that it holds its labs in a room
-of ours, the wall our end gives it (``COMMAND``). They name no folder, so that each program reaches
-the model our end's environment names (the run's key holder), and it ends once our end closes the
-carriage, or has gone.
+of ours, the one this host itself runs in. Each program reaches the model our end's environment
+names (the run's key holder), and it ends once our end closes the carriage, or has gone.
 """
 
 from __future__ import annotations
@@ -155,7 +148,6 @@ import os
 import platform
 import queue
 import re
-import shlex
 import shutil
 import signal
 import stat
@@ -205,20 +197,21 @@ from durin.rosadelmar.relay import (
     runs,
     timed,
 )
-from durin.session import isolation, jobs, lab_cli, mask, session_mcp, session_program, threads
+from durin.session import isolation, jobs, lab_cli, mask, session_program, threads
 from durin.session.clone import ENVIRONMENT
 from durin.session.doors import RoomDoors, origin
 from durin.session.frames import BEFORE_UP, Frames, decoded, encoded, lab_git, up_files
 from durin.session.session_program import (
     GRADER,
     SENT,
+    SYSTEM_PATH,
     Grader,
     Message,
     Network,
-    Provider,
     Session,
     below,
-    system_path,
+    harness_of,
+    program_of,
 )
 from durin.session.telemetry import TELEMETRY, SessionTelemetry
 
@@ -952,7 +945,7 @@ def _toolchains(
     """The toolchains of a lab's task on this computer, the folders its shell's PATH takes and the
     variables its environment takes, and each that it lacks with why. None where this computer's
     platform is the one its task's image holds programs for (``world``'s ``platform``,
-    ``IMAGE_PLATFORM`` where its open names none), whose tree holds them (``_unwalled``); else, in
+    ``IMAGE_PLATFORM`` where its open names none), whose tree holds them (``_equipped``); else, in
     its task's order, those its ``toolchains`` name a document of for this computer's platform,
     laid once in the ``cache`` (``Cache.toolchain``). Each it names none for, whose document is
     none, or whose files do not arrive whole or do not unpack, is left out with why, never its
@@ -980,18 +973,17 @@ def _toolchains(
     return (path, variables), left_out
 
 
-def _unwalled(
+def _equipped(
     lab: session_program.Lab | Grader,
     tree: Path | None,
     laid: tuple[Sequence[str], Mapping[str, str]] | None,
 ) -> session_program.Lab | Grader:
-    """A lab here, which runs as its person's own process, in no container of ours and so with no
-    ``/task``: its task's files where this computer extracted them, named to its shell as ``TASK``
-    and in each of its task's variables that named ``/task``; and its task's programs, on its
-    shell's PATH where its task puts them (``Lab.path``): the tree's own where this computer is of
-    the platform its task's image holds them for, ``laid`` None, else the folders of the toolchains
-    this computer ``laid`` for its own platform, whose variables its environment takes too
-    (``_toolchains``)."""
+    """A lab as it is equipped here, its person's own process, with no ``/task``: its task's files
+    where this computer extracted them, named to its shell as ``TASK`` and in each of its task's
+    variables that named ``/task``; and its task's programs, on its shell's PATH where its task puts
+    them (``Lab.path``): the tree's own where this computer is of the platform its task's image
+    holds them for, ``laid`` None, else the folders of the toolchains this computer ``laid`` for its
+    own platform, whose variables its environment takes too (``_toolchains``)."""
     if lab.task is None or tree is None:
         return replace(lab, path=(), libraries=None)
     inside = str(lab.task)
@@ -1071,9 +1063,7 @@ def _spoken(opened: Mapping[str, Any]) -> str | None:
     """Why this durin cannot serve an ``open`` in words its person acts on, or None: one whose
     run speaks a newer wire number than it does (``relay.WIRE``), or the lab of an end older than
     the oldest whose labs it serves (``relay.LABS``), an open that says none being of an end before
-    the number. Such a lab, a session its run wakes, was started another way than this durin starts
-    one, so what came up of it here would be refused there; an older end's session its run never
-    wakes, a single-shot one or a look, it serves as it does its own, its pin unread."""
+    the number. A grader, which its run never wakes, is served at any number up to its own."""
     spoken = opened.get("wire", 0)
     if spoken > WIRE:
         return (
@@ -1088,19 +1078,11 @@ def _spoken(opened: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _unwallable(opened: Mapping[str, Any], wall: Sequence[str] | None) -> str | None:
-    """Why this computer cannot serve an ``open`` of a lab our end sends walled (``Lab.walled``),
-    a lab of our own machines', or None: it was given no wall to run its turns in (``--wall``)."""
-    if opened["session"].get("kind") == "grader":
-        return (
-            None
-            if isolation.can_grade()
-            else "local grading needs a Mac, or Linux 6.7, or Linux 6.2 with bubblewrap"
-        )
-    lab = opened["session"]["lab"]
-    if wall is None and lab is not None and lab["walled"]:
-        return "its run holds it in a wall, and this computer was given none (--wall)."
-    return None
+def _ungraded(opened: Mapping[str, Any]) -> str | None:
+    """Why this computer cannot run the grader an ``open`` is of, or None, as for any lab's."""
+    if opened["session"].get("kind") != "grader" or isolation.can_grade():
+        return None
+    return "local grading needs a Mac, or Linux 6.7, or Linux 6.2 with bubblewrap"
 
 
 def _fence(
@@ -1110,10 +1092,7 @@ def _fence(
     task's public data and tools, its shared inputs, its task's installations and its session's
     socket. The run and the cache themselves are never grants, even through a link. Its harness and
     its commands have one scratch folder, so that a file one leaves in /tmp the other finds."""
-    lab = session.lab
-    if lab is None or lab.walled or session.harness is None:
-        return None
-    harness = harnesses.named(session.harness)
+    lab, harness = session.lab, harness_of(session)
     if harness is None:
         return None
     account = harnesses.account(harness, session.account)
@@ -1199,12 +1178,11 @@ async def _commands(
 
 
 def _seated(session: Session, row: setups.Setup | None) -> Session:
-    """``session`` on ``row``: on a person's computer, on the account it names
-    (``Setup.account``), else on the home its folder is, the one its program shares on a run's
-    machine; on none of either where there is no row."""
-    if row is not None and row.account is not None:
-        return replace(session, home=None, account=row.account)
-    return replace(session, home=None if row is None else row.folder, account=None)
+    """``session`` on ``row``: on the harness its setup names and the account it holds
+    (``Setup.account``), or with no row on its model's, on its person's own login."""
+    if row is None:
+        return replace(session, account=None)
+    return replace(session, harness=row.harness, account=row.account)
 
 
 class _Limits:
@@ -1327,7 +1305,7 @@ class _Limits:
 
 def missing_git() -> str | None:
     """How to provide Git on the path a board agent uses on a person's computer."""
-    if git.present(system_path(None)):
+    if git.present(SYSTEM_PATH):
         return None
     install = (
         "Run `xcode-select --install`"
@@ -1343,10 +1321,8 @@ def _unready(named: str | None, row: setups.Setup | None, session: Session) -> s
     was last started (``Setup.why``), and not now either."""
     if named is not None and row is None:
         return f"this computer offers no setup named {named} now."
-    if session.lab is not None and not session.lab.walled:
-        checkout = lab_git(session)
-        if checkout is not None and checkout.exists() and (why := missing_git()):
-            return why
+    if lab_git(session).exists() and (why := missing_git()):
+        return why
     if row is None or row.why is None:
         return None
     harness = harnesses.named(row.harness)
@@ -1402,7 +1378,7 @@ def _provision(
     laid, missing = (
         (None, []) if tree is None or equipment.task is None else _toolchains(world, store)
     )
-    equipment = _unwalled(equipment, tree, laid)
+    equipment = _equipped(equipment, tree, laid)
     libraries, why = _laid(equipment.libraries, store, world.get("platform", IMAGE_PLATFORM))
     if why is not None:
         missing.append(("task libraries", why))
@@ -1805,9 +1781,8 @@ async def _push_end(
     Its helper calls back into this loop through the session's bridge, so that it waits on the
     loop, holding none of its threads. It runs in ``room``, with the variables that say how an
     ``origin`` over HTTPS is ``reached`` from there."""
-    assert session.lab is not None
     git, configured = lab_git(session), lab_cli.config(session.directory)
-    if git is None or not git.exists():
+    if not git.exists():
         return
     ref = f"HEAD:{lab_cli.ENDS}{session.directory.name}"
     # From a folder its sandbox holds, which the one the host was started in may not be.
@@ -1815,7 +1790,7 @@ async def _push_end(
     command += ["push", "--quiet", "--no-verify", "origin", ref]
     pushing = await asyncio.create_subprocess_exec(
         *isolation.fenced(command, room),
-        env={**ENVIRONMENT, **(reached or {}), "PATH": f"{configured}:{system_path(session.lab)}"},
+        env={**ENVIRONMENT, **(reached or {}), "PATH": f"{configured}:{SYSTEM_PATH}"},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
@@ -1841,21 +1816,18 @@ async def serve(
     frames: Frames,
     root: Path,
     *,
-    provider: Provider | None = None,
     rows: Sequence[setups.Setup] = (),
     held: Path | None = None,
     cache: Path | None = None,
     told: Callable[[str, str | None], None] | None = None,
     holding: asyncio.Event | None = None,
-    wall: Sequence[str] | None = None,
     newer: asyncio.Event | None = None,
     limits: _Limits | None = None,
 ) -> None:
     """Run the one session our end opens on ``frames``, under ``root``, to its end: on the login
-    in the folder of the one of this computer's setups, ``rows``, it names (its document's
-    ``setup``), else of the one named for its program (``durin.computer.setups.chosen``), at the
-    model and effort its session names, none where it names none, which no setup overrides; with
-    none, in a home of its own, as a session on the run's machine runs. Given ``limits``, which the
+    of the one of this computer's setups, ``rows``, it names (its document's ``setup``), else of the
+    one named for its program (``durin.computer.setups.chosen``), at the model and effort its
+    session names, none where it names none, which no setup overrides. Given ``limits``, which the
     computer's sessions share, it opens on another row of its harness where that one cannot run a
     lab or its plan's limit holds it, and a turn that meets its plan's limit goes on at once on
     another that runs what it runs, where one can (``setups.failover``), each move kept there.
@@ -1866,13 +1838,12 @@ async def serve(
     With ``held``, the file that keeps how the session stands, a session this computer held when it
     started again goes on. One that had ended says so again. One that had not says ``hello``, and
     our end's session opens it again with what it holds of its files, from which what changed goes
-    up. Its turn in progress went with the computer's last process, so it goes on with
-    its thread: with what wakes it, if our end sent that or is making it, else with its
-    ``restart``, which tells it its computer stopped. A session that never rests, a single-shot
-    one, ends with why. One whose open was still being laid says so in its ``hello``, and our end
-    opens it again as it first did, so it is laid and starts here as though it had just opened: else
-    a computer that stopped while labs' opens were laid would keep nothing of them, and our end
-    would wait for them for good.
+    up. Its turn in progress went with the computer's last process, so it goes on with its thread:
+    with what wakes it, if our end sent that or is making it, else with its ``restart``, which tells
+    it its computer stopped. A session that never rests ends with why. One whose open was still
+    being laid says so in its ``hello``, and our end opens it again as it first did, so it is laid
+    and starts here as though it had just opened: else a computer that stopped while labs' opens
+    were laid would keep nothing of them, and our end would wait for them for good.
 
     A lab whose first turn cannot start here, for a reason of this computer's, does not end: what
     our end laid did not arrive whole, or its program is not signed in to its setup's folder
@@ -1899,7 +1870,7 @@ async def serve(
     Where its run speaks a newer wire than this durin (``_spoken``), ``newer`` is set, so that its
     host asks for a newer release now rather than at its next turn of ``update.SECONDS``."""
     say = told or (lambda state, why: None)
-    opened, given = None, (provider, rows, held, cache, say, holding, wall, newer, limits)
+    opened, given = None, (rows, held, cache, say, holding, newer, limits)
     while why := await _serve(frames, root, opened, *given):
         print(why, file=sys.stderr, flush=True)
         say("resting", why)
@@ -2022,13 +1993,11 @@ async def _serve(
     frames: Frames,
     root: Path,
     opened: Mapping[str, Any] | None,
-    provider: Provider | None,
     rows: Sequence[setups.Setup],
     held: Path | None,
     cache: Path | None,
     say: Callable[[str, str | None], None],
     holding: asyncio.Event | None,
-    wall: Sequence[str] | None,
     newer: asyncio.Event | None,
     limits: _Limits | None = None,
 ) -> str | None:
@@ -2063,10 +2032,10 @@ async def _serve(
     say("opening", None)
     # A lab's first turn here, which rests where it cannot start.
     first = fresh and opened["wakes"]
-    if (unserved := _spoken(opened) or _unwallable(opened, wall)) is not None:
+    if (unserved := _spoken(opened) or _ungraded(opened)) is not None:
         # A run whose end speaks what this durin does not read, which its person updates it
-        # for, an older end's lab, which it serves no more, or a walled lab where this computer has
-        # no wall: a lab, one this computer held too, rests.
+        # for, or an older end's lab, which it serves no more: a lab, one this computer held too,
+        # rests.
         if newer is not None and opened.get("wire", 0) > WIRE:
             newer.set()
         if opened["wakes"]:
@@ -2092,6 +2061,8 @@ async def _serve(
     # Held by the run, under its own root, for a grader too.
     store = Cache(root / CACHE if cache is None else cache, hold=root / HELD_CACHE)
     document = opened["session"]
+    clock = _Clock(opened["remaining"]) if "remaining" in opened else None
+    session = None
     try:
         grader = Grader.of(document, root) if document.get("kind") == "grader" else None
         if grader is not None:
@@ -2101,6 +2072,8 @@ async def _serve(
             if root.is_symlink():
                 raise ValueError("the grader folder is a link")
             root.chmod(0o700)
+        else:
+            session = Session.of(document, root, clock=clock)
         tree = await asyncio.to_thread(_needs, opened, store)
         if fresh:
             # The folders its lab is granted are laid around what this computer holds: its
@@ -2128,7 +2101,7 @@ async def _serve(
     if grader is not None:
         say("resting", None)
         return await _grade(grader, frames, store, held, early, fresh)
-    clock = _Clock(opened["remaining"]) if "remaining" in opened else None
+    assert session is not None
     # The cut our end says, which ends the turn in progress at once: our end looks at its run's.
     cut = asyncio.Event()
     # Each ``woken`` our end sends, and a stop's, whose message is None.
@@ -2138,49 +2111,33 @@ async def _serve(
         if opened["socket"] is None
         else await _Bridge(frames, lambda entries: lay(entries, root, store)).open()
     )
-    session = Session.of(opened["session"], root, clock=clock, provider=provider)
-    program = session_program.program_of(session)
-    named = opened["session"].get("setup")
+    named = document.get("setup")
     # The rows as its computer offers them now, where it shares its limits.
     rows = rows if limits is None or not limits.rows else limits.rows
-    row = setups.chosen(rows, named, program, None if limits is None else limits.limited())
-    if session.one_launch and row is not None:
-        # Started the one way, it runs the harness its setup names, as a lab of it starts here.
-        session = replace(session, harness=row.program.command)
-        program = session_program.program_of(session)
-    session = _seated(session, row)
-    if session.lab is not None:
-        lab = session.lab
-        if opened.get("sandbox_required") and not lab.sandbox_required:
-            lab = replace(lab, sandbox_required=True)
-        if bridge is not None:
-            lab = replace(
-                lab,
-                socket=None if lab.socket is None else bridge.path,
-                grader=(sys.executable, "-I", session_mcp.__file__, "--bridge", str(bridge.path))
-                if lab.grader
-                else (),
-            )
-        if not lab.walled:
-            # Landlock grants a directory that exists when the turn starts. Replies to an
-            # agent's first board command can arrive later, while that same turn is running.
-            (root / "written").mkdir(exist_ok=True)
-            lab = await asyncio.to_thread(
-                _provision, lab, session.directory, tree, opened.get("world") or {}, store
-            )
-        session = replace(session, lab=lab)
+    limited = None if limits is None else limits.limited()
+    row = setups.chosen(rows, named, program_of(session), limited)
+    lab = session.lab
+    if opened.get("sandbox_required"):
+        lab = replace(lab, sandbox_required=True)
+    if bridge is not None and lab.socket is not None:
+        lab = replace(lab, socket=bridge.path)
+    # Landlock grants a directory that exists when the turn starts. Replies to an agent's first
+    # board command can arrive later, while that same turn is running.
+    (root / "written").mkdir(exist_ok=True)
+    lab = await asyncio.to_thread(
+        _provision, lab, session.directory, tree, opened.get("world") or {}, store
+    )
+    session = _seated(replace(session, lab=lab), row)
     # What its rooms reach: what its network names, and its clone's origin as its run laid it, kept
     # from before its first turn, since its agent writes the clone from then on.
-    doors, clone = RoomDoors(Network(())), lab_git(session)
-    if clone is not None and not session.lab.walled:
-        have = {} if kept is None else dict(kept)
-        if fresh or "origin" not in have:
-            laid = await asyncio.to_thread(origin, clone)
-            if held is not None:
-                held.write_text(json.dumps({**have, "origin": laid}))
-        else:
-            laid = have["origin"]
-        doors = RoomDoors(session.lab.network, None if laid is None else tuple(laid))
+    clone, have = lab_git(session), {} if fresh else kept
+    if "origin" in have:
+        laid = have["origin"]
+    else:
+        laid = await asyncio.to_thread(origin, clone)
+        if held is not None:
+            held.write_text(json.dumps({**have, "origin": laid}))
+    doors = RoomDoors(lab.network, None if laid is None else tuple(laid))
     if first and (unready := await isolation.run_unpooled(_unready, named, row, session)):
         if bridge is not None:
             bridge.close()
@@ -2198,10 +2155,10 @@ async def _serve(
     def _checked_fence(*, agent: bool = False) -> isolation.Fence | None:
         current = _seated(session, row)
         active = _fence(current, root, store, agent=agent)
-        if session.lab is not None and not session.lab.walled and session.lab.sandbox_required:
-            harness = None if current.harness is None else harnesses.named(current.harness)
+        if lab.sandbox_required:
+            harness = harness_of(current)
             why = (
-                f"no harness {current.harness} is added here"
+                f"no harness {program_of(current).command} is added here"
                 if harness is None
                 else sandbox.unsandboxed(harness)
                 or (sandbox.said(harness) if active is None else None)
@@ -2219,7 +2176,7 @@ async def _serve(
 
     def tools(now: Session, environment: dict[str, str]):
         bound = room()
-        harness = harnesses.named(now.harness) if bound is not None else None
+        harness = None if bound is None else harness_of(now)
         if not harness or not harness.facts or not harness.facts.room:
             return contextlib.nullcontext()
         for path in sandbox.filled(bound):
@@ -2252,17 +2209,11 @@ async def _serve(
         row = other
         return _seated(now, other)
 
-    runs = (
-        None
-        if session.lab is None or session.lab.walled
-        else jobs.Runs(session, root, frames.send, sender.mask, store, room, doors)
-    )
-    if runs is not None and not fresh:
+    runs = jobs.Runs(session, root, frames.send, sender.mask, store, room, doors)
+    if not fresh:
         await runs.resume()
 
     def changed(final: bool) -> list[dict[str, Any]]:
-        # Its thread in its setup's folder goes up as its turn runs, from its links in its own home.
-        session_program.hold_thread(session, program)
         if telemetry is not None:
             telemetry.update(final)
         return sender.changes(final)
@@ -2338,7 +2289,7 @@ async def _serve(
             (cut.set if frame["set"] else cut.clear)()
         elif kind == "answer" and bridge is not None:
             await bridge.answer(frame)
-        elif kind == jobs.KIND and runs is not None:
+        elif kind == jobs.KIND:
             await runs.handle(frame)
         elif kind == "stop":
             stopped = True
@@ -2368,9 +2319,8 @@ async def _serve(
         up."""
         over.set()
         await living
-        if runs is not None:
-            await runs.close()
-        if session.lab is not None and session.lab.socket is not None and not stopped:
+        await runs.close()
+        if lab.socket is not None and not stopped:
             try:
                 push_room = room()
             except harnesses.Refused:
@@ -2394,7 +2344,7 @@ async def _serve(
         again: Message | None = None
         if not fresh:
             # A first turn gone before its program named its thread is asked again from its start.
-            thread = program.thread_of(session.directory) or session.thread
+            thread = adapter.thread_of(session.directory) or session.thread
             session = replace(session, thread=thread)
             if not opened["wakes"]:
                 error = "the computer started again during its one turn"
@@ -2414,7 +2364,6 @@ async def _serve(
                 cut=cut.wait,
                 wake=wake if opened["wakes"] else None,
                 again=again,
-                wall=wall,
                 fence=fence,
                 tools=tools,
                 failover=failover if opened["wakes"] else None,
@@ -2430,8 +2379,7 @@ async def _serve(
             limits.seat(row.name, -1)
         receiver.cancel()
         living.cancel()
-        if runs is not None:
-            runs.abandon()
+        runs.abandon()
         if bridge is not None:
             bridge.close()
 
@@ -2730,7 +2678,7 @@ class _Control:
                 work,
                 directory,
                 room,
-                {"PATH": system_path(None), "GIT_CONFIG_GLOBAL": os.devnull},
+                {"PATH": SYSTEM_PATH, "GIT_CONFIG_GLOBAL": os.devnull},
                 login,
             )
 
@@ -2936,7 +2884,6 @@ async def _served(
                 cache=arguments.cache or arguments.root / CACHE,
                 told=None if told is None else told(frames.name),
                 holding=holding,
-                wall=arguments.wall,
                 newer=newer,
                 limits=getattr(arguments, "limits", None),
             )
@@ -3708,12 +3655,6 @@ def main(argv: list[str] | None = None) -> None:
         "--cache",
         type=Path,
         help="where it keeps what it fetches, by digest: ROOT/.cache unless given",
-    )
-    parser.add_argument(
-        "--wall",
-        type=shlex.split,
-        help="the command a walled lab's turn runs in, as WALL SESSION -- COMMAND..., one string "
-        "split as a shell splits it (session_program.walled); a lab sent walled rests without it",
     )
     arguments = parser.parse_args(argv)
     if arguments.carriage is not None:

@@ -10,8 +10,8 @@ of its private data or of the seeds.
 
 On Linux the process the host started stays behind as a keeper, outside the fence, and the work
 goes on in its child: when the child ends, or the host lets go, the keeper ends everything that is
-left. A Mac forks no process that has run a system framework, so there each worker is a fresh
-process that prepares again, and the host ends each process group.
+left, and then ends as its child did. A Mac forks no process that has run a system framework, so
+there each worker is a fresh process that prepares again, and the host ends each process group.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from verifier.confine import (
     NULL,
     confine,
     describe,
+    exit_reason,
     harden,
     restrict,
     subreaper,
@@ -200,16 +201,28 @@ def _take_environment(site_dirs: Sequence[str]) -> None:
 
 def _keep(tie: int) -> None:
     """Go on in a child. This process stays, and once the child ends, or the host closes its end
-    of `tie`, as it does when it is killed, ends all that is left."""
+    of `tie`, as it does when it is killed, ends all that is left. It then ends as a child that
+    ended by itself did, so that the host learns how."""
     subreaper()
     child = os.fork()
     if child == 0:
         return
-    _ready(os.pidfd_open(child), tie)
+    ended = os.pidfd_open(child)
+    by_itself = ended in _ready(ended, tie)
     os.kill(child, signal.SIGKILL)
-    os.waitpid(child, 0)
+    _, status = os.waitpid(child, 0)
     sweep_local()
-    os._exit(0)
+    _end_as(os.waitstatus_to_exitcode(status) if by_itself else 0)
+
+
+def _end_as(code: int) -> None:
+    """End this process by `code`, an exit status or, negative, the signal that kills it."""
+    if code < 0:
+        with contextlib.suppress(OSError):  # SIGKILL has no handler to take away.
+            signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+        code = 128 - code  # The first process of a PID namespace outlives its own signals.
+    os._exit(code)
 
 
 def _ready(*descriptors: int) -> set[int]:
@@ -254,10 +267,7 @@ class Child:
                 self._status = self._process.wait()
             else:
                 self._status = os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
-        status = self._status
-        if status == 0:
-            return None
-        return f"was killed by signal {-status}" if status < 0 else f"exited with status {status}"
+        return exit_reason(self._status)
 
     def kill(self) -> None:
         if self._status is None:  # after which its number may be another process's
@@ -623,12 +633,13 @@ class Player:
 
 class Session:
     """One process of the program, reached by a socket that is its alone, so that nothing it sends
-    can be read as another's. The `program` it is one of says, on the socket they share, how it
-    ended."""
+    can be read as another's. The `program` it is one of, its loader, says on the socket they
+    share that it started, and how it ended. A loader that itself ends before it says the first is
+    the task's failure, and after it the program's, whose process may have killed it."""
 
     def __init__(self, program: int, wire: socket.socket | None = None) -> None:
         self.program, self.failed, self.asked = program, None, 0
-        self._turn = threading.Lock()
+        self._turn, self._started = threading.Lock(), wire is not None
         if wire is not None:
             self.wire = wire
             return
@@ -640,6 +651,7 @@ class Session:
                         socket.send_fds(shared, [b"+"], [theirs.fileno()])
                 # A Mac closes a passed socket whose sender closes it before `recv_fds` takes it.
                 self._ended()
+                self._started = True
             self._answer()
         except BaseException:
             self.wire.close()
@@ -683,6 +695,8 @@ class Session:
         try:
             said = recv_frame(self.program)
         except EOFError:
+            if self._started:
+                self._fail("the program's process ended")
             raise Failed(TASK, "the process that loads the program ended") from None
         if "failure" in said:
             raise Failed(**said["failure"])

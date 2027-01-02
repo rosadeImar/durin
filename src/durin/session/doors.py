@@ -11,9 +11,8 @@ computer makes no room to hold, as a Mac, at one port of the computer's, the one
 commands' sandbox leaves them. ``served`` is the other way: a program that serves in a held room,
 as a harness's command server, reached at an address of the computer's.
 
-``Doors`` are the outer ends of a container's doors, for a wall (``session_program.walled``) that
-runs a walled agent's turn in one: its container's first process (``durin.session.door``) is their
-inner end.
+``Doors`` are the outer ends of a container's doors, for a program that runs an agent in one of its
+own: the container's first process (``durin.session.door``) is their inner end.
 """
 
 from __future__ import annotations
@@ -43,7 +42,7 @@ LOOPBACK = "127.0.0.1"
 PORT = 4128
 # The longest a door may take to stand in its room.
 SECONDS = 30
-# Where a container finds the folder of its doors (``Doors.folder``), which its wall binds there.
+# Where a container finds the folder of its doors (``Doors.folder``), which its caller binds there.
 INSIDE = Path("/run/doors")
 _HOSTS = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n"
 
@@ -99,7 +98,7 @@ class RoomDoors:
 
 
 class Doors:
-    """The outer ends of a walled turn's doors, which its wall holds while it runs, each a Unix
+    """The outer ends of a container's doors, which what runs it holds while it runs, each a Unix
     socket of a ``folder`` of their own, bound into the container at ``INSIDE``, and each the other
     end of an address of the container's loopback (``listening``: the address and the socket's
     name). The model's door is at the address of a ``model`` at this machine's loopback, to which it

@@ -29,7 +29,7 @@ from support import scripted_messages_server as messages
 from durin import cli
 from durin.computer import resources, setups
 from durin.harness import acp, acp_client, adapter, claude_code, harnesses, logins
-from durin.session import isolation, session_program
+from durin.session import isolation, rmd, session_program
 
 AGENTS = [
     {"id": "claude-acp", "name": "Claude Agent", "version": "1", "distribution": {}},
@@ -306,11 +306,10 @@ MODES = {
 }
 
 
-def test_a_labs_mode_is_set_where_its_agent_offers_it_and_a_single_shots_always():
+def test_a_labs_mode_is_set_where_its_agent_offers_it():
     """A lab's mode, the one whose approvals are off, is set where its agent offers it, among its
     options or in its older list of modes, and otherwise left as its agent's own, every permission
-    it asks being granted all the same. A single-shot session's asking mode, without which a tool
-    might run unasked, is always set, and one its agent offers no choice of fails its turn."""
+    it asks being granted all the same."""
     for opened, method, given in (
         ({"configOptions": [MODES]}, "session/set_config_option", {"configId": "mode"}),
         (
@@ -327,8 +326,6 @@ def test_a_labs_mode_is_set_where_its_agent_offers_it_and_a_single_shots_always(
         acp_client.settle(spoken, "s", opened, {"mode": "yolo"})
         assert spoken.calls == []
     acp_client.settle(_Spoken(), "s", {}, {"mode": "yolo"})
-    with pytest.raises(acp_client._Refused, match="offers no choice of mode"):
-        acp_client.settle(_Spoken(), "s", {}, {"mode": "ask"}, asking=True)
 
 
 def test_an_older_list_cannot_confirm_a_model_it_does_not_offer():
@@ -393,8 +390,8 @@ def test_a_failed_turn_keeps_codexs_reason_and_retries_only_a_temporary_failure(
         thread = events[0]["id"]
         assert events[-1]["status"] is None
         (tmp_path / "events.jsonl").write_text(json.dumps(events[-1]) + "\n")
-        assert acp.failure(tmp_path) == reason
-        assert acp.refusal(tmp_path) == (reason if retry else None)
+        assert adapter.failure(tmp_path) == reason
+        assert adapter.refusal(tmp_path) == (reason if retry else None)
 
 
 @pytest.mark.parametrize("reason", ["rate limit exceeded: try again later", "Quota of 500 reached"])
@@ -403,8 +400,8 @@ def test_a_quota_error_is_never_a_momentary_refusal_by_its_words(turn, tmp_path,
     error = {"code": -32003, "message": reason}
     events, _ = turn("one", failing=failed, updates=[failed], error=error)
     (tmp_path / "events.jsonl").write_text(json.dumps(events[-1]) + "\n")
-    assert acp.failure(tmp_path) == reason
-    assert acp.refusal(tmp_path) is None
+    assert adapter.failure(tmp_path) == reason
+    assert adapter.refusal(tmp_path) is None
 
 
 @pytest.mark.parametrize(
@@ -457,7 +454,7 @@ def turn(scripted, tmp_path, monkeypatch):
                 [
                     sys.executable,
                     "-I",
-                    str(acp.CLIENT),
+                    acp_client.__file__,
                     "--record",
                     str(record),
                     "--word",
@@ -572,21 +569,6 @@ def test_a_change_during_a_turn_is_recorded_and_the_next_turn_restores_the_model
     assert [each["model"] for each in decoded if each["kind"] == "usage"] == [
         "mine:one",
         "mine:another",
-    ]
-
-
-def test_evidence_keeps_a_models_effort_even_if_the_agent_stops_reporting_it(tmp_path):
-    record = tmp_path / acp.THREAD / "session.jsonl"
-    record.parent.mkdir(parents=True)
-    record.write_text(
-        "".join(
-            json.dumps({"from": "durin", "model": "mine:one", "effort": effort}) + "\n"
-            for effort in ("high", None)
-        )
-    )
-    assert acp.read_evidence(tmp_path)["observed_primary_model_settings"] == [
-        {"model": "mine:one", "reasoning_effort": None},
-        {"model": "mine:one", "reasoning_effort": "high"},
     ]
 
 
@@ -767,18 +749,21 @@ def test_a_lab_waits_for_a_command_no_longer_than_its_harness_does():
     claude_env = harnesses.facts("claude").env
     assert {k: claude_env[k] for k in expected} == expected
     assert "BASH_MAX_TIMEOUT_MS" in claude_code.SHELL
-    assert claude_code.start(None, None, Path())[1] == expected
-    assert claude_code.ACP.environment(None, None, True, Path()) == expected
-    session = session_program.Session(
-        Path("/tmp"),
-        "claude-haiku-5-5",
-        "low",
-        "Go.",
-        instructions="i",
-        provider=session_program.Provider("https://example.invalid", "k"),
-    )
-    provided = claude_code.provided(Path("/tmp"), session)
-    assert {k: provided[k] for k in expected} == expected
+
+
+@pytest.mark.parametrize("word", [held.word for held in harnesses.known()])
+def test_a_sessions_folder_says_the_harness_it_ran(tmp_path, monkeypatch, word):
+    """Whoever reads a session reads its harness from the command it kept: the word its client was
+    told, or the program it started, under its own name or as Node runs the package it is laid
+    in."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    held = harnesses.facts(word)
+    packaged = ("/bin/node", f"/laid/node_modules/{held.command}/dist/index.js")
+    for start in ((f"/bin/{held.command}",), packaged):
+        harness = harnesses.Harness(word, next(iter(held.names), word), "1", None, start, "")
+        command, _, _ = harnesses.start(harness, None, None, tmp_path)
+        (tmp_path / "command.json").write_text(json.dumps(command))
+        assert adapter.at(tmp_path) is harness.program
 
 
 def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_path, monkeypatch):
@@ -805,7 +790,7 @@ def test_what_we_hold_of_a_harness_keeps_its_persons_accounts_out_of_a_lab(tmp_p
     assert f"Edit(/{tmp_path}/.claude/.credentials.json)" in deny
     for tool in ("Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "NotebookEdit"):
         for protected in (
-            tmp_path / "a" / acp.HOME,
+            tmp_path / "a" / adapter.HOME,
             tmp_path / "a/tmp/home",
             logins.folder("claude"),
             harnesses.FOLDERS.expanduser(),
@@ -868,47 +853,6 @@ def test_a_codex_signed_out_with_no_login_file_says_its_agents_read_one(tmp_path
     assert harnesses.check(codex) == out
 
 
-THREAD = "019af0aa-0000-7000-8000-000000000001"
-
-
-@pytest.mark.parametrize(
-    ("word", "package", "model", "theirs", "thread"),
-    [
-        (
-            "codex",
-            "@agentclientprotocol/codex-acp",
-            "gpt-6-luna",
-            ".codex",
-            f"sessions/2026/12/03/rollout-2026-12-03T10-00-00-{THREAD}.jsonl",
-        ),
-        (
-            "claude",
-            "@agentclientprotocol/claude-agent-acp",
-            "claude-haiku-5-5",
-            ".claude",
-            f"projects/-home-person-durin-runs-r-lab/{THREAD}.jsonl",
-        ),
-    ],
-    ids=["codex", "claude"],
-)
-def test_a_lab_begun_in_its_persons_folder_goes_on_with_its_thread(
-    tmp_path, monkeypatch, word, package, model, theirs, thread
-):
-    """A lab whose thread its harness began in its person's folder, before its session had one of
-    its own, goes on with it from its own: its harness finds it there, and it is still theirs."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / theirs / thread).parent.mkdir(parents=True)
-    (tmp_path / theirs / thread).write_text("{}\n")
-    directory = tmp_path / "session"
-    directory.mkdir()
-    (directory / "events.jsonl").write_text(json.dumps({"type": "thread", "id": THREAD}) + "\n")
-    harness = harnesses.Harness(word, package, "1", f"{word}-acp", ("/x",), "/bin")
-    for _ in range(2):
-        _, environment, _ = harnesses.start(harness, model, None, directory)
-    own = Path(environment[harnesses.facts(word).own["variable"]])
-    assert (own / thread).samefile(tmp_path / theirs / thread)
-
-
 def test_a_labs_home_shows_its_persons_but_their_shells_files(tmp_path, monkeypatch):
     """A harness finds its login where its person signed in; a login shell still has the lab's PATH,
     and Git none of their settings."""
@@ -957,37 +901,6 @@ def test_a_labs_home_shows_only_what_its_fence_reaches_and_its_logins_copy(tmp_p
     assert (unfenced / ".config/opencode").readlink() == theirs / ".config/opencode"
 
 
-def test_antigravity_on_a_runs_machine_calls_google_in_its_own_folder(tmp_path, monkeypatch):
-    model = "antigravity:chosen"
-    program = adapter.of(model)
-    assert program.provider == "google"
-    url = "http://127.0.0.1:9999"
-    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", url)
-    monkeypatch.setattr(adapter, "found", lambda program: f"/bin/{program.command}")
-    lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
-    session = session_program.Session(tmp_path, model, "high", "Go.", lab=lab)
-    command, environment = session_program.one_launch(session, program)
-    folder = tmp_path / program.home
-    assert command[command.index("--") + 1 :] == [
-        "/bin/antigravity",
-        "acp",
-        "--gemini-dir",
-        str(folder),
-        "--disable-telemetry",
-        "--include-default-customizations=false",
-        "--sandbox=false",
-    ]
-    assert environment["HOME"] == str(tmp_path / "tmp/home")
-    assert environment["GOOGLE_GEMINI_BASE_URL"] == program.model(session) == url
-    assert environment["GEMINI_API_KEY"] == "placeholder"
-    assert environment["AGY_CLI_DISABLE_AUTO_UPDATE"] == "1"
-    assert json.loads((folder / "antigravity-cli/settings.json").read_text()) == {
-        "modelProvider": "gemini"
-    }
-    hooks = json.loads((folder / "config/hooks.json").read_text())
-    assert hooks["offline"]["PreToolUse"][0]["matcher"] == "search_web"
-
-
 @pytest.mark.parametrize(
     ("platform", "variables", "kept"),
     [
@@ -1002,12 +915,10 @@ def test_antigravity_keeps_its_token_in_a_file_on_linux_with_no_display(
     tmp_path, monkeypatch, platform, variables, kept
 ):
     """There is no desktop keyring for it to ask there, so that it neither signed in nor started: an
-    agent's start, a sign-in and a run's machine each tell it so, unless its person says otherwise.
-    A Mac's Keychain and a Linux desktop's keyring stay as they were, as does every other
-    harness."""
+    agent's start and a sign-in each tell it so, unless its person says otherwise. A Mac's Keychain
+    and a Linux desktop's keyring stay as they were, as does every other harness."""
     name = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:9999")
     for each in ("DISPLAY", "WAYLAND_DISPLAY", name):
         monkeypatch.delenv(each, raising=False)
     for each, value in variables.items():
@@ -1019,12 +930,10 @@ def test_antigravity_keeps_its_token_in_a_file_on_linux_with_no_display(
         "antigravity", "Antigravity ACP Server", "1.6.4", None, ("/bin/agy", "acp"), "/bin"
     )
     _, agents, _ = harnesses.start(google, None, None, tmp_path / "a")
-    (tmp_path / "own").mkdir()
-    runs = acp.ANTIGRAVITY.provided(tmp_path / "own", SimpleNamespace(provider=None, lab=None))
-    given = (agents, harnesses._signing(google, None), runs)
-    assert [each.get(name) for each in given] == [kept] * 3
+    given = (agents, harnesses._signing(google, None))
+    assert [each.get(name) for each in given] == [kept] * 2
     # A `work` job, which is no program of Google's, is not given it.
-    assert name in google.program.shell
+    assert rmd._among(name, google.program.shell)
     other = harnesses.Harness("codex", "codex-acp", "1", None, ("/bin/codex",), "/bin")
     assert name not in harnesses.start(other, None, None, tmp_path / "b")[1]
 
@@ -1204,9 +1113,9 @@ def test_the_harness_whose_chat_runs_setup_is_told_by_its_shells_variable():
 
 
 def _added(scripted, tmp_path, monkeypatch, model, fence=None, during=lambda: None):
-    """A lab of two turns on a harness its person added by its word, one no release of ours
-    knows, its turns within ``fence`` where one is given, and ``during`` called in each: its record,
-    what its model was asked, and its session's folder."""
+    """A lab of two turns on a harness its person added by its word, one no release of ours knows,
+    its turns within ``fence`` where one is given, and ``during`` called in each: how it ended, what
+    its model was asked, and its session's folder."""
     monkeypatch.setenv("HOME", str(tmp_path / "person"))
     (tmp_path / "person").mkdir(exist_ok=True)
     mine, _ = harnesses.add("mine", (scripted_harness.COMMAND,), yes=True, fence=_bare)
@@ -1221,9 +1130,7 @@ def _added(scripted, tmp_path, monkeypatch, model, fence=None, during=lambda: No
         held[scripted_harness.VARIABLE] = str(tmp_path / "agent")
         added = dataclasses.replace(mine, env=held)
         monkeypatch.setattr(harnesses, "added", lambda: (added,))
-        lab = session_program.Lab(
-            session_program.Network.of("off"), (), {}, 100, 2**30, walled=False
-        )
+        lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
         session = session_program.Session(
             directory=directory,
             model=model,
@@ -1231,7 +1138,6 @@ def _added(scripted, tmp_path, monkeypatch, model, fence=None, during=lambda: No
             prompt="Improve the program.",
             lab=lab,
             harness=mine.program.command,
-            one_launch=True,
         )
         wakes = iter([session_program.Message("wake", (("words", "Go on."),)), None])
 
@@ -1245,7 +1151,7 @@ def _added(scripted, tmp_path, monkeypatch, model, fence=None, during=lambda: No
                 session, wake=wake, fence=None if fence is None else lambda: fence
             )
         )
-        return session_program.record(session, ended), server.requests, directory
+        return ended, server.requests, directory
 
 
 @pytest.mark.parametrize("model", ["mine:one", "mine:"], ids=["a model", "its own default"])
@@ -1255,13 +1161,12 @@ def test_a_lab_on_an_added_harness_runs_and_goes_on_with_its_thread(
     """A lab on a person's computer runs the harness they added by its word: at the model its run
     names, or its own default, its wake goes on with its thread, and every reader reads its record
     by the word its command says."""
-    record, requests, directory = _added(scripted, tmp_path, monkeypatch, model)
-    assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
-    assert record.text.count("Rested.") == 2
+    ended, requests, directory = _added(scripted, tmp_path, monkeypatch, model)
+    assert ended == session_program.Ended("exit", 0, None)
     assert len(requests) == 2
     program = adapter.at(directory)
-    assert program is adapter.harness("mine") and program.thread_of(directory)
-    assert len(program.rollouts(directory)) == 1
+    assert program is adapter.harness("mine") and adapter.thread_of(directory)
+    assert len(adapter.rollouts(directory)) == 1
 
 
 def test_a_labs_turns_run_within_its_fence_in_a_home_of_only_what_it_reaches(
@@ -1276,8 +1181,8 @@ def test_a_labs_turns_run_within_its_fence_in_a_home_of_only_what_it_reaches(
     fence = isolation.Fence(
         home=person, readable=(Path(sys.executable).parent,), writable=(person / "login",)
     )
-    record, requests, directory = _added(scripted, tmp_path, monkeypatch, "mine:one", fence)
-    assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
+    ended, requests, directory = _added(scripted, tmp_path, monkeypatch, "mine:one", fence)
+    assert ended == session_program.Ended("exit", 0, None)
     assert len(requests) == 2
     assert len(list(sandbox.iterdir())) == 2
     home = directory / "tmp" / "home"
@@ -1320,9 +1225,7 @@ def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_
         held = {"SCRIPTED_URL": server.base_url, "SCRIPTED_API_KEY": "placeholder"}
         held[scripted_harness.VARIABLE] = str(tmp_path / "agent")
         monkeypatch.setattr(harnesses, "added", lambda: (dataclasses.replace(mine, env=held),))
-        lab = session_program.Lab(
-            session_program.Network.of("off"), (), {}, 100, 2**30, walled=False
-        )
+        lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
         session = session_program.Session(
             directory=directory,
             model="mine:one",
@@ -1330,7 +1233,6 @@ def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_
             prompt="Improve the program.",
             lab=lab,
             harness=mine.program.command,
-            one_launch=True,
         )
         switch = session_program.Message("wake", (("words", "Go on."),), ("mine:one", "high"))
         other = session_program.Message("wake", (("words", "Go on."),), ("gpt-6-luna", None))
@@ -1342,17 +1244,13 @@ def test_a_lab_switched_to_another_effort_goes_on_with_its_thread(scripted, tmp_
             return next(wakes)
 
         session_program.write_texts(session)
-        record = session_program.record(
-            session, asyncio.run(session_program.turns(session, wake=wake))
-        )
-    assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
+        ended = asyncio.run(session_program.turns(session, wake=wake))
+    assert ended == session_program.Ended("exit", 0, None)
     assert len(server.requests) == 2
-    program = adapter.at(directory)
-    assert len(program.rollouts(directory)) == 1
-    assert record.evidence["observed_primary_model_settings"] == [
-        {"model": "mine:one", "reasoning_effort": "high"},
-        {"model": "mine:one", "reasoning_effort": "low"},
-    ]
+    (record,) = adapter.rollouts(directory)
+    rows = map(json.loads, record.read_text().splitlines())
+    ran = [(row["model"], row["effort"]) for row in rows if "model" in row]
+    assert ran == [("mine:one", "low"), ("mine:one", "high")]
     sent = [
         json.loads(line) for line in (directory / session_program.SENT).read_text().splitlines()
     ]
@@ -1389,8 +1287,8 @@ def test_claude_meta_deny_includes_account_folder_and_resolved_symlink_variants(
     for tool in ("Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "NotebookEdit"):
         assert f"{tool}(/{account_dir}/**)" in deny
         assert f"{tool}(/{account_dir.resolve()}/**)" in deny
-        assert f"{tool}(/{link_base / 'session' / acp.HOME}/**)" in deny
-        assert f"{tool}(/{(link_base / 'session' / acp.HOME).resolve()}/**)" in deny
+        assert f"{tool}(/{link_base / 'session' / adapter.HOME}/**)" in deny
+        assert f"{tool}(/{(link_base / 'session' / adapter.HOME).resolve()}/**)" in deny
         assert f"{tool}(//proc/**)" in deny
 
 
@@ -1466,16 +1364,15 @@ def test_acp_client_fence_enforces_paths_and_symlinks_on_request_permission(
             [
                 sys.executable,
                 "-I",
-                str(acp.CLIENT),
+                acp_client.__file__,
                 "--record",
                 str(record),
-                "--cwd",
-                str(work),
                 "--fence",
                 json.dumps(policy),
                 "--",
                 str(scripted),
             ],
+            cwd=work,
             input="Go.",
             text=True,
             capture_output=True,
@@ -1594,15 +1491,12 @@ def test_a_harness_starts_though_the_temporary_folder_of_this_process_has_gone(
         assert Path(one).parent == Path("/var/tmp")
 
 
-def test_what_a_read_or_a_search_asked_for_is_nothing_its_agent_typed():
-    """A reader looks for the verbs an agent used in what it typed."""
+def test_what_a_read_or_a_search_asked_for_is_no_command_its_agent_typed():
+    """A reader looks for the verbs an agent used in the commands it typed."""
     words = '{"pattern": "post --refs"}'
-    typed = {
-        kind: acp.typed_text({"name": kind, "arguments": words}) for kind in ("read", "search")
-    }
-    assert typed == {"read": "", "search": ""}
-    assert acp.typed_text({"name": "execute", "arguments": "post hello"}) == "post hello"
-    assert acp.typed_text({"name": "edit", "arguments": words}) == words
+    for kind in ("read", "search", "edit"):
+        assert acp.typed_commands({"name": kind, "arguments": words}) == []
+    assert acp.typed_commands({"name": "execute", "arguments": "post hello"}) == ["post hello"]
 
 
 def test_the_record_holds_a_tools_answer_once_and_reads_as_the_whole_message_does(tmp_path):

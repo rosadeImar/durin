@@ -202,7 +202,6 @@ def test_a_listing_reads_the_verbs_known_without_one_as_they_were_read(command, 
     """A reader of an old session and of one that kept its listing says the same of one command."""
     read = lab_cli.operations(command, output, False)
     assert lab_cli.operations(command, output, False, tools=LISTING) == read
-    assert lab_cli.posted(command, LISTING) == lab_cli.posted(command)
 
 
 def _acp(command: str, output: str) -> list[dict]:
@@ -238,8 +237,8 @@ def _codex(command: str, output: str) -> list[dict]:
     ("place", "record"),
     [
         ("acp/session.jsonl", _acp),
-        ("projects/lab/session.jsonl", _claude),
-        ("sessions/2026/rollout-one.jsonl", _codex),
+        ("own/projects/lab/session.jsonl", _claude),
+        ("own/sessions/2026/rollout-one.jsonl", _codex),
     ],
     ids=["acp", "claude", "codex"],
 )
@@ -250,7 +249,7 @@ def test_each_harnesss_transcript_is_read_by_its_sessions_listing(directory, pla
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
     def read() -> list[tuple]:
-        found = session_program.rollouts(directory)
+        found = session_program.priced(directory)
         files = [(str(each.relative_to(directory)), each) for each in found]
         events = session_program.common_events(files, decode=session_program.decoder(directory))
         return [(e["tool"], e["arguments"]) for e in events if e["kind"] == "operation"]
@@ -261,23 +260,7 @@ def test_each_harnesss_transcript_is_read_by_its_sessions_listing(directory, pla
     assert read() == [("audit", {"target": "main", "strict": True, "request_id": "req-7"})]
 
 
-def test_a_containers_own_interpreter_stays_first_and_imports_the_client(directory, tmp_path):
-    """An image's Python is no virtual environment, and holds the task's libraries: the shell runs
-    it, and not one of ours in its place."""
-    image = tmp_path / "image" / "bin"
-    image.mkdir(parents=True)
-    (image / "python3").symlink_to(BASE)
-    lab = replace(LAB, python=(image,))
-    client = lab_cli.configure(directory, lab)
-    program = "import rmd; print(rmd.__file__)"
-    printed = ran(directory, lab, f"command -v python3; python3 -c '{program}'")
-    assert printed == f"{image / 'python3'}\n{client / 'rmd.py'}\n"
-
-
-@pytest.mark.parametrize("walled", [True, False], ids=["in a wall", "on a person's computer"])
-def test_a_shared_environments_packages_and_the_client_are_imported_together(
-    directory, tmp_path, walled
-):
+def test_a_shared_environments_packages_and_the_client_are_imported_together(directory, tmp_path):
     """A virtual environment outside the session's folder is others' too: the shell's Python has
     its packages and the client, and nothing is written in it."""
     shared = tmp_path / "shared"
@@ -285,7 +268,7 @@ def test_a_shared_environments_packages_and_the_client_are_imported_together(
     [packages] = shared.glob("lib/python*/site-packages")
     (packages / "theirs.py").write_text("WHAT = 'theirs'\n")
     before = held(shared)
-    lab = replace(LAB, python=(shared / "bin",), walled=walled)
+    lab = replace(LAB, python=(shared / "bin",))
     client = lab_cli.configure(directory, lab)
     program = "import rmd, theirs; print(rmd.__file__, theirs.WHAT)"
     printed = ran(directory, lab, f"command -v python3; python3 -B -c '{program}'")
@@ -310,9 +293,8 @@ def test_a_shared_environments_packages_and_the_client_are_imported_together(
         ("tools", "."),
     ],
 )
-@pytest.mark.parametrize("walled", [True, False], ids=["in a wall", "on a person's computer"])
 def test_laying_the_client_follows_no_link_out_of_the_sessions_folder(
-    directory, tmp_path, link, to, walled
+    directory, tmp_path, link, to
 ):
     """The host lays it outside the agent's sandbox, over what an earlier turn left there: a link
     the agent made carries none of it to its person's files, and brings none of theirs in."""
@@ -326,7 +308,7 @@ def test_laying_the_client_follows_no_link_out_of_the_sessions_folder(
     planted.parent.mkdir(parents=True, exist_ok=True)
     planted.symlink_to(person / to)
     with session(lambda call: {}) as address:
-        lab = replace(LAB, socket=address, python=(directory / "python/bin",), walled=walled)
+        lab = replace(LAB, socket=address, python=(directory / "python/bin",))
         client = lab_cli.configure(directory, lab)
     assert held(person) == before
     assert (client / "rmd.py").read_bytes() == Path(rmd.__file__).read_bytes()

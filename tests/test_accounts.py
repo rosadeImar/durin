@@ -286,9 +286,7 @@ def _refused_once(tmp_path, monkeypatch, failover=None):
         held = {"SCRIPTED_URL": server.base_url, "SCRIPTED_API_KEY": "placeholder"}
         held[scripted_harness.VARIABLE] = str(tmp_path / "agent")
         monkeypatch.setattr(harnesses, "added", lambda: (dataclasses.replace(mine, env=held),))
-        lab = session_program.Lab(
-            session_program.Network.of("off"), (), {}, 100, 2**30, walled=False
-        )
+        lab = session_program.Lab(session_program.Network.of("off"), (), {}, 100, 2**30)
         session = session_program.Session(
             directory=directory,
             model="mine:one",
@@ -296,7 +294,6 @@ def _refused_once(tmp_path, monkeypatch, failover=None):
             prompt="Improve the program.",
             lab=lab,
             harness=mine.program.command,
-            one_launch=True,
             retry=session_program.Message("retry", (("words", "Go on."),)),
         )
         woken: list[str | None] = []
@@ -307,7 +304,7 @@ def _refused_once(tmp_path, monkeypatch, failover=None):
 
         session_program.write_texts(session)
         ended = asyncio.run(session_program.turns(session, wake=wake, failover=failover))
-    return session_program.record(session, ended), server.requests, woken, directory, other
+    return ended, server.requests, woken, directory, other
 
 
 def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from_its_thread(
@@ -324,8 +321,8 @@ def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from
         failed.append(words)
         return dataclasses.replace(now, account="other") if len(failed) == 1 else None
 
-    record, requests, woken, directory, other = _refused_once(tmp_path, monkeypatch, failover)
-    assert (record.ended, record.exit_code, record.error) == ("exit", 0, None), record
+    ended, requests, woken, directory, other = _refused_once(tmp_path, monkeypatch, failover)
+    assert ended == session_program.Ended("exit", 0, None)
     assert len(failed) == 1 and "429" in failed[0]
     assert woken == [None]
     # The one request its model answered holds its thread: what its first turn was sent, then
@@ -335,7 +332,7 @@ def test_a_lab_whose_turn_failover_takes_goes_on_at_once_on_another_account_from
     shown = directory / "tmp/home/.mine"
     assert shown.readlink() == other.folder / ".mine"
     assert (shown / "auth.json").read_text() == "other"
-    assert len(adapter.at(directory).rollouts(directory)) == 1
+    assert len(adapter.rollouts(directory)) == 1
 
 
 @pytest.mark.parametrize("limit", [True, False], ids=["its plan's limit", "a burst"])
@@ -429,22 +426,15 @@ def test_a_quota_reading_that_says_a_limit_is_reached_holds_its_setup_until_it_r
     assert limits.quota(1000.0 + host.LIMITED_SECONDS + 1)["claude"]["limit_reached"] is False
 
 
-def test_a_session_on_an_account_runs_on_it_and_a_machines_row_on_its_home():
-    """A person's row of an account seats its session on that account and in no shared home; a run's
-    machine's row with a folder seats it in that home, as before accounts were."""
-    session = session_program.Session(
-        directory=Path("/s"),
-        model=None,
-        effort=None,
-        prompt="p",
-        instructions="i",
-    )
+def test_a_session_runs_on_the_harness_and_account_of_the_row_it_is_seated_on():
+    network = session_program.Network.of("off")
+    lab = session_program.Lab(network, (), {}, 100, 2**30)
+    session = session_program.Session(Path("/s"), None, None, "p", lab=lab)
     on = host._seated(session, ROWS[1])
-    assert (on.account, on.home) == ("work", None)
-    machine = setups.Setup("luna", "codex", Path("/logins/codex"), "gpt-6-luna", "high")
-    on = host._seated(on, machine)
-    assert (on.account, on.home) == (None, Path("/logins/codex"))
-    assert host._seated(on, None).home is None
+    assert (on.harness, on.account) == ("codex", "work")
+    on = host._seated(on, ROWS[3])
+    assert (on.harness, on.account) == ("claude", None)
+    assert host._seated(session, None) == session
 
 
 def test_a_persons_command_adds_lists_and_removes_an_account(person, monkeypatch, capsys):

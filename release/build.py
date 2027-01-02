@@ -14,10 +14,10 @@ Its one folder, ``durin/``, laid anywhere (the install script lays it at
 - ``bin/``: a launcher for each of the project's scripts, ``rosadelmar`` (``durin.cli``, the
   command a person types) and ``durin`` (``durin.computer.cli``, the service's own, which the
   releases' launcher runs), each finding its interpreter beside it, through any link to it.
-A person's computer runs an agent's harness as its person's own process, with no container of ours
-(``durin.session.session_program.Lab.walled``), so the tar holds no Bubblewrap and asks for no
-right; and it runs the harness its person has, so the tar holds none. It needs the computer's own
-Git and, to serve as a service, its user manager (``durin.computer.service``).
+A person's computer runs an agent's harness as its person's own process, with no container of ours,
+so the tar holds no Bubblewrap and asks for no right; and it runs the harness its person has, so the
+tar holds none. It needs the computer's own Git and, to serve as a service, its user manager
+(``durin.computer.service``).
 
 Its version is Durin's (``durin.__version__``), read from the built tar's own Durin.
 
