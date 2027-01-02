@@ -3,6 +3,28 @@
 What changed in each release for a person who runs it. A release's entry here is its GitHub
 release's notes.
 
+## 2.8.6
+
+- **A run follows what Codex and Claude Code use request by request.** The small file Durin keeps
+  for each session counted their tokens once a turn, and went by the size of the context while a
+  turn ran. Each request is now counted as it ends, by its model, from the thread each of them keeps
+  of its own in the session's folder. That thread stays on your computer: only the numbers read from
+  it go up.
+- **An agent whose start was interrupted goes on where it left off.** If Durin stopped while an
+  agent's folders were arriving, the agent stayed marked as starting, and a later restart of Durin
+  would have begun it again from its first message.
+- **`rosadelmar play` says how a program or its grading ended.** Where a build or the grading ends
+  unexpectedly on Linux, it names the exit status or the signal, as it did on a Mac. A program can
+  no longer signal the process that started it, where the kernel can hold it to that (Linux 6.12). A
+  folder that holds a task's private data is now open to a program less that data, where before the
+  whole folder was shut.
+- **For a program that hosts Durin's sessions,** an agent's session starts one way: its harness's
+  ACP command, on the computer the host runs on. `durin host --wall`, a session with no agent, an
+  agent with a grader of its own, and the `folder` of a row in `--setups` are gone, and with them
+  `Session.one_launch`, `Lab.walled`, `Lab.grader` and the names of a wall's files. A run's local
+  grader is as it was. A session's document is written as before, so a computer of an earlier
+  release still reads it. The wire is still 5.
+
 ## 2.8.5
 
 - **Codex no longer says on every turn that its folder is not trusted.** It read the folder's
